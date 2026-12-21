@@ -1,0 +1,209 @@
+package com.mgp.app.data.remote
+
+import com.mgp.app.data.repository.SearchRepositoryImpl
+import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.model.SearchSourceType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SourceAdaptersTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    @Test
+    fun knabenAndTorrentsCsvAndApiBayAndYts_handleNormalAndNullEdgeCases() {
+        val knabenSource = SearchSource("knaben", "Knaben", SearchSourceType.KNABEN, "https://api.knaben.org/v1")
+        val knabenJson = """
+            {
+              "hits": [
+                {
+                  "title": "Dune Part Two 2160p",
+                  "hash": "0123456789ABCDEF0123456789ABCDEF01234567",
+                  "bytes": "123456789",
+                  "liveSeeders": 42,
+                  "livePeers": "7",
+                  "tracker": "1337x",
+                  "category": "Movies"
+                },
+                {
+                  "title": "",
+                  "hash": "0123456789ABCDEF0123456789ABCDEF01234567"
+                }
+              ]
+            }
+        """.trimIndent()
+        val knabenResults = KnabenAdapter.parseKnabenResponse(json, knabenJson, knabenSource)
+        assertEquals(1, knabenResults.size)
+        assertEquals("0123456789abcdef0123456789abcdef01234567", knabenResults[0].infoHash)
+        assertEquals(42, knabenResults[0].seeders)
+        assertEquals(7, knabenResults[0].leechers)
+        assertEquals(123456789L, knabenResults[0].sizeBytes)
+
+        val csvSource = SearchSource("csv", "TorrentsCSV", SearchSourceType.TORRENTS_CSV, "https://torrents-csv.com/service/search")
+        assertTrue(TorrentsCsvAdapter.parseTorrentsCsvResponse(json, """{"torrents": null}""", csvSource).isEmpty())
+
+        val apiBaySource = SearchSource("apibay", "APIBay", SearchSourceType.APIBAY, "https://apibay.org")
+        val apiBayJson = """[{"id":"0","name":"No results returned","info_hash":"0000000000000000000000000000000000000000"}]"""
+        assertTrue(ApiBayAdapter.parseApiBayResponse(json, apiBayJson, apiBaySource).isEmpty())
+
+        val ytsSource = SearchSource("yts", "YTS", SearchSourceType.YTS, "https://movies-api.accel.li/api/v2")
+        val ytsJson = """
+            {
+              "status": "ok",
+              "data": {
+                "movies": [
+                  {
+                    "title_long": "Inception (2010)",
+                    "torrents": [
+                      {"hash": "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD", "quality": "1080p", "type": "bluray", "size_bytes": 2147483648, "seeds": 88, "peers": 12}
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val ytsResults = YtsAdapter.parseYtsResponse(json, ytsJson, ytsSource)
+        assertEquals(1, ytsResults.size)
+        assertEquals("Inception (2010) · 1080p · bluray", ytsResults[0].title)
+        assertEquals("1080p", ytsResults[0].qualityTag)
+    }
+
+    @Test
+    fun parseRssFeed_handlesNyaaMikanAcgRipAndTorznab() {
+        val nyaaXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:nyaa="https://nyaa.si/xmlns/nyaa">
+              <channel>
+                <item>
+                  <title>[SubsPlease] Frieren - 01 (1080p) [ABC].mkv</title>
+                  <link>https://nyaa.si/download/12345.torrent</link>
+                  <nyaa:seeders>150</nyaa:seeders>
+                  <nyaa:leechers>10</nyaa:leechers>
+                  <nyaa:infoHash>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</nyaa:infoHash>
+                  <nyaa:size>1.4 GiB</nyaa:size>
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val nyaa = parseRssFeed(nyaaXml, "nyaa", "Nyaa")
+        assertEquals(1, nyaa.size)
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nyaa[0].infoHash)
+        assertEquals(150, nyaa[0].seeders)
+        assertEquals("https://nyaa.si/download/12345.torrent", nyaa[0].torrentUrl)
+        assertTrue(nyaa[0].sizeBytes > 1_400_000_000L)
+
+        val mikanXml = """
+            <rss version="2.0">
+              <channel>
+                <item>
+                  <guid isPermaLink="false">Mikan-1</guid>
+                  <link>https://mikanani.me/Home/Episode/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</link>
+                  <title>Mikan Anime Ep 02</title>
+                  <torrent xmlns="https://mikanani.me/0.1/">
+                    <link>https://mikanani.me/Home/Episode/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</link>
+                    <contentLength>524288000</contentLength>
+                  </torrent>
+                  <enclosure type="application/x-bittorrent" length="0" url="https://mikanani.me/Download/test.torrent" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val mikan = parseRssFeed(mikanXml, "mikan", "蜜柑计划")
+        assertEquals(1, mikan.size)
+        assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", mikan[0].infoHash)
+        assertEquals(524288000L, mikan[0].sizeBytes)
+        assertEquals("https://mikanani.me/Download/test.torrent", mikan[0].torrentUrl)
+
+        val torznabXml = """
+            <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+              <channel>
+                <item>
+                  <title>Torznab Release</title>
+                  <enclosure url="https://indexer.local/dl/9.torrent" length="10485760" type="application/x-bittorrent" />
+                  <torznab:attr name="seeders" value="25" />
+                  <torznab:attr name="peers" value="5" />
+                  <torznab:attr name="infohash" value="CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val torznab = parseRssFeed(torznabXml, "tz", "Torznab")
+        assertEquals(1, torznab.size)
+        assertEquals("cccccccccccccccccccccccccccccccccccccccc", torznab[0].infoHash)
+        assertEquals(25, torznab[0].seeders)
+        assertEquals(5, torznab[0].leechers)
+        assertEquals(10485760L, torznab[0].sizeBytes)
+    }
+
+    @Test
+    fun tpbHtmlAndMagnetHashHelpers_workAsExpected() {
+        val html = """
+            <tr>
+              <td><a href="magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678&amp;dn=Test+Movie.mkv">Test Movie</a></td>
+              <td align="right">2.5&nbsp;GiB</td>
+              <td align="right">101</td>
+              <td align="right">19</td>
+            </tr>
+        """.trimIndent()
+        val tpb = TpbHtmlAdapter.parseTpbHtml(html, "tpb10", "TPB10")
+        assertEquals(1, tpb.size)
+        assertEquals("Test Movie.mkv", tpb[0].title)
+        assertEquals(101, tpb[0].seeders)
+        assertEquals(19, tpb[0].leechers)
+
+        assertNull(extractInfoHash("magnet:?xt=urn:btih:short"))
+        assertEquals(
+            "0000000000000000000000000000000000000000",
+            extractInfoHash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        )
+    }
+
+    @Test
+    fun searchRepository_isolatesSlowSourceTimeoutsAndDeduplicatesResults() = runTest {
+        val fastAdapter = object : TorrentSourceAdapter {
+            override val supportedType = SearchSourceType.KNABEN
+            override suspend fun search(query: String, source: SearchSource): List<MagnetResult> = listOf(
+                MagnetResult(
+                    id = "${source.id}:1",
+                    title = "Fast Hit",
+                    magnetUri = "magnet:?xt=urn:btih:dddddddddddddddddddddddddddddddddddddddd",
+                    infoHash = "dddddddddddddddddddddddddddddddddddddddd",
+                    sizeBytes = 1000L,
+                    seeders = 15,
+                    leechers = 2,
+                    sourceName = source.name,
+                ),
+            )
+        }
+        val slowAdapter = object : TorrentSourceAdapter {
+            override val supportedType = SearchSourceType.YTS
+            override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+                delay(5_000L)
+                return emptyList()
+            }
+        }
+
+        val repo = SearchRepositoryImpl(
+            adapters = listOf(fastAdapter, slowAdapter),
+            perSourceTimeoutMs = 100L,
+        )
+        val sources = listOf(
+            SearchSource("knaben", "Knaben", SearchSourceType.KNABEN, "https://example.com"),
+            SearchSource("yts", "YTS", SearchSourceType.YTS, "https://example.com"),
+        )
+        val outcome = repo.search("dune", sources).getOrThrow()
+        assertEquals(1, outcome.results.size)
+        assertEquals("Fast Hit", outcome.results[0].title)
+        assertEquals(1, outcome.errors.size)
+        assertTrue(outcome.errors[0].contains("YTS"))
+    }
+}

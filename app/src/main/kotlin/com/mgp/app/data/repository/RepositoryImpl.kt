@@ -12,14 +12,18 @@ import com.mgp.app.domain.repository.SearchOutcome
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeout
 
 class SearchRepositoryImpl(
     private val adapters: List<TorrentSourceAdapter>,
+    private val perSourceTimeoutMs: Long = 12_000L,
 ) : SearchRepository {
     override suspend fun search(
         query: String,
@@ -31,11 +35,18 @@ class SearchRepositoryImpl(
                 .mapNotNull { source ->
                     adapters.firstOrNull { it.supportedType == source.type }?.let { adapter ->
                         async {
-                            runCatching { adapter.search(query, source) }
-                                .fold(
-                                    onSuccess = { list -> list to null },
-                                    onFailure = { err -> emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: ${err.message ?: "请求失败"}" },
-                                )
+                            try {
+                                val list = withTimeout(perSourceTimeoutMs) {
+                                    adapter.search(query, source)
+                                }
+                                list to null
+                            } catch (_: TimeoutCancellationException) {
+                                emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: 请求超时"
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: ${t.message ?: "请求失败"}"
+                            }
                         }
                     }
                 }

@@ -36,6 +36,7 @@ class TorrentForegroundService : LifecycleService() {
 
     private var syncJob: Job? = null
     private var lastNotificationText: String? = null
+    private var idleTicks = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -58,6 +59,7 @@ class TorrentForegroundService : LifecycleService() {
 
         torrentEngineManager.start()
         localStreamServer.ensureStarted()
+        idleTicks = 0
 
         if (syncJob == null) {
             syncJob = lifecycleScope.launch {
@@ -65,8 +67,17 @@ class TorrentForegroundService : LifecycleService() {
                 downloadTaskManager.restoreSavedTasks(sequential)
                 while (isActive) {
                     downloadTaskManager.syncTasksToDatabase()
-                    updateNotificationFromState()
-                    delay(2_000L)
+                    val isIdle = updateNotificationFromState()
+                    if (isIdle) {
+                        idleTicks += 1
+                        if (idleTicks >= IDLE_STOP_TICKS) {
+                            stopSelf()
+                            break
+                        }
+                    } else {
+                        idleTicks = 0
+                    }
+                    delay(SYNC_INTERVAL_MS)
                 }
             }
         }
@@ -81,7 +92,7 @@ class TorrentForegroundService : LifecycleService() {
         super.onDestroy()
     }
 
-    private suspend fun updateNotificationFromState() {
+    private suspend fun updateNotificationFromState(): Boolean {
         val tasks = taskRepository.getAllTasks()
         val activeCount = tasks.count {
             it.status == TaskStatus.DOWNLOADING ||
@@ -106,6 +117,7 @@ class TorrentForegroundService : LifecycleService() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, buildNotification(text))
         }
+        return activeCount == 0 && stream.activeStreamUrl == null
     }
 
     private fun ensureNotificationChannel() {
@@ -141,6 +153,8 @@ class TorrentForegroundService : LifecycleService() {
         const val CHANNEL_ID = "mgp_torrent_service"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STOP_SERVICE = "com.mgp.app.STOP_SERVICE"
+        private const val SYNC_INTERVAL_MS = 2_000L
+        private const val IDLE_STOP_TICKS = 15 // 30s grace period before stopping idle FGS
 
         fun ensureRunning(context: Context) {
             val intent = Intent(context, TorrentForegroundService::class.java)
