@@ -7,8 +7,8 @@ import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.data.remote.TorrentSourceAdapter
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadTask
-import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.repository.SearchOutcome
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
@@ -24,18 +24,29 @@ class SearchRepositoryImpl(
     override suspend fun search(
         query: String,
         sources: List<SearchSource>,
-    ): Result<List<MagnetResult>> = runCatching {
+    ): Result<SearchOutcome> = runCatching {
         coroutineScope {
-            sources
+            val outcomes = sources
                 .filter { it.enabled }
                 .mapNotNull { source ->
                     adapters.firstOrNull { it.supportedType == source.type }?.let { adapter ->
-                        async { runCatching { adapter.search(query, source) }.getOrDefault(emptyList()) }
+                        async {
+                            runCatching { adapter.search(query, source) }
+                                .fold(
+                                    onSuccess = { list -> list to null },
+                                    onFailure = { err -> emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: ${err.message ?: "请求失败"}" },
+                                )
+                        }
                     }
                 }
                 .awaitAll()
-                .flatten()
+
+            val merged = outcomes
+                .flatMap { it.first }
+                .distinctBy { if (it.infoHash.isNotBlank()) it.infoHash.lowercase() else it.id }
                 .sortedByDescending { it.seeders }
+            val errors = outcomes.mapNotNull { it.second }
+            SearchOutcome(results = merged, errors = errors)
         }
     }
 }
@@ -45,6 +56,12 @@ class TaskRepositoryImpl(
 ) : TaskRepository {
     override fun observeTasks(): Flow<List<DownloadTask>> =
         dao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
+    override suspend fun getTask(infoHash: String): DownloadTask? =
+        dao.getByInfoHash(infoHash)?.toDomain()
+
+    override suspend fun getAllTasks(): List<DownloadTask> =
+        dao.getAll().map { it.toDomain() }
 
     override suspend fun upsertTask(task: DownloadTask) {
         dao.upsert(task.toEntity())

@@ -76,9 +76,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.room3.runtime)
+    implementation(libs.androidx.sqlite.framework)
+    ksp(libs.androidx.room3.compiler)
 
     implementation(libs.okhttp)
 
@@ -90,6 +90,9 @@ dependencies {
     implementation(libs.libtorrent4j.android.arm)
     implementation(libs.libtorrent4j.android.x8664)
     implementation(libs.libtorrent4j.android.x86)
+
+    implementation(libs.kyant.backdrop)
+    implementation(libs.kyant.shapes)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

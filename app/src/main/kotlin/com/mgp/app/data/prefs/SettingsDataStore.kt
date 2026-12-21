@@ -32,9 +32,23 @@ class SettingsDataStore(
             runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
         }.orEmpty()
 
-        val sources = prefs[Keys.sourcesJson]?.let { raw ->
+        val savedSources = prefs[Keys.sourcesJson]?.let { raw ->
             runCatching { json.decodeFromString<List<SearchSource>>(raw) }.getOrNull()
-        } ?: AppSettings.defaultSources()
+        }
+        val sources = if (savedSources == null) {
+            AppSettings.defaultSources()
+        } else {
+            val migrated = savedSources.map { src ->
+                if (src.id == "yts" && src.baseUrl == "https://yts.mx/api/v2") {
+                    src.copy(baseUrl = "https://movies-api.accel.li/api/v2")
+                } else {
+                    src
+                }
+            }
+            val existingIds = migrated.map { it.id }.toSet()
+            val missingDefaults = AppSettings.defaultSources().filterNot { it.id in existingIds }
+            missingDefaults + migrated
+        }
 
         AppSettings(
             dynamicColorEnabled = prefs[Keys.dynamicColor] ?: true,

@@ -1,29 +1,71 @@
 package com.mgp.app.ui.navigation
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 import com.mgp.app.R
+import com.mgp.app.ui.components.LiquidBottomTab
+import com.mgp.app.ui.components.LiquidBottomTabs
+import com.mgp.app.ui.components.MagnetPickerSheet
 import com.mgp.app.ui.screens.SearchScreen
+import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsScreen
+import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksScreen
+import com.mgp.app.ui.screens.TasksViewModel
+import org.koin.androidx.compose.koinViewModel
 
 enum class MgpDestination(
     val route: String,
@@ -36,57 +78,182 @@ enum class MgpDestination(
 }
 
 @Composable
-fun MgpAppShell() {
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+fun MgpAppShell(
+    pendingMagnetUri: String? = null,
+    onConsumePendingMagnet: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    var selectedTab by rememberSaveable { mutableStateOf(MgpDestination.Search) }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    // Hoist ViewModels to MgpAppShell so switching tabs never loses state or re-subscribes flows
+    val searchViewModel: SearchViewModel = koinViewModel()
+    val tasksViewModel: TasksViewModel = koinViewModel()
+    val settingsViewModel: SettingsViewModel = koinViewModel()
+    val sheetState by tasksViewModel.sheetState.collectAsStateWithLifecycle()
+
+    val torrentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            tasksViewModel.openTorrentUri(uri)
+        }
+    }
+
+    LaunchedEffect(pendingMagnetUri) {
+        if (!pendingMagnetUri.isNullOrBlank()) {
+            tasksViewModel.openMagnetPreview(pendingMagnetUri)
+            onConsumePendingMagnet()
+        }
+    }
+
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val rootBackdrop = rememberLayerBackdrop {
+        drawRect(backgroundColor)
+        drawContent()
+    }
+
+    val statusPadding = WindowInsets.statusBars.asPaddingValues()
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val screenPadding = PaddingValues(
+        top = statusPadding.calculateTopPadding(),
+        bottom = navBarBottomPadding + 104.dp,
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backgroundColor),
+    ) {
+        Crossfade(
+            targetState = selectedTab,
+            animationSpec = tween(durationMillis = 160),
+            label = "mgp_tab_crossfade",
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(rootBackdrop),
+        ) { destination ->
+            when (destination) {
+                MgpDestination.Search -> SearchScreen(
+                    contentPadding = screenPadding,
+                    onOpenMagnet = { link ->
+                        tasksViewModel.openLinkOrPreview(link)
+                        if (link.startsWith("http://", ignoreCase = true) ||
+                            link.startsWith("https://", ignoreCase = true)
+                        ) {
+                            selectedTab = MgpDestination.Tasks
+                        }
+                    },
+                    onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+                    onNavigateToSettings = { selectedTab = MgpDestination.Settings },
+                    viewModel = searchViewModel,
+                )
+                MgpDestination.Tasks -> TasksScreen(
+                    contentPadding = screenPadding,
+                    viewModel = tasksViewModel,
+                )
+                MgpDestination.Settings -> SettingsScreen(
+                    contentPadding = screenPadding,
+                    viewModel = settingsViewModel,
+                )
+            }
+        }
+
+        // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass FAB icon button
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LiquidBottomTabs(
+                selectedTabIndex = selectedTab.ordinal,
+                onTabSelected = { index -> selectedTab = MgpDestination.entries[index] },
+                backdrop = rootBackdrop,
+                tabsCount = MgpDestination.entries.size,
+                accentColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.52f),
+                modifier = Modifier.weight(1f),
             ) {
                 MgpDestination.entries.forEach { destination ->
-                    val selected = currentRoute == destination.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = stringResource(destination.labelRes),
-                            )
-                        },
-                        label = {
-                            Text(text = stringResource(destination.labelRes))
-                        },
-                    )
+                    val selected = destination == selectedTab
+                    val contentTint = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    LiquidBottomTab(
+                        onClick = { selectedTab = destination },
+                    ) {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = stringResource(destination.labelRes),
+                            tint = contentTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = stringResource(destination.labelRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = contentTint,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = MgpDestination.Search.route,
-        ) {
-            composable(MgpDestination.Search.route) {
-                SearchScreen(contentPadding = innerPadding)
-            }
-            composable(MgpDestination.Tasks.route) {
-                TasksScreen(contentPadding = innerPadding)
-            }
-            composable(MgpDestination.Settings.route) {
-                SettingsScreen(contentPadding = innerPadding)
+
+            val fabContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .drawBackdrop(
+                        backdrop = rootBackdrop,
+                        shape = { Capsule() },
+                        effects = {
+                            vibrancy()
+                            blur(10f.dp.toPx())
+                            lens(18f.dp.toPx(), 24f.dp.toPx())
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.7f) },
+                        shadow = { Shadow(alpha = 0.3f) },
+                        onDrawSurface = { drawRect(fabContainerColor) },
+                    )
+                    .clip(Capsule())
+                    .clickable(role = Role.Button) {
+                        tasksViewModel.openAddMagnetSheet()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "添加磁力或种子",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp),
+                )
             }
         }
     }
+
+    MagnetPickerSheet(
+        state = sheetState,
+        onDismiss = tasksViewModel::dismissSheet,
+        onParseMagnet = tasksViewModel::openMagnetPreview,
+        onPickTorrentFile = {
+            torrentPicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+        },
+        onDirectDownloadMagnet = { magnet ->
+            tasksViewModel.directDownloadUrl(magnet)
+            selectedTab = MgpDestination.Tasks
+        },
+        onToggleFile = tasksViewModel::toggleFileSelection,
+        onSelectVideoOnly = tasksViewModel::selectVideoOnly,
+        onSelectAll = tasksViewModel::selectAllFiles,
+        onClearAll = tasksViewModel::clearAllFiles,
+        onConfirmDownload = { meta, indices, streamMode ->
+            tasksViewModel.confirmParsedDownload(meta, indices, streamMode)
+            selectedTab = MgpDestination.Tasks
+        },
+    )
 }

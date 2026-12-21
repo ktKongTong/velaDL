@@ -1,15 +1,23 @@
 package com.mgp.app.data.local
 
-import androidx.room.Dao
-import androidx.room.Database
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-import androidx.room.Query
-import androidx.room.RoomDatabase
-import androidx.room.Upsert
+import androidx.room3.Dao
+import androidx.room3.Database
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
+import androidx.room3.Query
+import androidx.room3.RoomDatabase
+import androidx.room3.Upsert
+import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
+import com.mgp.app.domain.model.TorrentFileEntry
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+
+private val dbJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
 
 @Entity(tableName = "download_tasks")
 data class DownloadTaskEntity(
@@ -23,28 +31,43 @@ data class DownloadTaskEntity(
     val uploadSpeedBytes: Long,
     val peers: Int,
     val status: String,
+    val providerType: String = DownloadProviderType.TORRENT.name,
     val selectedFileIndicesCsv: String,
     val primaryMediaFile: String?,
+    val filesJson: String = "[]",
+    val streamingFileIndex: Int? = null,
+    val errorMessage: String? = null,
     val createdAtEpochMs: Long,
 )
 
-fun DownloadTaskEntity.toDomain(): DownloadTask = DownloadTask(
-    infoHash = infoHash,
-    title = title,
-    magnetUri = magnetUri,
-    savePath = savePath,
-    totalBytes = totalBytes,
-    downloadedBytes = downloadedBytes,
-    downloadSpeedBytes = downloadSpeedBytes,
-    uploadSpeedBytes = uploadSpeedBytes,
-    peers = peers,
-    status = runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.QUEUED),
-    selectedFileIndices = selectedFileIndicesCsv
-        .split(",")
-        .mapNotNull { it.trim().toIntOrNull() },
-    primaryMediaFile = primaryMediaFile,
-    createdAtEpochMs = createdAtEpochMs,
-)
+fun DownloadTaskEntity.toDomain(): DownloadTask {
+    val parsedFiles = runCatching {
+        dbJson.decodeFromString<List<TorrentFileEntry>>(filesJson)
+    }.getOrDefault(emptyList())
+
+    return DownloadTask(
+        infoHash = infoHash,
+        title = title,
+        magnetUri = magnetUri,
+        savePath = savePath,
+        totalBytes = totalBytes,
+        downloadedBytes = downloadedBytes,
+        downloadSpeedBytes = downloadSpeedBytes,
+        uploadSpeedBytes = uploadSpeedBytes,
+        peers = peers,
+        status = runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.WAITING),
+        providerType = runCatching { DownloadProviderType.valueOf(providerType) }
+            .getOrDefault(DownloadProviderType.TORRENT),
+        selectedFileIndices = selectedFileIndicesCsv
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() },
+        primaryMediaFile = primaryMediaFile,
+        files = parsedFiles,
+        streamingFileIndex = streamingFileIndex,
+        errorMessage = errorMessage,
+        createdAtEpochMs = createdAtEpochMs,
+    )
+}
 
 fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
     infoHash = infoHash,
@@ -57,8 +80,12 @@ fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
     uploadSpeedBytes = uploadSpeedBytes,
     peers = peers,
     status = status.name,
+    providerType = providerType.name,
     selectedFileIndicesCsv = selectedFileIndices.joinToString(","),
     primaryMediaFile = primaryMediaFile,
+    filesJson = dbJson.encodeToString(files),
+    streamingFileIndex = streamingFileIndex,
+    errorMessage = errorMessage,
     createdAtEpochMs = createdAtEpochMs,
 )
 
@@ -66,6 +93,12 @@ fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
 interface DownloadTaskDao {
     @Query("SELECT * FROM download_tasks ORDER BY createdAtEpochMs DESC")
     fun observeAll(): Flow<List<DownloadTaskEntity>>
+
+    @Query("SELECT * FROM download_tasks WHERE infoHash = :infoHash LIMIT 1")
+    suspend fun getByInfoHash(infoHash: String): DownloadTaskEntity?
+
+    @Query("SELECT * FROM download_tasks ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<DownloadTaskEntity>
 
     @Upsert
     suspend fun upsert(entity: DownloadTaskEntity)
@@ -76,7 +109,7 @@ interface DownloadTaskDao {
 
 @Database(
     entities = [DownloadTaskEntity::class],
-    version = 1,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

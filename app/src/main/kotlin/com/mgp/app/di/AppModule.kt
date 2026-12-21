@@ -1,12 +1,18 @@
 package com.mgp.app.di
 
-import androidx.room.Room
+import androidx.room3.Room
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.mgp.app.data.local.AppDatabase
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.AcgRipRssAdapter
 import com.mgp.app.data.remote.ApiBayAdapter
+import com.mgp.app.data.remote.KnabenAdapter
+import com.mgp.app.data.remote.MikanRssAdapter
 import com.mgp.app.data.remote.NyaaRssAdapter
 import com.mgp.app.data.remote.TorrentSourceAdapter
+import com.mgp.app.data.remote.TorrentsCsvAdapter
 import com.mgp.app.data.remote.TorznabRssAdapter
+import com.mgp.app.data.remote.TpbHtmlAdapter
 import com.mgp.app.data.remote.YtsAdapter
 import com.mgp.app.data.repository.SearchRepositoryImpl
 import com.mgp.app.data.repository.SettingsRepositoryImpl
@@ -14,11 +20,14 @@ import com.mgp.app.data.repository.TaskRepositoryImpl
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
+import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.download.HttpDownloadProvider
 import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.torrent.TorrentEngineManager
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
@@ -32,7 +41,7 @@ import java.util.concurrent.TimeUnit
  * Uses Koin 4.2.2 instead of Dagger/Hilt 2.61 because Hilt's `hiltJavaCompileDebug` processor
  * currently embeds `kotlin-metadata-jvm` supporting up to Kotlin 2.4.0 metadata and fails on
  * Kotlin 2.5.0 bytecode ("Provided Metadata instance has version 2.5.0, while maximum supported
- * version is 2.4.0"). Room KSP 2.3.16 compiles cleanly on Kotlin 2.5.0.
+ * version is 2.4.0"). Room3 KSP 2.3.16 compiles cleanly on Kotlin 2.5.0.
  */
 val appModule = module {
     single {
@@ -50,7 +59,14 @@ val appModule = module {
     }
 
     single {
-        Room.databaseBuilder(androidContext(), AppDatabase::class.java, "mgp.db").build()
+        Room.databaseBuilder<AppDatabase>(
+            context = androidContext(),
+            name = androidContext().getDatabasePath("mgp.db").absolutePath,
+        )
+            .setDriver(AndroidSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .fallbackToDestructiveMigration(true)
+            .build()
     }
 
     single { get<AppDatabase>().downloadTaskDao() }
@@ -59,9 +75,14 @@ val appModule = module {
 
     single<List<TorrentSourceAdapter>> {
         listOf(
+            KnabenAdapter(get(), get()),
+            TorrentsCsvAdapter(get(), get()),
             ApiBayAdapter(get(), get()),
             YtsAdapter(get(), get()),
             NyaaRssAdapter(get()),
+            MikanRssAdapter(get()),
+            AcgRipRssAdapter(get()),
+            TpbHtmlAdapter(get()),
             TorznabRssAdapter(get()),
         )
     }
@@ -71,9 +92,11 @@ val appModule = module {
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
 
     single { TorrentEngineManager(androidContext()) }
-    single { LocalStreamServer() }
+    single { HttpDownloadProvider(androidContext(), get()) }
+    single { DownloadTaskManager(androidContext(), get(), get(), get()) }
+    single { LocalStreamServer(get()) }
 
-    viewModel { SearchViewModel(get(), get()) }
-    viewModel { TasksViewModel(get(), get()) }
-    viewModel { SettingsViewModel(get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get()) }
 }
