@@ -5,6 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,9 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Sensors
@@ -32,10 +41,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,8 +58,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -160,6 +172,13 @@ class SettingsViewModel(
     }
 }
 
+private fun isValidHttpUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return (trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)) &&
+        trimmed.length > 8
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -205,16 +224,35 @@ fun SettingsScreen(
         }
 
         item {
+            val enabledCount = settings.sources.count { it.enabled }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "搜索源与镜像",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "搜索源与镜像",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = "$enabledCount/${settings.sources.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 FilledTonalButton(
                     onClick = { showAddSourceDialog = true },
                     shape = CircleShape,
@@ -223,7 +261,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("添加源", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("添加源", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -234,22 +272,23 @@ fun SettingsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    settings.sources.forEach { source ->
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    settings.sources.forEachIndexed { index, source ->
                         val isBuiltin = source.id in setOf(
                             "knaben", "torrentscsv", "yts", "nyaa", "sukebei", "tpb10", "mikan", "acgrip", "apibay",
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = source.name,
                                     style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = source.baseUrl,
@@ -270,6 +309,11 @@ fun SettingsScreen(
                             Switch(
                                 checked = source.enabled,
                                 onCheckedChange = { viewModel.toggleSource(source.id, it) },
+                            )
+                        }
+                        if (index < settings.sources.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                             )
                         }
                     }
@@ -316,7 +360,7 @@ fun SettingsScreen(
                             } else {
                                 null
                             },
-                            label = { Text("跟随系统", maxLines = 1) },
+                            label = { Text("跟随系统", maxLines = 1, softWrap = false) },
                         )
                         uiState.installedPlayers.forEach { player ->
                             val selected = settings.preferredPlayerPackage == player.packageName
@@ -329,12 +373,30 @@ fun SettingsScreen(
                                 } else {
                                     null
                                 },
-                                label = { Text(player.label, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = player.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }
+                    if (uiState.installedPlayers.isEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "未检测到其他视频播放器，推荐安装 VLC、mpv 或 MX Player",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    Spacer(modifier = Modifier.height(14.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -366,13 +428,20 @@ fun SettingsScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    Spacer(modifier = Modifier.height(10.dp))
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { viewModel.setSequentialStreaming(!settings.sequentialStreaming) }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 text = "顺序分片优先下载",
                                 style = MaterialTheme.typography.titleSmall,
@@ -408,29 +477,25 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = "下载保存目录", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${settings.downloadSubDir}/",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(text = "下载保存目录", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "${settings.downloadSubDir}/",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "所有文件访问权限", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = if (hasAllFilesAccess) "已授权，可直接写入公共 Download/mgp/" else "未授权，暂存应用私有目录",
@@ -451,16 +516,22 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.height(34.dp),
                         ) {
-                            Text(if (hasAllFilesAccess) "已授权" else "去授权", maxLines = 1)
+                            Text(if (hasAllFilesAccess) "已授权" else "去授权", maxLines = 1, softWrap = false)
                         }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { viewModel.setDynamicColor(!settings.dynamicColorEnabled) }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Material You 动态取色", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = "跟随 Android 12+ 壁纸提取色调",
@@ -481,6 +552,8 @@ fun SettingsScreen(
     editingSource?.let { src ->
         var urlInput by remember(src.id) { mutableStateOf(src.baseUrl) }
         var keyInput by remember(src.id) { mutableStateOf(src.apiKey) }
+        val urlValid = isValidHttpUrl(urlInput)
+
         AlertDialog(
             onDismissRequest = { editingSource = null },
             title = { Text("编辑 ${src.name}") },
@@ -491,6 +564,33 @@ fun SettingsScreen(
                         onValueChange = { urlInput = it },
                         label = { Text("Base URL / 镜像地址") },
                         singleLine = true,
+                        isError = urlInput.isNotBlank() && !urlValid,
+                        supportingText = if (urlInput.isNotBlank() && !urlValid) {
+                            { Text("请输入以 http:// 或 https:// 开头的地址") }
+                        } else {
+                            null
+                        },
+                        trailingIcon = if (urlInput.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { urlInput = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清除")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (src.type == SearchSourceType.TORZNAB_RSS) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (urlValid) {
+                                    viewModel.updateSourceUrl(src.id, urlInput, keyInput)
+                                    editingSource = null
+                                }
+                            },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (src.type == SearchSourceType.TORZNAB_RSS) {
                         OutlinedTextField(
@@ -498,6 +598,16 @@ fun SettingsScreen(
                             onValueChange = { keyInput = it },
                             label = { Text("API Key（可选）") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (urlValid) {
+                                        viewModel.updateSourceUrl(src.id, urlInput, keyInput)
+                                        editingSource = null
+                                    }
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -508,13 +618,14 @@ fun SettingsScreen(
                         viewModel.updateSourceUrl(src.id, urlInput, keyInput)
                         editingSource = null
                     },
+                    enabled = urlValid,
                 ) {
-                    Text("保存")
+                    Text("保存", maxLines = 1, softWrap = false)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { editingSource = null }) {
-                    Text("取消")
+                    Text("取消", maxLines = 1, softWrap = false)
                 }
             },
         )
@@ -525,6 +636,8 @@ fun SettingsScreen(
         var urlInput by remember { mutableStateOf("") }
         var keyInput by remember { mutableStateOf("") }
         var selectedType by remember { mutableStateOf(SearchSourceType.TORZNAB_RSS) }
+        val urlValid = isValidHttpUrl(urlInput)
+        val canSubmit = nameInput.isNotBlank() && urlValid
 
         AlertDialog(
             onDismissRequest = { showAddSourceDialog = false },
@@ -535,12 +648,12 @@ fun SettingsScreen(
                         FilterChip(
                             selected = selectedType == SearchSourceType.TORZNAB_RSS,
                             onClick = { selectedType = SearchSourceType.TORZNAB_RSS },
-                            label = { Text("Torznab") },
+                            label = { Text("Torznab", maxLines = 1, softWrap = false) },
                         )
                         FilterChip(
                             selected = selectedType == SearchSourceType.NYAA_RSS,
                             onClick = { selectedType = SearchSourceType.NYAA_RSS },
-                            label = { Text("RSS") },
+                            label = { Text("RSS", maxLines = 1, softWrap = false) },
                         )
                     }
                     OutlinedTextField(
@@ -548,19 +661,54 @@ fun SettingsScreen(
                         onValueChange = { nameInput = it },
                         label = { Text("名称（如 Jackett）") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         label = { Text("接口地址") },
+                        placeholder = { Text("https://...") },
                         singleLine = true,
+                        isError = urlInput.isNotBlank() && !urlValid,
+                        supportingText = if (urlInput.isNotBlank() && !urlValid) {
+                            { Text("请输入以 http:// 或 https:// 开头的地址") }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (selectedType == SearchSourceType.TORZNAB_RSS) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (canSubmit) {
+                                    viewModel.addCustomSource(nameInput, selectedType, urlInput, keyInput)
+                                    showAddSourceDialog = false
+                                }
+                            },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    if (selectedType == SearchSourceType.TORZNAB_RSS) {
+                    AnimatedVisibility(
+                        visible = selectedType == SearchSourceType.TORZNAB_RSS,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
                         OutlinedTextField(
                             value = keyInput,
                             onValueChange = { keyInput = it },
                             label = { Text("API Key（可选）") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (canSubmit) {
+                                        viewModel.addCustomSource(nameInput, selectedType, urlInput, keyInput)
+                                        showAddSourceDialog = false
+                                    }
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -571,14 +719,14 @@ fun SettingsScreen(
                         viewModel.addCustomSource(nameInput, selectedType, urlInput, keyInput)
                         showAddSourceDialog = false
                     },
-                    enabled = nameInput.isNotBlank() && urlInput.isNotBlank(),
+                    enabled = canSubmit,
                 ) {
-                    Text("添加")
+                    Text("添加", maxLines = 1, softWrap = false)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddSourceDialog = false }) {
-                    Text("取消")
+                    Text("取消", maxLines = 1, softWrap = false)
                 }
             },
         )

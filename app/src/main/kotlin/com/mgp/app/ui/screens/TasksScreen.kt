@@ -2,8 +2,13 @@ package com.mgp.app.ui.screens
 
 import android.content.Context
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,15 +27,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -45,14 +52,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -74,17 +81,19 @@ import com.mgp.app.server.StreamServerStatus
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.ParsedTorrentMetadata
 import com.mgp.app.torrent.TorrentEngineManager
-import com.mgp.app.ui.components.MagnetPickerSheet
 import com.mgp.app.ui.components.MagnetSheetState
 import com.mgp.app.ui.components.translucentGlassPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
@@ -98,6 +107,8 @@ enum class TaskFilter(val label: String) {
 data class TasksUiState(
     val tasks: List<DownloadTask> = emptyList(),
     val streamStatus: StreamServerStatus = StreamServerStatus(),
+    val selectedFilter: TaskFilter = TaskFilter.ALL,
+    val expandedTaskHashes: Set<String> = emptySet(),
 )
 
 class TasksViewModel(
@@ -108,13 +119,20 @@ class TasksViewModel(
     private val downloadTaskManager: DownloadTaskManager,
     private val localStreamServer: LocalStreamServer,
 ) : ViewModel() {
+    private val selectedFilterFlow = MutableStateFlow(TaskFilter.ALL)
+    private val expandedHashesFlow = MutableStateFlow<Set<String>>(emptySet())
+
     val uiState: StateFlow<TasksUiState> = combine(
         taskRepository.observeTasks(),
         localStreamServer.status,
-    ) { tasks, streamStatus ->
+        selectedFilterFlow,
+        expandedHashesFlow,
+    ) { tasks, streamStatus, filter, expandedHashes ->
         TasksUiState(
             tasks = tasks,
             streamStatus = streamStatus,
+            selectedFilter = filter,
+            expandedTaskHashes = expandedHashes,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -125,6 +143,17 @@ class TasksViewModel(
     private val _sheetState = MutableStateFlow<MagnetSheetState>(MagnetSheetState.Hidden)
     val sheetState: StateFlow<MagnetSheetState> = _sheetState
     private var parseJob: Job? = null
+    private var playPrepJob: Job? = null
+
+    fun setFilter(filter: TaskFilter) {
+        selectedFilterFlow.value = filter
+    }
+
+    fun toggleExpanded(infoHash: String) {
+        expandedHashesFlow.update { current ->
+            if (infoHash in current) current - infoHash else current + infoHash
+        }
+    }
 
     fun pauseTask(infoHash: String) {
         viewModelScope.launch { downloadTaskManager.pauseTask(infoHash) }
@@ -153,14 +182,18 @@ class TasksViewModel(
     fun deleteTask(infoHash: String, deleteLocalFiles: Boolean) {
         viewModelScope.launch {
             if (localStreamServer.status.value.activeInfoHash == infoHash) {
+                playPrepJob?.cancel()
+                playPrepJob = null
                 localStreamServer.clearBannerOnly()
             }
+            expandedHashesFlow.update { it - infoHash }
             downloadTaskManager.deleteTask(infoHash, deleteLocalFiles)
         }
     }
 
     fun playTaskFile(task: DownloadTask, fileEntry: TorrentFileEntry? = null) {
-        viewModelScope.launch {
+        playPrepJob?.cancel()
+        playPrepJob = viewModelScope.launch {
             TorrentForegroundService.ensureRunning(appContext)
             val targetFile = fileEntry ?: task.files
                 .filter { it.isVideo && it.selected }
@@ -187,6 +220,52 @@ class TasksViewModel(
                 fileIndex = targetFile.index,
                 fileName = targetFile.name,
             )
+
+            // Guard cold-start torrent playback until head/tail metadata is buffered so external players don't hit EOF on header probes
+            var readyToLaunch = task.providerType == DownloadProviderType.HTTP ||
+                task.isPlayable ||
+                targetFile.playable
+
+            if (!readyToLaunch) {
+                localStreamServer.setHandoffBanner(
+                    infoHash = task.infoHash,
+                    fileIndex = targetFile.index,
+                    fileName = targetFile.name,
+                    streamUrl = streamUrl,
+                    title = "正在缓冲首尾元数据...",
+                    subtitle = targetFile.name,
+                    isError = false,
+                )
+
+                val deadlineMs = System.currentTimeMillis() + 6_000L
+                while (isActive && System.currentTimeMillis() < deadlineMs) {
+                    val latest = taskRepository.getTask(task.infoHash)
+                    val latestFile = latest?.files?.firstOrNull { it.index == targetFile.index }
+                    if (latest?.isPlayable == true || latestFile?.playable == true) {
+                        readyToLaunch = true
+                        break
+                    }
+                    delay(350L)
+                }
+
+                if (!readyToLaunch) {
+                    val latest = taskRepository.getTask(task.infoHash)
+                    val latestFile = latest?.files?.firstOrNull { it.index == targetFile.index }
+                    if ((latestFile?.downloadedBytes ?: 0L) <= 0L) {
+                        localStreamServer.setHandoffBanner(
+                            infoHash = task.infoHash,
+                            fileIndex = targetFile.index,
+                            fileName = targetFile.name,
+                            streamUrl = null,
+                            title = "首尾元数据暂未就绪",
+                            subtitle = "请等待任务连接更多节点并缓冲后再试",
+                            isError = true,
+                        )
+                        return@launch
+                    }
+                }
+            }
+
             val preferredPkg = settingsRepository.settings.first().preferredPlayerPackage
             when (
                 val result = ExternalPlayerLauncher.launchStream(
@@ -223,6 +302,8 @@ class TasksViewModel(
     }
 
     fun stopStreamingBanner() {
+        playPrepJob?.cancel()
+        playPrepJob = null
         localStreamServer.clearBannerOnly()
     }
 
@@ -350,17 +431,10 @@ fun TasksScreen(
     viewModel: TasksViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val sheetState by viewModel.sheetState.collectAsStateWithLifecycle()
-    var selectedFilter by remember { mutableStateOf(TaskFilter.ALL) }
     var deleteCandidate by remember { mutableStateOf<DownloadTask?>(null) }
     var deleteLocalFilesChecked by remember { mutableStateOf(false) }
 
-    val torrentPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) viewModel.openTorrentUri(uri)
-    }
-
+    val selectedFilter = state.selectedFilter
     val filteredTasks = remember(state.tasks, selectedFilter) {
         when (selectedFilter) {
             TaskFilter.ALL -> state.tasks
@@ -404,6 +478,8 @@ fun TasksScreen(
                         text = "${state.tasks.size} 项",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }
@@ -412,12 +488,12 @@ fun TasksScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(TaskFilter.entries) { filter ->
+            items(TaskFilter.entries, key = { it.name }) { filter ->
                 FilterChip(
                     selected = selectedFilter == filter,
-                    onClick = { selectedFilter = filter },
+                    onClick = { viewModel.setFilter(filter) },
                     shape = CircleShape,
-                    label = { Text(filter.label, maxLines = 1) },
+                    label = { Text(filter.label, maxLines = 1, softWrap = false) },
                 )
             }
         }
@@ -442,7 +518,7 @@ fun TasksScreen(
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("全部继续", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("全部继续", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
                 TextButton(
                     onClick = viewModel::pauseAll,
@@ -451,64 +527,94 @@ fun TasksScreen(
                 ) {
                     Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("全部暂停", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("全部暂停", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
             }
         }
 
         val showHandoffBanner = state.streamStatus.activeStreamUrl != null || state.streamStatus.isError
-        if (showHandoffBanner) {
-            Spacer(modifier = Modifier.height(10.dp))
-            // Liquid Glass zone 3: Playback handoff status banner
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .translucentGlassPill(
-                        containerColor = if (state.streamStatus.isError) {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f)
+        AnimatedVisibility(
+            visible = showHandoffBanner,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column {
+                Spacer(modifier = Modifier.height(10.dp))
+                // Liquid Glass zone 3: Playback handoff status banner
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .translucentGlassPill(
+                            containerColor = if (state.streamStatus.isError) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            },
+                            borderColor = if (state.streamStatus.isError) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                            },
+                        )
+                        .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (state.streamStatus.isError) {
+                            Icons.Rounded.ErrorOutline
                         } else {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            Icons.Rounded.Sensors
                         },
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
-                    )
-                    .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.streamStatus.statusTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (state.streamStatus.isError) {
+                        contentDescription = null,
+                        tint = if (state.streamStatus.isError) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.size(20.dp),
                     )
-                    if (state.streamStatus.statusSubtitle.isNotBlank()) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = state.streamStatus.statusSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = state.streamStatus.statusTitle,
+                            style = MaterialTheme.typography.titleSmall,
                             color = if (state.streamStatus.isError) {
-                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                MaterialTheme.colorScheme.onErrorContainer
                             } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                MaterialTheme.colorScheme.onPrimaryContainer
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (state.streamStatus.statusSubtitle.isNotBlank()) {
+                            Text(
+                                text = state.streamStatus.statusSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.streamStatus.isError) {
+                                    MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                }
-                FilledTonalButton(
-                    onClick = viewModel::stopStreamingBanner,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("停止", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    FilledTonalButton(
+                        onClick = viewModel::stopStreamingBanner,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (state.streamStatus.isError) "关闭" else "停止",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -520,6 +626,16 @@ fun TasksScreen(
                 .fillMaxWidth(),
         ) {
             if (filteredTasks.isEmpty()) {
+                val (emptyTitle, emptyBody) = when (selectedFilter) {
+                    TaskFilter.ALL -> "暂无下载任务" to
+                        "从搜索页选择资源或点击右下角 + 添加磁力 / 种子，文件将保存至 Download/mgp/ 并支持边下边播。"
+                    TaskFilter.ACTIVE -> "当前没有进行中的任务" to
+                        "已暂停或已完成的任务可在「全部」中查看，或恢复暂停的任务继续下载。"
+                    TaskFilter.PLAYABLE -> "暂无可播放任务" to
+                        "任务完成首尾元数据缓冲或下载完成后，将自动出现在这里。"
+                    TaskFilter.COMPLETED -> "暂无已完成任务" to
+                        "下载完成的磁力或直链资源会归档在此处。"
+                }
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
                 ) {
@@ -533,15 +649,25 @@ fun TasksScreen(
                         ) {
                             Column(modifier = Modifier.padding(20.dp)) {
                                 Text(
-                                    text = "暂无匹配任务",
+                                    text = emptyTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "从搜索页选择资源或点击右下角 + 添加磁力，文件将保存至 Download/mgp/ 并支持边下边播。",
+                                    text = emptyBody,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (selectedFilter != TaskFilter.ALL && state.tasks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    FilledTonalButton(
+                                        onClick = { viewModel.setFilter(TaskFilter.ALL) },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("查看全部 (${state.tasks.size})", maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
                     }
@@ -554,6 +680,8 @@ fun TasksScreen(
                     items(filteredTasks, key = { it.infoHash }) { task ->
                         TaskCard(
                             task = task,
+                            expanded = task.infoHash in state.expandedTaskHashes,
+                            onToggleExpand = { viewModel.toggleExpanded(task.infoHash) },
                             onPause = { viewModel.pauseTask(task.infoHash) },
                             onResume = { viewModel.resumeTask(task.infoHash) },
                             onPlayFile = { file -> viewModel.playTaskFile(task, file) },
@@ -583,6 +711,11 @@ fun TasksScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { deleteLocalFilesChecked = !deleteLocalFilesChecked }
+                            .padding(vertical = 4.dp),
                     ) {
                         Checkbox(
                             checked = deleteLocalFilesChecked,
@@ -601,13 +734,17 @@ fun TasksScreen(
                         viewModel.deleteTask(candidate.infoHash, deleteLocalFilesChecked)
                         deleteCandidate = null
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) {
-                    Text("确认删除")
+                    Text("确认删除", maxLines = 1, softWrap = false)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteCandidate = null }) {
-                    Text("取消")
+                    Text("取消", maxLines = 1, softWrap = false)
                 }
             },
         )
@@ -617,13 +754,18 @@ fun TasksScreen(
 @Composable
 private fun TaskCard(
     task: DownloadTask,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var expanded by remember(task.infoHash) { mutableStateOf(false) }
     val videoFiles = remember(task.files) { task.files.filter { it.isVideo && it.selected } }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "expand_chevron_rotation",
+    )
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -661,6 +803,7 @@ private fun TaskCard(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -674,6 +817,7 @@ private fun TaskCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
 
@@ -692,14 +836,19 @@ private fun TaskCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { task.progress },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (task.totalBytes <= 0L && task.status !in setOf(TaskStatus.PAUSED, TaskStatus.ERROR, TaskStatus.COMPLETED)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(
+                    progress = { task.progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -708,6 +857,8 @@ private fun TaskCard(
                 Text(
                     text = if (task.totalBytes > 0L) {
                         "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+                    } else if (task.downloadedBytes > 0L) {
+                        "已下载 ${formatBytes(task.downloadedBytes)}"
                     } else {
                         "等待文件大小..."
                     },
@@ -715,7 +866,7 @@ private fun TaskCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "${(task.progress * 100).toInt()}%",
+                    text = if (task.totalBytes > 0L) "${(task.progress * 100).toInt()}%" else task.status.label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -729,20 +880,23 @@ private fun TaskCard(
             ) {
                 if (videoFiles.size > 1) {
                     TextButton(
-                        onClick = { expanded = !expanded },
+                        onClick = onToggleExpand,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(34.dp),
                     ) {
                         Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = chevronRotation },
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (expanded) "收起文件" else "文件列表 (${videoFiles.size})",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 } else {
@@ -795,6 +949,7 @@ private fun TaskCard(
                                 text = if (task.isPlayable) "播放" else "边播",
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -813,9 +968,15 @@ private fun TaskCard(
                 }
             }
 
-            if (expanded && videoFiles.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AnimatedVisibility(
+                visible = expanded && videoFiles.isNotEmpty(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     videoFiles.forEach { file ->
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -853,6 +1014,7 @@ private fun TaskCard(
                                         text = if (file.playable) "播放" else "边播 ${(file.progress * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }

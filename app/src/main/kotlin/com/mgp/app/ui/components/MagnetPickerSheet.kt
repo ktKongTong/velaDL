@@ -4,7 +4,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -40,10 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.fileKindLabel
@@ -86,7 +89,10 @@ fun MagnetPickerSheet(
 ) {
     if (state is MagnetSheetState.Hidden) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,6 +114,13 @@ fun MagnetPickerSheet(
                     val isMagnet = trimmed.startsWith("magnet:", ignoreCase = true)
                     val isHttp = trimmed.startsWith("https://", ignoreCase = true) ||
                         trimmed.startsWith("http://", ignoreCase = true)
+                    val hasInvalidInput = trimmed.isNotEmpty() && !isMagnet && !isHttp
+
+                    fun submitInput() {
+                        if (isHttp) onDirectDownloadMagnet(trimmed)
+                        else if (isMagnet) onParseMagnet(trimmed)
+                    }
+
                     Text(
                         text = "添加下载链接",
                         style = MaterialTheme.typography.headlineSmall,
@@ -125,6 +138,14 @@ fun MagnetPickerSheet(
                         placeholder = { Text("magnet:?xt=urn:btih:... 或 https://...") },
                         singleLine = false,
                         maxLines = 3,
+                        isError = hasInvalidInput,
+                        supportingText = if (hasInvalidInput) {
+                            { Text("请输入以 magnet:、http:// 或 https:// 开头的链接") }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitInput() }),
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
                             if (input.isNotEmpty()) {
@@ -156,20 +177,18 @@ fun MagnetPickerSheet(
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("导入种子", maxLines = 1)
+                            Text("导入种子", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         TextButton(onClick = onDismiss) {
-                            Text("取消", maxLines = 1)
+                            Text("取消", maxLines = 1, softWrap = false)
                         }
                         Button(
-                            onClick = {
-                                if (isHttp) onDirectDownloadMagnet(trimmed) else onParseMagnet(trimmed)
-                            },
+                            onClick = ::submitInput,
                             enabled = isMagnet || isHttp,
                             shape = CircleShape,
                         ) {
-                            Text(if (isHttp) "下载" else "解析", maxLines = 1)
+                            Text(if (isHttp) "下载" else "解析", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -197,14 +216,14 @@ fun MagnetPickerSheet(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("取消")
+                            Text("取消", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         FilledTonalButton(
                             onClick = { onDirectDownloadMagnet(state.magnetUri) },
                             shape = CircleShape,
                         ) {
-                            Text("跳过预览，直接后台下载", maxLines = 1)
+                            Text("跳过预览，直接后台下载", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -226,21 +245,21 @@ fun MagnetPickerSheet(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("关闭")
+                            Text("关闭", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
                             onClick = { onParseMagnet(state.magnetUri) },
                             shape = CircleShape,
                         ) {
-                            Text("重试解析", maxLines = 1)
+                            Text("重试解析", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             onClick = { onDirectDownloadMagnet(state.magnetUri) },
                             shape = CircleShape,
                         ) {
-                            Text("直接后台下载", maxLines = 1)
+                            Text("直接后台下载", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -285,76 +304,101 @@ fun MagnetPickerSheet(
                                 videoOnlyFilter = !videoOnlyFilter
                                 if (videoOnlyFilter) onSelectVideoOnly()
                             },
-                            label = { Text("仅看视频", maxLines = 1) },
+                            label = { Text("仅看视频", maxLines = 1, softWrap = false) },
                         )
                         FilterChip(
                             selected = state.selectedIndices.size == state.metadata.files.size,
                             onClick = onSelectAll,
-                            label = { Text("全选", maxLines = 1) },
+                            label = { Text("全选", maxLines = 1, softWrap = false) },
                         )
                         FilterChip(
                             selected = state.selectedIndices.isEmpty(),
                             onClick = onClearAll,
-                            label = { Text("取消全选", maxLines = 1) },
+                            label = { Text("取消全选", maxLines = 1, softWrap = false) },
                         )
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        items(displayedFiles, key = { it.index }) { file ->
-                            val checked = file.index in state.selectedIndices
-                            val kind = fileKindLabel(file.path)
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                    if (displayedFiles.isEmpty()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onToggleFile(file.index) },
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
+                                Text(
+                                    text = "当前筛选下没有视频文件",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { videoOnlyFilter = false }) {
+                                    Text("显示全部", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                        ) {
+                            items(displayedFiles, key = { it.index }) { file ->
+                                val checked = file.index in state.selectedIndices
+                                val kind = fileKindLabel(file.path)
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .clickable { onToggleFile(file.index) },
                                 ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { onToggleFile(file.index) },
-                                    )
-                                    Icon(
-                                        imageVector = when (kind) {
-                                            "视频" -> Icons.Rounded.Movie
-                                            "字幕" -> Icons.Rounded.Subtitles
-                                            else -> Icons.Rounded.Description
-                                        },
-                                        contentDescription = null,
-                                        tint = if (file.isVideo) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { onToggleFile(file.index) },
                                         )
-                                        Text(
-                                            text = "${formatBytes(file.sizeBytes)} · $kind",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                        Icon(
+                                            imageVector = when (kind) {
+                                                "视频" -> Icons.Rounded.Movie
+                                                "字幕" -> Icons.Rounded.Subtitles
+                                                else -> Icons.Rounded.Description
+                                            },
+                                            contentDescription = null,
+                                            tint = if (file.isVideo) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp),
                                         )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = file.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${formatBytes(file.sizeBytes)} · $kind",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -394,7 +438,7 @@ fun MagnetPickerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("取消", maxLines = 1)
+                            Text("取消", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         FilledTonalButton(
@@ -410,7 +454,7 @@ fun MagnetPickerSheet(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("边下边播", maxLines = 1)
+                            Text("边下边播", maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = {
@@ -429,7 +473,12 @@ fun MagnetPickerSheet(
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("下载 ${formatBytes(selectedBytes)}", maxLines = 1)
+                            Text(
+                                text = "下载 ${formatBytes(selectedBytes)}",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

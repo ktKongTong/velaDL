@@ -1,14 +1,17 @@
 package com.mgp.app.ui.navigation
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,20 +33,23 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -82,7 +88,6 @@ fun MgpAppShell(
     pendingMagnetUri: String? = null,
     onConsumePendingMagnet: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(MgpDestination.Search) }
 
     // Hoist ViewModels to MgpAppShell so switching tabs never loses state or re-subscribes flows
@@ -158,7 +163,7 @@ fun MgpAppShell(
             }
         }
 
-        // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass FAB icon button
+        // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass 64dp FAB icon button
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -174,16 +179,20 @@ fun MgpAppShell(
                 backdrop = rootBackdrop,
                 tabsCount = MgpDestination.entries.size,
                 accentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.52f),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.56f),
                 modifier = Modifier.weight(1f),
             ) {
                 MgpDestination.entries.forEach { destination ->
                     val selected = destination == selectedTab
-                    val contentTint = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    val contentTint by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(durationMillis = 160),
+                        label = "tab_tint_${destination.route}",
+                    )
                     LiquidBottomTab(
                         onClick = { selectedTab = destination },
                     ) {
@@ -199,15 +208,28 @@ fun MgpAppShell(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = contentTint,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
 
             val fabContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            val fabInteractionSource = remember { MutableInteractionSource() }
+            val fabPressed by fabInteractionSource.collectIsPressedAsState()
+            val fabScale by animateFloatAsState(
+                targetValue = if (fabPressed) 0.93f else 1f,
+                animationSpec = spring(dampingRatio = 0.75f, stiffness = 600f),
+                label = "fab_press_scale",
+            )
             Box(
                 modifier = Modifier
                     .size(64.dp)
+                    .graphicsLayer {
+                        scaleX = fabScale
+                        scaleY = fabScale
+                    }
                     .drawBackdrop(
                         backdrop = rootBackdrop,
                         shape = { Capsule() },
@@ -221,7 +243,11 @@ fun MgpAppShell(
                         onDrawSurface = { drawRect(fabContainerColor) },
                     )
                     .clip(Capsule())
-                    .clickable(role = Role.Button) {
+                    .clickable(
+                        interactionSource = fabInteractionSource,
+                        indication = ripple(),
+                        role = Role.Button,
+                    ) {
                         tasksViewModel.openAddMagnetSheet()
                     },
                 contentAlignment = Alignment.Center,
