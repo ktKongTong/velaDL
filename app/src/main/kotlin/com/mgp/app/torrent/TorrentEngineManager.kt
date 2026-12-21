@@ -29,6 +29,7 @@ import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.MetadataReceivedAlert
+import org.libtorrent4j.alerts.PieceFinishedAlert
 import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.alerts.TorrentErrorAlert
 import org.libtorrent4j.alerts.TorrentFinishedAlert
@@ -36,6 +37,10 @@ import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.Condition
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.min
 
 data class ParsedTorrentMetadata(
@@ -46,6 +51,106 @@ data class ParsedTorrentMetadata(
     val files: List<TorrentFileEntry>,
     val torrentBytes: ByteArray?,
 )
+
+/**
+ * Coordinates `setSequentialRange` and prefetch calls across concurrent player connections
+ * (e.g. VLC probing head + tail simultaneously) so sequential piece selection isn't reset
+ * on every 64KB stream read or overwritten by short tail probes.
+ */
+internal class SequentialRangeCoordinator(
+    private val seqWindowAdvancePieces: Int = 4,
+    private val seqThrottleMs: Long = 350L,
+    private val prefetchThrottleMs: Long = 400L,
+) {
+    private data class ThrottleState(
+        var seqStartPiece: Int = -1,
+        var lastSeqUpdateMs: Long = 0L,
+        var lastPrefetchPiece: Int = -1,
+        var lastPrefetchMs: Long = 0L,
+    )
+
+    private val lock = Any()
+    private val states = HashMap<String, ThrottleState>()
+
+    fun recordBoost(key: String, headStartPiece: Int, nowMs: Long) {
+        synchronized(lock) {
+            val st = states.getOrPut(key) { ThrottleState() }
+            st.seqStartPiece = headStartPiece
+            st.lastSeqUpdateMs = nowMs
+        }
+    }
+
+    fun shouldUpdateSequentialRange(
+        key: String,
+        firstPiece: Int,
+        maxFilePiece: Int,
+        tailStartPiece: Int,
+        nowMs: Long,
+    ): Boolean {
+        synchronized(lock) {
+            val st = states[key]
+            val isTailProbe = maxFilePiece > 8 &&
+                firstPiece >= tailStartPiece &&
+                st != null &&
+                st.seqStartPiece in 0 until tailStartPiece
+            if (isTailProbe) {
+                return false
+            }
+
+            if (st == null || st.seqStartPiece < 0) {
+                val target = st ?: ThrottleState().also { states[key] = it }
+                target.seqStartPiece = firstPiece
+                target.lastSeqUpdateMs = nowMs
+                return true
+            }
+
+            if (firstPiece in st.seqStartPiece..(st.seqStartPiece + seqWindowAdvancePieces)) {
+                return false
+            }
+
+            if ((nowMs - st.lastSeqUpdateMs) < seqThrottleMs) {
+                return false
+            }
+
+            st.seqStartPiece = firstPiece
+            st.lastSeqUpdateMs = nowMs
+            return true
+        }
+    }
+
+    fun shouldPrefetch(
+        key: String,
+        nextPiece: Int,
+        tailStartPiece: Int,
+        maxFilePiece: Int,
+        nowMs: Long,
+    ): Boolean {
+        synchronized(lock) {
+            val st = states.getOrPut(key) { ThrottleState() }
+            val isTailProbe = maxFilePiece > 8 &&
+                nextPiece >= tailStartPiece &&
+                st.seqStartPiece in 0 until tailStartPiece
+            if (isTailProbe) return false
+
+            if (nextPiece > st.lastPrefetchPiece || (nowMs - st.lastPrefetchMs) >= prefetchThrottleMs) {
+                st.lastPrefetchPiece = nextPiece
+                st.lastPrefetchMs = nowMs
+                return true
+            }
+            return false
+        }
+    }
+
+    fun clearForHash(infoHash: String) {
+        val prefix = "${infoHash.lowercase()}:"
+        synchronized(lock) {
+            val it = states.keys.iterator()
+            while (it.hasNext()) {
+                if (it.next().startsWith(prefix)) it.remove()
+            }
+        }
+    }
+}
 
 /**
  * Pure BitTorrent / Magnet [DownloadProvider] backed by libtorrent4j.
@@ -64,6 +169,24 @@ class TorrentEngineManager(
     private val desiredSelectionMap = ConcurrentHashMap<String, Set<Int>>()
     private val errorMap = ConcurrentHashMap<String, String>()
     private val pausedSet = ConcurrentHashMap.newKeySet<String>()
+    private val rangeCoordinator = SequentialRangeCoordinator()
+
+    private class PieceSignal {
+        val lock = ReentrantLock()
+        val available: Condition = lock.newCondition()
+    }
+
+    private val pieceSignals = ConcurrentHashMap<String, PieceSignal>()
+
+    private fun signalFor(hash: String): PieceSignal =
+        pieceSignals.computeIfAbsent(hash.lowercase()) { PieceSignal() }
+
+    private fun notifyPieceFinished(hash: String) {
+        val signal = pieceSignals[hash.lowercase()] ?: return
+        signal.lock.withLock {
+            signal.available.signalAll()
+        }
+    }
 
     private val metadataCacheDir: File
         get() = File(context.filesDir, "torrents").apply { mkdirs() }
@@ -75,6 +198,7 @@ class TorrentEngineManager(
         override fun types(): IntArray = intArrayOf(
             AlertType.ADD_TORRENT.swig(),
             AlertType.METADATA_RECEIVED.swig(),
+            AlertType.PIECE_FINISHED.swig(),
             AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.TORRENT_ERROR.swig(),
             AlertType.TORRENT_FINISHED.swig(),
@@ -95,16 +219,24 @@ class TorrentEngineManager(
                         configureHandlePriorities(handle)
                     }
                 }
+                is PieceFinishedAlert -> {
+                    val handle = alert.handle()
+                    if (handle.isValid) {
+                        notifyPieceFinished(handle.infoHash().toHex().lowercase())
+                    }
+                }
                 is SaveResumeDataAlert -> {
                     val handle = alert.handle()
                     if (handle.isValid) {
                         val hash = handle.infoHash().toHex().lowercase()
-                        runCatching {
+                        try {
                             val vec = libtorrent.write_resume_data_buf_ex(alert.params().swig())
                             val bytes = Vectors.byte_vector2bytes(vec)
                             if (bytes.isNotEmpty()) {
-                                File(metadataCacheDir, "$hash.resume").writeBytes(bytes)
+                                writeAtomicBytes(File(metadataCacheDir, "$hash.resume"), bytes)
                             }
+                        } catch (_: Throwable) {
+                            // Ignore transient resume serialization failures
                         }
                     }
                 }
@@ -113,6 +245,7 @@ class TorrentEngineManager(
                     if (handle.isValid) {
                         val hash = handle.infoHash().toHex().lowercase()
                         errorMap[hash] = alert.error()?.message ?: "种子任务错误"
+                        notifyPieceFinished(hash)
                     }
                 }
                 is TorrentFinishedAlert -> {
@@ -120,6 +253,7 @@ class TorrentEngineManager(
                     if (handle.isValid) {
                         val hash = handle.infoHash().toHex().lowercase()
                         errorMap.remove(hash)
+                        notifyPieceFinished(hash)
                         if (handle.needSaveResumeData()) {
                             handle.saveResumeData()
                         }
@@ -161,19 +295,22 @@ class TorrentEngineManager(
         sessionManager.removeListener(alertListener)
         sessionManager.stop()
         _isRunning.value = false
+        pieceSignals.values.forEach { signal ->
+            signal.lock.withLock { signal.available.signalAll() }
+        }
     }
 
-    fun markPaused(infoHash: String) {
-        pausedSet += infoHash.lowercase()
+    override fun markPaused(taskId: String) {
+        pausedSet += taskId.lowercase()
     }
 
-    fun cacheMetadata(infoHash: String, torrentBytes: ByteArray?, selectedIndices: List<Int>) {
+    override fun cacheMetadata(infoHash: String, torrentBytes: ByteArray?, selectedIndices: List<Int>) {
         val hash = infoHash.lowercase()
         if (selectedIndices.isNotEmpty()) {
             desiredSelectionMap[hash] = selectedIndices.toSet()
         }
-        if (torrentBytes != null) {
-            File(metadataCacheDir, "$hash.torrent").writeBytes(torrentBytes)
+        if (torrentBytes != null && torrentBytes.isNotEmpty()) {
+            writeAtomicBytes(File(metadataCacheDir, "$hash.torrent"), torrentBytes)
         }
     }
 
@@ -218,41 +355,80 @@ class TorrentEngineManager(
     override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) = withContext(Dispatchers.IO) {
         start()
         val hash = task.infoHash.lowercase()
-        pausedSet.remove(hash)
+        val wasPaused = pausedSet.remove(hash)
         errorMap.remove(hash)
-        if (task.selectedFileIndices.isNotEmpty()) {
-            desiredSelectionMap[hash] = task.selectedFileIndices.toSet()
+        val previousSelection = desiredSelectionMap[hash]
+        val incomingSelection = task.selectedFileIndices.takeIf { it.isNotEmpty() }?.toSet()
+        if (incomingSelection != null) {
+            desiredSelectionMap[hash] = incomingSelection
         }
 
         val existingHandle = findHandle(hash)
         if (existingHandle != null && existingHandle.isValid) {
-            configureHandlePriorities(existingHandle)
-            if (sequential) existingHandle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            existingHandle.resume()
+            val selectionChanged = incomingSelection != null && incomingSelection != previousSelection
+            if (wasPaused || selectionChanged || previousSelection == null) {
+                configureHandlePriorities(existingHandle)
+            }
+            if (sequential) {
+                existingHandle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            } else {
+                existingHandle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            }
+            if (existingHandle.status().flags().and_(TorrentFlags.PAUSED).non_zero() || wasPaused) {
+                existingHandle.resume()
+            }
             return@withContext
         }
 
         val saveDir = File(task.savePath).takeIf { it.exists() || it.mkdirs() } ?: resolveDownloadDirectory()
         val cachedTorrent = File(metadataCacheDir, "$hash.torrent")
-        val cachedResume = File(metadataCacheDir, "$hash.resume").takeIf { it.exists() }
-        val flags = buildFlags(sequential = sequential, paused = false)
+        val cachedResume = File(metadataCacheDir, "$hash.resume").takeIf { it.exists() && it.length() > 0L }
+        val flags = buildFlags(sequential = sequential)
 
         if (cachedTorrent.exists()) {
-            val ti = runCatching { TorrentInfo(cachedTorrent) }.getOrNull()
+            val ti = try {
+                TorrentInfo(cachedTorrent)
+            } catch (_: Throwable) {
+                null
+            }
             if (ti != null && ti.isValid) {
-                val priorities = buildPriorityArray(ti, task.selectedFileIndices.toSet())
-                sessionManager.download(ti, saveDir, cachedResume, priorities, null, flags)
-                findHandle(hash)?.let { boostPlayableHeaders(it, ti, task.selectedFileIndices.toSet()) }
+                val selectedSet = incomingSelection
+                    ?: desiredSelectionMap[hash]
+                    ?: buildDefaultFileEntries(ti).filter { it.selected }.map { it.index }.toSet()
+                desiredSelectionMap[hash] = selectedSet
+                val priorities = buildPriorityArray(ti, selectedSet)
+                val addedWithResume = if (cachedResume != null) {
+                    try {
+                        sessionManager.download(ti, saveDir, cachedResume, priorities, null, flags)
+                        true
+                    } catch (_: Throwable) {
+                        cachedResume.delete()
+                        false
+                    }
+                } else {
+                    false
+                }
+                if (!addedWithResume) {
+                    sessionManager.download(ti, saveDir, null, priorities, null, flags)
+                }
+                findHandle(hash)?.let { boostPlayableHeaders(it, ti, selectedSet) }
                 return@withContext
+            } else {
+                // Corrupt cached .torrent; clean up and fall back to magnet URI.
+                cachedTorrent.delete()
+                cachedResume?.delete()
             }
         }
 
-        sessionManager.download(task.magnetUri, saveDir, flags)
+        val magnet = task.magnetUri.ifBlank { "magnet:?xt=urn:btih:$hash" }
+        sessionManager.download(magnet, saveDir, flags)
     }
 
     override suspend fun pause(taskId: String) = withContext(Dispatchers.IO) {
         val hash = taskId.lowercase()
         pausedSet += hash
+        rangeCoordinator.clearForHash(hash)
+        notifyPieceFinished(hash)
         findHandle(hash)?.let { handle ->
             if (handle.isValid) {
                 handle.pause()
@@ -269,6 +445,9 @@ class TorrentEngineManager(
         pausedSet.remove(hash)
         errorMap.remove(hash)
         desiredSelectionMap.remove(hash)
+        rangeCoordinator.clearForHash(hash)
+        notifyPieceFinished(hash)
+        pieceSignals.remove(hash)
 
         findHandle(hash)?.let { handle ->
             if (handle.isValid) {
@@ -281,7 +460,9 @@ class TorrentEngineManager(
             }
         }
         File(metadataCacheDir, "$hash.torrent").delete()
+        File(metadataCacheDir, "$hash.torrent.tmp").delete()
         File(metadataCacheDir, "$hash.resume").delete()
+        File(metadataCacheDir, "$hash.resume.tmp").delete()
 
         if (deleteLocalFiles) {
             val saveDir = File(task.savePath)
@@ -316,9 +497,18 @@ class TorrentEngineManager(
             }
 
             val st = handle.status()
+            if (hash in pausedSet && !st.flags().and_(TorrentFlags.PAUSED).non_zero()) {
+                handle.pause()
+            }
+
             val ti = handle.torrentFile()
+            val isFinishedOrSeeding = st.isFinished || st.isSeeding
             val updatedFiles = if (ti != null) {
-                val fileProg = runCatching { handle.fileProgress() }.getOrNull()
+                val fileProg = try {
+                    handle.fileProgress()
+                } catch (_: Throwable) {
+                    null
+                }
                 val chosenSet = desiredSelectionMap[hash]
                     ?: task.selectedFileIndices.takeIf { it.isNotEmpty() }?.toSet()
                 (0 until ti.numFiles()).map { idx ->
@@ -331,7 +521,13 @@ class TorrentEngineManager(
                         handle.filePriority(idx) != Priority.IGNORE
                     }
                     val video = isVideoFileName(path)
-                    val playable = video && isFilePlayable(task, idx)
+                    val playable = video && isFilePlayableInternal(
+                        handle = handle,
+                        ti = ti,
+                        fileIndex = idx,
+                        fileProgress = fileProg,
+                        isFinishedOrSeeding = isFinishedOrSeeding,
+                    )
                     TorrentFileEntry(
                         index = idx,
                         path = path,
@@ -361,7 +557,7 @@ class TorrentEngineManager(
                 hash in pausedSet -> TaskStatus.PAUSED
                 streamingFileIndex != null -> TaskStatus.STREAMING
                 !st.hasMetadata() -> TaskStatus.PARSING
-                st.isFinished || st.isSeeding || (totalWanted > 0L && totalWantedDone >= totalWanted) -> TaskStatus.COMPLETED
+                isFinishedOrSeeding || (totalWanted > 0L && totalWantedDone >= totalWanted) -> TaskStatus.COMPLETED
                 updatedFiles.any { it.isVideo && it.playable } -> TaskStatus.PLAYABLE
                 st.state() == TorrentStatus.State.DOWNLOADING && (st.downloadPayloadRate() > 0 || st.numPeers() > 0) -> TaskStatus.DOWNLOADING
                 else -> TaskStatus.WAITING
@@ -417,27 +613,53 @@ class TorrentEngineManager(
                 return ti.files().fileSize(fileIndex)
             }
         }
-        return resolveMediaFile(task, fileIndex)?.length() ?: 0L
+        return task.files.firstOrNull { it.index == fileIndex }?.sizeBytes
+            ?.takeIf { it > 0L }
+            ?: resolveMediaFile(task, fileIndex)?.length()
+            ?: 0L
     }
 
     override fun isFilePlayable(task: DownloadTask, fileIndex: Int): Boolean {
         val hash = task.infoHash.lowercase()
         val handle = findHandle(hash)
         if (handle == null || !handle.isValid) {
-            val f = resolveMediaFile(task, fileIndex)
+            // Never trust logical file.length() on sparse torrent files unless task is verified COMPLETED.
+            if (task.status != TaskStatus.COMPLETED) return false
+            val f = resolveMediaFile(task, fileIndex) ?: return false
             val expected = getFileSize(task, fileIndex)
-            return f != null && f.exists() && expected > 0L && f.length() >= expected
+            return f.exists() && expected > 0L && f.length() >= expected
         }
         val ti = handle.torrentFile() ?: return false
+        val progress = try {
+            handle.fileProgress()
+        } catch (_: Throwable) {
+            null
+        }
+        val st = handle.status()
+        return isFilePlayableInternal(
+            handle = handle,
+            ti = ti,
+            fileIndex = fileIndex,
+            fileProgress = progress,
+            isFinishedOrSeeding = st.isFinished || st.isSeeding,
+        )
+    }
+
+    private fun isFilePlayableInternal(
+        handle: TorrentHandle,
+        ti: TorrentInfo,
+        fileIndex: Int,
+        fileProgress: LongArray?,
+        isFinishedOrSeeding: Boolean,
+    ): Boolean {
         if (fileIndex !in 0 until ti.numFiles()) return false
         val fileSize = ti.files().fileSize(fileIndex)
         if (fileSize <= 0L) return false
 
-        val progress = runCatching { handle.fileProgress() }.getOrNull()
-        if (progress != null && fileIndex < progress.size && progress[fileIndex] >= fileSize) {
+        if (fileProgress != null && fileIndex < fileProgress.size && fileProgress[fileIndex] >= fileSize) {
             return true
         }
-        if (handle.status().isFinished || handle.status().isSeeding) {
+        if (isFinishedOrSeeding) {
             return true
         }
 
@@ -469,43 +691,75 @@ class TorrentEngineManager(
         val file = resolveMediaFile(task, fileIndex) ?: return false
         val handle = findHandle(hash)
         if (handle == null || !handle.isValid) {
-            return file.exists() && file.length() > startByte
+            // Only serve directly from disk when task is verified COMPLETED (sparse files have logical length without data).
+            return task.status == TaskStatus.COMPLETED && file.exists() && file.length() > startByte
         }
         val ti = handle.torrentFile() ?: return false
         if (fileIndex !in 0 until ti.numFiles()) return false
         val fileSize = ti.files().fileSize(fileIndex)
-        if (startByte >= fileSize) return false
+        if (fileSize <= 0L || startByte < 0L || startByte >= fileSize) return false
 
         val clampedLen = min(length.toLong(), fileSize - startByte).toInt().coerceAtLeast(1)
         val firstPiece = ti.mapFile(fileIndex, startByte, 1).piece()
         val lastPiece = ti.mapFile(fileIndex, startByte + clampedLen - 1L, 1).piece()
         val maxFilePiece = ti.mapFile(fileIndex, (fileSize - 1L).coerceAtLeast(0L), 1).piece()
+        val tailOffset = (fileSize - min(TAIL_PLAYABLE_BYTES, fileSize)).coerceAtLeast(0L)
+        val tailStartPiece = ti.mapFile(fileIndex, tailOffset, 1).piece()
+        val coordKey = "$hash:$fileIndex"
+        val now = System.currentTimeMillis()
 
         if (handle.filePriority(fileIndex) == Priority.IGNORE) {
             handle.filePriority(fileIndex, Priority.DEFAULT)
         }
 
-        val allHave = (firstPiece..lastPiece).all { handle.havePiece(it) }
-        if (allHave && file.exists() && file.length() >= startByte + clampedLen) {
+        val allHaveInitially = (firstPiece..lastPiece).all { handle.havePiece(it) }
+        if (allHaveInitially && file.exists() && file.length() >= startByte + clampedLen) {
+            if (rangeCoordinator.shouldPrefetch(coordKey, lastPiece + 1, tailStartPiece, maxFilePiece, now)) {
+                prefetchAhead(handle, lastPiece + 1, maxFilePiece)
+            }
             return true
         }
 
-        handle.setSequentialRange(firstPiece, maxFilePiece)
+        if (rangeCoordinator.shouldUpdateSequentialRange(coordKey, firstPiece, maxFilePiece, tailStartPiece, now)) {
+            handle.setSequentialRange(firstPiece, maxFilePiece)
+        }
+
         for (p in firstPiece..lastPiece) {
-            if (!handle.havePiece(p)) {
+            if (!handle.havePiece(p) && handle.piecePriority(p) != Priority.TOP_PRIORITY) {
                 handle.piecePriority(p, Priority.TOP_PRIORITY)
                 handle.setPieceDeadline(p, 0)
             }
         }
-        prefetchAhead(handle, lastPiece + 1, maxFilePiece)
+        if (rangeCoordinator.shouldPrefetch(coordKey, lastPiece + 1, tailStartPiece, maxFilePiece, now)) {
+            prefetchAhead(handle, lastPiece + 1, maxFilePiece)
+        }
 
+        val signal = signalFor(hash)
         val deadline = System.currentTimeMillis() + timeoutMs
+        var waited = false
         while (System.currentTimeMillis() < deadline && !isCancelled()) {
-            val ready = (firstPiece..lastPiece).all { handle.havePiece(it) }
-            if (ready && file.exists() && file.length() >= startByte + clampedLen) {
-                return true
+            if (!handle.isValid || hash in pausedSet || errorMap[hash] != null) {
+                return false
             }
-            Thread.sleep(50L)
+            val ready = (firstPiece..lastPiece).all { handle.havePiece(it) }
+            if (ready) {
+                if (waited) {
+                    try {
+                        handle.flushCache()
+                    } catch (_: Throwable) {
+                        // Best-effort flush before FUSE read
+                    }
+                }
+                if (file.exists() && file.length() >= startByte + clampedLen) {
+                    return true
+                }
+            }
+            waited = true
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            signal.lock.withLock {
+                signal.available.await(min(remaining, 100L), TimeUnit.MILLISECONDS)
+            }
         }
         return false
     }
@@ -525,7 +779,12 @@ class TorrentEngineManager(
         val tailStart = ti.mapFile(fileIndex, (size - tailSpan).coerceAtLeast(0L), 1).piece()
         val tailEnd = ti.mapFile(fileIndex, (size - 1L).coerceAtLeast(0L), 1).piece()
 
+        if (handle.filePriority(fileIndex) == Priority.IGNORE) {
+            handle.filePriority(fileIndex, Priority.DEFAULT)
+        }
         handle.setSequentialRange(headStart, tailEnd)
+        rangeCoordinator.recordBoost("$hash:$fileIndex", headStart, System.currentTimeMillis())
+
         for (p in headStart..headEnd) {
             if (!handle.havePiece(p)) {
                 handle.piecePriority(p, Priority.TOP_PRIORITY)
@@ -543,7 +802,7 @@ class TorrentEngineManager(
     private fun prefetchAhead(handle: TorrentHandle, startPiece: Int, maxFilePiece: Int) {
         val end = min(startPiece + 5, maxFilePiece)
         for ((offset, p) in (startPiece..end).withIndex()) {
-            if (!handle.havePiece(p)) {
+            if (!handle.havePiece(p) && handle.piecePriority(p) != Priority.TOP_PRIORITY) {
                 handle.piecePriority(p, Priority.SIX)
                 handle.setPieceDeadline(p, (offset + 1) * 250)
             }
@@ -631,17 +890,28 @@ class TorrentEngineManager(
         val ti = handle.torrentFile() ?: return
         val hash = handle.infoHash().toHex().lowercase()
         val outFile = File(metadataCacheDir, "$hash.torrent")
-        if (!outFile.exists()) {
-            runCatching {
+        if (!outFile.exists() || outFile.length() == 0L) {
+            try {
                 val params = org.libtorrent4j.swig.add_torrent_params().apply {
                     set_ti(ti.swig())
                 }
                 val vec = libtorrent.write_torrent_file_buf_ex(params)
                 val bytes = Vectors.byte_vector2bytes(vec)
                 if (bytes.isNotEmpty()) {
-                    outFile.writeBytes(bytes)
+                    writeAtomicBytes(outFile, bytes)
                 }
+            } catch (_: Throwable) {
+                // Ignore transient metadata persistence errors
             }
+        }
+    }
+
+    private fun writeAtomicBytes(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            tmp.delete()
         }
     }
 
@@ -652,10 +922,9 @@ class TorrentEngineManager(
         return if (handle != null && handle.isValid) handle else null
     }
 
-    private fun buildFlags(sequential: Boolean, paused: Boolean): torrent_flags_t {
+    private fun buildFlags(sequential: Boolean): torrent_flags_t {
         var flags = torrent_flags_t()
         if (sequential) flags = flags.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-        if (paused) flags = flags.or_(TorrentFlags.PAUSED)
         return flags
     }
 

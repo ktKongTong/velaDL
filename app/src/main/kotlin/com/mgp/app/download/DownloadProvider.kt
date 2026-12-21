@@ -42,4 +42,10 @@ interface DownloadProvider {
     ): Boolean
 
     fun boostFileForPlayback(task: DownloadTask, fileIndex: Int)
+
+    fun markPaused(taskId: String) {}
+
+    fun cacheMetadata(infoHash: String, torrentBytes: ByteArray?, selectedIndices: List<Int>) {}
+
+    fun inferFileName(url: String): String = url
 }

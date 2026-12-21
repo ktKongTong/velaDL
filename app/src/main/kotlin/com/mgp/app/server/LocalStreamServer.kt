@@ -11,6 +11,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
@@ -39,7 +41,8 @@ data class StreamServerStatus(
 
 /**
  * Localhost-only HTTP/1.1 Range server (`127.0.0.1`) secured with a per-session random token.
- * Supports seeking into un-downloaded positions by blocking on [DownloadTaskManager.ensureRangeAvailable].
+ * Supports HTTP/1.1 keep-alive, concurrent player Range probes, and non-truncating buffering
+ * waits via [DownloadTaskManager.ensureRangeAvailable].
  */
 class LocalStreamServer(
     private val downloadTaskManager: DownloadTaskManager,
@@ -51,6 +54,8 @@ class LocalStreamServer(
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
     private var executor: ExecutorService? = null
+
+    @Volatile
     private var sessionToken: String = ""
 
     @Synchronized
@@ -61,16 +66,17 @@ class LocalStreamServer(
         }
 
         val token = generateToken()
-        val socket = runCatching {
+        val socket = try {
             ServerSocket(18080, 32, InetAddress.getByName("127.0.0.1"))
-        }.getOrElse {
+        } catch (_: Throwable) {
             ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
         }
 
+        val pool = Executors.newCachedThreadPool()
         sessionToken = token
         serverSocket = socket
+        executor = pool
         runningFlag.set(true)
-        executor = Executors.newCachedThreadPool()
 
         val next = StreamServerStatus(
             running = true,
@@ -83,8 +89,16 @@ class LocalStreamServer(
 
         acceptThread = Thread {
             while (runningFlag.get() && !socket.isClosed) {
-                val client = runCatching { socket.accept() }.getOrNull() ?: break
-                executor?.execute { handleClient(client) }
+                val client = try {
+                    socket.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                try {
+                    pool.execute { handleClient(client) }
+                } catch (_: RejectedExecutionException) {
+                    closeQuietly(client)
+                }
             }
         }.apply {
             name = "mgp-http-stream-accept"
@@ -141,137 +155,176 @@ class LocalStreamServer(
     @Synchronized
     fun stop() {
         runningFlag.set(false)
+        sessionToken = ""
         downloadTaskManager.markStreamingFile(null, null)
-        runCatching { serverSocket?.close() }
+        closeQuietly(serverSocket)
         serverSocket = null
         executor?.shutdownNow()
         executor = null
+        acceptThread?.interrupt()
         acceptThread = null
         _status.value = StreamServerStatus()
     }
 
     private fun handleClient(socket: Socket) {
-        socket.use { client ->
-            client.soTimeout = 35_000
-            val input = BufferedInputStream(client.getInputStream())
-            val output = BufferedOutputStream(client.getOutputStream())
+        val connectionAborted = AtomicBoolean(false)
+        try {
+            socket.use { client ->
+                client.soTimeout = SOCKET_SO_TIMEOUT_MS
+                val input = BufferedInputStream(client.getInputStream())
+                val output = BufferedOutputStream(client.getOutputStream())
 
-            val requestLine = readHttpLine(input) ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0].uppercase()
-            val rawPath = parts[1].substringBefore('?')
+                while (runningFlag.get() && !client.isClosed && !connectionAborted.get()) {
+                    val requestLine = readHttpLine(input) ?: break
+                    if (requestLine.isBlank()) continue
+                    val parts = requestLine.split(" ")
+                    if (parts.size < 2) break
+                    val method = parts[0].uppercase()
+                    val rawPath = parts[1].substringBefore('?')
+                    val httpVersion = parts.getOrNull(2)?.uppercase() ?: "HTTP/1.1"
 
-            val headers = mutableMapOf<String, String>()
-            while (true) {
-                val line = readHttpLine(input) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase()] =
-                        line.substring(colon + 1).trim()
-                }
-            }
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = readHttpLine(input) ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            headers[line.substring(0, colon).trim().lowercase()] =
+                                line.substring(colon + 1).trim()
+                        }
+                    }
 
-            if (method != "GET" && method != "HEAD") {
-                writeSimpleResponse(output, 405, "Method Not Allowed")
-                return
-            }
+                    val connectionHeader = headers["connection"]
+                    val keepAlive = (httpVersion != "HTTP/1.0" && !connectionHeader.equals("close", ignoreCase = true)) ||
+                        connectionHeader.equals("keep-alive", ignoreCase = true)
 
-            // Expected: /stream/<token>/<infoHash>/<fileIndex>/<filename>
-            val segments = rawPath.trimStart('/').split("/")
-            if (segments.size < 4 || segments[0] != "stream") {
-                writeSimpleResponse(output, 404, "Not Found")
-                return
-            }
-            val token = segments[1]
-            if (token != sessionToken || token.isBlank()) {
-                writeSimpleResponse(output, 403, "Forbidden")
-                return
-            }
+                    if (method != "GET" && method != "HEAD") {
+                        writeSimpleResponse(output, 405, "Method Not Allowed")
+                        break
+                    }
 
-            val infoHash = segments[2].lowercase()
-            val fileIndex = segments[3].toIntOrNull()
-            if (fileIndex == null) {
-                writeSimpleResponse(output, 400, "Bad Request")
-                return
-            }
+                    // Expected: /stream/<token>/<infoHash>/<fileIndex>/<filename>
+                    val segments = rawPath.trimStart('/').split("/")
+                    if (segments.size < 4 || segments[0] != "stream") {
+                        writeSimpleResponse(output, 404, "Not Found")
+                        break
+                    }
+                    val token = segments[1]
+                    val currentToken = sessionToken
+                    if (currentToken.isBlank() || token != currentToken) {
+                        writeSimpleResponse(output, 403, "Forbidden")
+                        break
+                    }
 
-            val fileName = if (segments.size >= 5) {
-                runCatching { URLDecoder.decode(segments[4], StandardCharsets.UTF_8.name()) }
-                    .getOrDefault("video.mp4")
-            } else {
-                "video.mp4"
-            }
+                    val infoHash = segments[2].lowercase()
+                    val fileIndex = segments[3].toIntOrNull()
+                    if (fileIndex == null) {
+                        writeSimpleResponse(output, 400, "Bad Request")
+                        break
+                    }
 
-            val file = runBlocking { downloadTaskManager.resolveMediaFile(infoHash, fileIndex) }
-            val totalLength = runBlocking { downloadTaskManager.getFileSize(infoHash, fileIndex) }
-            if (file == null || totalLength <= 0L) {
-                writeSimpleResponse(output, 404, "Media Not Ready")
-                return
-            }
+                    val fileName = if (segments.size >= 5) {
+                        runCatching { URLDecoder.decode(segments[4], StandardCharsets.UTF_8.name()) }
+                            .getOrDefault("video.mp4")
+                    } else {
+                        "video.mp4"
+                    }
 
-            val rangeHeader = headers["range"]
-            val (start, end, isPartial) = parseRangeHeader(rangeHeader, totalLength)
-            if (start < 0L || end < start || end >= totalLength) {
-                val headerText = buildString {
-                    append("HTTP/1.1 416 Range Not Satisfiable\r\n")
-                    append("Content-Range: bytes */$totalLength\r\n")
-                    append("Connection: close\r\n\r\n")
-                }
-                output.write(headerText.toByteArray(StandardCharsets.US_ASCII))
-                output.flush()
-                return
-            }
+                    val file = runBlocking { downloadTaskManager.resolveMediaFile(infoHash, fileIndex) }
+                    val totalLength = runBlocking { downloadTaskManager.getFileSize(infoHash, fileIndex) }
+                    if (file == null || totalLength <= 0L) {
+                        writeSimpleResponse(output, 404, "Media Not Ready")
+                        break
+                    }
 
-            val contentLength = end - start + 1L
-            val mimeType = guessVideoMimeType(fileName)
-            Log.d("mgpStream", "$method $rawPath range=${rangeHeader ?: "none"} -> $start-$end/$totalLength")
+                    val rangeHeader = headers["range"]
+                    val (start, end, isPartial) = parseRangeHeader(rangeHeader, totalLength)
+                    if (start < 0L || end < start || end >= totalLength) {
+                        val headerText = buildString {
+                            append("HTTP/1.1 416 Range Not Satisfiable\r\n")
+                            append("Content-Range: bytes */$totalLength\r\n")
+                            append("Content-Length: 0\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        output.write(headerText.toByteArray(StandardCharsets.US_ASCII))
+                        output.flush()
+                        break
+                    }
 
-            if (method == "GET") {
-                val firstChunk = min(STREAM_CHUNK_BYTES.toLong(), contentLength).toInt()
-                val initialReady = runBlocking {
-                    downloadTaskManager.ensureRangeAvailable(
-                        taskId = infoHash,
+                    val contentLength = end - start + 1L
+                    val mimeType = guessVideoMimeType(fileName)
+                    logDebug("$method $rawPath range=${rangeHeader ?: "none"} -> $start-$end/$totalLength")
+
+                    val isCancelled = {
+                        !runningFlag.get() || client.isClosed || connectionAborted.get()
+                    }
+
+                    if (method == "GET") {
+                        val firstChunk = min(STREAM_CHUNK_BYTES.toLong(), contentLength).toInt()
+                        val initialReady = runBlocking {
+                            downloadTaskManager.ensureRangeAvailable(
+                                taskId = infoHash,
+                                fileIndex = fileIndex,
+                                startByte = start,
+                                length = firstChunk,
+                                isCancelled = isCancelled,
+                                timeoutMs = INITIAL_PROBE_TIMEOUT_MS,
+                            )
+                        }
+                        if (!initialReady) {
+                            logWarn("Timeout waiting for range $start+$firstChunk of $infoHash[$fileIndex]")
+                            writeSimpleResponse(
+                                output = output,
+                                code = 503,
+                                reason = "Buffering Timeout",
+                                extraHeaders = "Retry-After: 2\r\n",
+                            )
+                            break
+                        }
+                    }
+
+                    val responseHeader = buildString {
+                        if (isPartial) {
+                            append("HTTP/1.1 206 Partial Content\r\n")
+                            append("Content-Range: bytes $start-$end/$totalLength\r\n")
+                        } else {
+                            append("HTTP/1.1 200 OK\r\n")
+                        }
+                        append("Content-Type: $mimeType\r\n")
+                        append("Accept-Ranges: bytes\r\n")
+                        append("Content-Length: $contentLength\r\n")
+                        append("Cache-Control: no-store\r\n")
+                        append("Connection: ${if (keepAlive) "keep-alive" else "close"}\r\n\r\n")
+                    }
+                    output.write(responseHeader.toByteArray(StandardCharsets.US_ASCII))
+                    output.flush()
+
+                    if (method == "HEAD") {
+                        if (!keepAlive) break
+                        continue
+                    }
+
+                    val completedFully = streamFileRange(
+                        infoHash = infoHash,
                         fileIndex = fileIndex,
-                        startByte = start,
-                        length = firstChunk,
-                        isCancelled = { !runningFlag.get() },
+                        file = file,
+                        start = start,
+                        end = end,
+                        output = output,
+                        isCancelled = isCancelled,
+                        onAbort = { connectionAborted.set(true) },
                     )
-                }
-                if (!initialReady) {
-                    Log.w("mgpStream", "Timeout waiting for range $start+$firstChunk of $infoHash[$fileIndex]")
-                    writeSimpleResponse(output, 503, "Buffering Timeout")
-                    return
+                    if (!completedFully || !keepAlive) {
+                        break
+                    }
                 }
             }
-
-            val responseHeader = buildString {
-                if (isPartial) {
-                    append("HTTP/1.1 206 Partial Content\r\n")
-                    append("Content-Range: bytes $start-$end/$totalLength\r\n")
-                } else {
-                    append("HTTP/1.1 200 OK\r\n")
-                }
-                append("Content-Type: $mimeType\r\n")
-                append("Accept-Ranges: bytes\r\n")
-                append("Content-Length: $contentLength\r\n")
-                append("Cache-Control: no-store\r\n")
-                append("Connection: close\r\n\r\n")
-            }
-            output.write(responseHeader.toByteArray(StandardCharsets.US_ASCII))
-            output.flush()
-
-            if (method == "HEAD") return
-
-            streamFileRange(
-                infoHash = infoHash,
-                fileIndex = fileIndex,
-                file = file,
-                start = start,
-                end = end,
-                output = output,
-            )
+        } catch (_: IOException) {
+            // Client closed connection or timed out
+        } catch (_: Throwable) {
+            // Ensure worker thread exits cleanly
+        } finally {
+            connectionAborted.set(true)
         }
     }
 
@@ -282,13 +335,16 @@ class LocalStreamServer(
         start: Long,
         end: Long,
         output: BufferedOutputStream,
-    ) {
+        isCancelled: () -> Boolean,
+        onAbort: () -> Unit,
+    ): Boolean {
         val buffer = ByteArray(STREAM_CHUNK_BYTES)
         var offset = start
         var raf: RandomAccessFile? = null
+        var stallStartMs = 0L
 
         try {
-            while (offset <= end && runningFlag.get()) {
+            while (offset <= end && !isCancelled()) {
                 val chunkLen = min(STREAM_CHUNK_BYTES.toLong(), end - offset + 1L).toInt()
                 val available = runBlocking {
                     downloadTaskManager.ensureRangeAvailable(
@@ -296,54 +352,69 @@ class LocalStreamServer(
                         fileIndex = fileIndex,
                         startByte = offset,
                         length = chunkLen,
-                        isCancelled = { !runningFlag.get() },
+                        isCancelled = isCancelled,
+                        timeoutMs = CHUNK_WAIT_SLICE_MS,
                     )
                 }
-                if (!available) break
+                if (!available) {
+                    if (isCancelled()) break
+                    val activelyDownloading = runBlocking {
+                        downloadTaskManager.isTaskActivelyDownloading(infoHash)
+                    }
+                    if (!activelyDownloading) break
+                    val now = System.currentTimeMillis()
+                    if (stallStartMs == 0L) stallStartMs = now
+                    if ((now - stallStartMs) >= MAX_STREAM_STALL_MS) {
+                        logWarn("Max mid-stream stall exceeded for $infoHash[$fileIndex] at $offset")
+                        break
+                    }
+                    continue
+                }
+                stallStartMs = 0L
 
                 val opened = raf ?: RandomAccessFile(file, "r").also { raf = it }
                 opened.seek(offset)
                 val read = opened.read(buffer, 0, chunkLen)
-                if (read <= 0) break
+                if (read <= 0) {
+                    val now = System.currentTimeMillis()
+                    if (stallStartMs == 0L) stallStartMs = now
+                    if (!file.exists() || (now - stallStartMs) >= MAX_STREAM_STALL_MS) break
+                    Thread.sleep(25L)
+                    continue
+                }
 
                 output.write(buffer, 0, read)
                 offset += read.toLong()
             }
             output.flush()
+            return offset > end
         } catch (_: EOFException) {
-            // Client closed connection cleanly
+            onAbort()
+            return false
+        } catch (_: IOException) {
+            onAbort()
+            return false
         } catch (_: Throwable) {
-            // Player disconnected or seeked to a new Range
+            onAbort()
+            return false
         } finally {
-            runCatching { raf?.close() }
+            closeQuietly(raf)
         }
     }
 
-    private fun parseRangeHeader(rangeHeader: String?, totalLength: Long): Triple<Long, Long, Boolean> {
-        if (rangeHeader.isNullOrBlank() || !rangeHeader.startsWith("bytes=", ignoreCase = true)) {
-            return Triple(0L, totalLength - 1L, false)
-        }
-        val spec = rangeHeader.substringAfter("bytes=").substringBefore(',').trim()
-        val dash = spec.indexOf('-')
-        if (dash < 0) return Triple(0L, totalLength - 1L, false)
-
-        val startStr = spec.substring(0, dash).trim()
-        val endStr = spec.substring(dash + 1).trim()
-
-        return if (startStr.isEmpty()) {
-            val suffix = endStr.toLongOrNull() ?: return Triple(-1L, -1L, true)
-            val start = (totalLength - suffix).coerceAtLeast(0L)
-            Triple(start, totalLength - 1L, true)
-        } else {
-            val start = startStr.toLongOrNull() ?: return Triple(-1L, -1L, true)
-            val end = endStr.toLongOrNull()?.coerceAtMost(totalLength - 1L) ?: (totalLength - 1L)
-            Triple(start, end, true)
-        }
-    }
-
-    private fun writeSimpleResponse(output: BufferedOutputStream, code: Int, reason: String) {
+    private fun writeSimpleResponse(
+        output: BufferedOutputStream,
+        code: Int,
+        reason: String,
+        extraHeaders: String = "",
+    ) {
         val body = "$code $reason\n".toByteArray(StandardCharsets.UTF_8)
-        val header = "HTTP/1.1 $code $reason\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        val header = buildString {
+            append("HTTP/1.1 $code $reason\r\n")
+            if (extraHeaders.isNotEmpty()) append(extraHeaders)
+            append("Content-Length: ${body.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }
         output.write(header.toByteArray(StandardCharsets.US_ASCII))
         output.write(body)
         output.flush()
@@ -372,7 +443,77 @@ class LocalStreamServer(
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    private fun closeQuietly(closeable: AutoCloseable?) {
+        if (closeable == null) return
+        try {
+            closeable.close()
+        } catch (_: Throwable) {
+            // Ignore close error
+        }
+    }
+
+    private fun logDebug(message: String) {
+        try {
+            Log.d("mgpStream", message)
+        } catch (_: Throwable) {
+            // Not running on Android runtime
+        }
+    }
+
+    private fun logWarn(message: String) {
+        try {
+            Log.w("mgpStream", message)
+        } catch (_: Throwable) {
+            // Not running on Android runtime
+        }
+    }
+
     companion object {
         private const val STREAM_CHUNK_BYTES = 64 * 1024
+        private const val SOCKET_SO_TIMEOUT_MS = 35_000
+        private const val INITIAL_PROBE_TIMEOUT_MS = 20_000L
+        private const val CHUNK_WAIT_SLICE_MS = 10_000L
+        private const val MAX_STREAM_STALL_MS = 90_000L
+
+        /**
+         * Parses an HTTP `Range` header into `(startInclusive, endInclusive, isPartial)`.
+         * Returns `start = -1L` when the range is unsatisfiable or syntactically malformed (`416`).
+         */
+        internal fun parseRangeHeader(rangeHeader: String?, totalLength: Long): Triple<Long, Long, Boolean> {
+            if (totalLength <= 0L) {
+                return Triple(-1L, -1L, true)
+            }
+            if (rangeHeader.isNullOrBlank()) {
+                return Triple(0L, totalLength - 1L, false)
+            }
+            val trimmed = rangeHeader.trim()
+            if (!trimmed.startsWith("bytes=", ignoreCase = true)) {
+                return Triple(0L, totalLength - 1L, false)
+            }
+            val spec = trimmed.substring(6).substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash < 0) return Triple(-1L, -1L, true)
+
+            val startStr = spec.substring(0, dash).trim()
+            val endStr = spec.substring(dash + 1).trim()
+
+            return if (startStr.isEmpty()) {
+                val suffix = endStr.toLongOrNull() ?: return Triple(-1L, -1L, true)
+                if (suffix <= 0L) return Triple(-1L, -1L, true)
+                val start = (totalLength - suffix).coerceAtLeast(0L)
+                Triple(start, totalLength - 1L, true)
+            } else {
+                val start = startStr.toLongOrNull() ?: return Triple(-1L, -1L, true)
+                if (start < 0L) return Triple(-1L, -1L, true)
+                val end = if (endStr.isEmpty()) {
+                    totalLength - 1L
+                } else {
+                    val parsedEnd = endStr.toLongOrNull() ?: return Triple(-1L, -1L, true)
+                    if (parsedEnd < start) return Triple(-1L, -1L, true)
+                    parsedEnd.coerceAtMost(totalLength - 1L)
+                }
+                Triple(start, end, true)
+            }
+        }
     }
 }
