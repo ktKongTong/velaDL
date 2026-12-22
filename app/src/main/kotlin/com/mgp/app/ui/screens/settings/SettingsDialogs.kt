@@ -38,6 +38,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -367,93 +369,6 @@ internal fun AddSourceDialog(
                 enabled = canSubmit,
             ) {
                 Text("添加", maxLines = 1, softWrap = false)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", maxLines = 1, softWrap = false)
-            }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun TrackerListDialog(
-    initialUrl: String,
-    syncedTrackerCount: Int,
-    onSaveAndSync: (String) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
-    val urlValid = isValidHttpUrl(urlInput)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("配置 Tracker List 订阅") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("Tracker List URL") },
-                    placeholder = { Text("https://cf.trackerslist.com/best.txt") },
-                    singleLine = true,
-                    isError = urlInput.isNotBlank() && !urlValid,
-                    supportingText = if (urlInput.isNotBlank() && !urlValid) {
-                        { Text("请输入以 http:// 或 https:// 开头的列表地址") }
-                    } else {
-                        null
-                    },
-                    trailingIcon = if (urlInput.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { urlInput = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除")
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "快捷订阅预设",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TRACKER_LIST_PRESETS.forEach { (label, presetUrl) ->
-                        FilterChip(
-                            selected = urlInput.trim().equals(presetUrl, ignoreCase = true),
-                            onClick = { urlInput = presetUrl },
-                            shape = CircleShape,
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-                if (syncedTrackerCount > 0 || initialUrl.isNotBlank()) {
-                    TextButton(
-                        onClick = onClear,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    ) {
-                        Text(
-                            text = "清空已同步订阅 ($syncedTrackerCount)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSaveAndSync(urlInput) },
-                enabled = urlValid,
-            ) {
-                Text("保存并同步", maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {
@@ -910,6 +825,133 @@ internal fun TorrentEngineDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RateLimitDialog(
+    title: String,
+    initialKbps: Int,
+    presets: List<Pair<Int, String>>,
+    onSave: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(initialKbps) { mutableStateOf(initialKbps.toString()) }
+    val parsed = input.trim().toIntOrNull()
+    val valid = parsed != null && parsed >= 0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { s -> input = s.filter(Char::isDigit) },
+                    label = { Text("限速") },
+                    suffix = { Text("KB/s", style = MaterialTheme.typography.labelSmall) },
+                    supportingText = { Text("0 表示不限速") },
+                    singleLine = true,
+                    isError = input.isNotBlank() && !valid,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presets.forEach { (kbps, label) ->
+                        FilterChip(
+                            selected = parsed == kbps,
+                            onClick = { input = kbps.toString() },
+                            shape = CircleShape,
+                            label = { Text(label, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsed?.let(onSave) },
+                enabled = valid,
+            ) {
+                Text("保存", maxLines = 1, softWrap = false)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", maxLines = 1, softWrap = false)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun CustomBackgroundDialog(
+    hasBackground: Boolean,
+    dim: Float,
+    onPickImage: () -> Unit,
+    onDimChange: (Float) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义背景") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButtonCompat(
+                    label = if (hasBackground) "更换图片" else "从相册选择",
+                    onClick = onPickImage,
+                )
+                if (hasBackground) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "遮罩浓度 ${(dim * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Slider(
+                            value = dim,
+                            onValueChange = onDimChange,
+                            valueRange = 0.25f..0.92f,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成", maxLines = 1, softWrap = false)
+            }
+        },
+        dismissButton = if (hasBackground) {
+            {
+                TextButton(onClick = onClear) {
+                    Text("恢复默认", maxLines = 1, softWrap = false)
+                }
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun FilledTonalButtonCompat(
+    label: String,
+    onClick: () -> Unit,
+) {
+    androidx.compose.material3.FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(label, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 internal fun StreamingStrategyDialog(
     currentStrategy: StreamingStrategy,
@@ -919,7 +961,7 @@ internal fun StreamingStrategyDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("流媒体读取策略") },
+        title = { Text("边下边播") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!BuiltinEngineDescriptors.isCapabilitySupported(activeEngine, EngineCapability.STREAMING_STRATEGY)) {

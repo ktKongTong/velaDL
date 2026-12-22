@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
@@ -43,6 +48,8 @@ import com.mgp.app.ui.screens.settings.AddManualTrackerDialog
 import com.mgp.app.ui.screens.settings.AddSourceDialog
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
 import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
+import com.mgp.app.ui.screens.settings.CustomBackgroundDialog
+import com.mgp.app.ui.screens.settings.CustomTrackersSheet
 import com.mgp.app.ui.screens.settings.DarkModeDialog
 import com.mgp.app.ui.screens.settings.DhtBootstrapSheet
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
@@ -51,16 +58,15 @@ import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.MaxConcurrentDialog
 import com.mgp.app.ui.screens.settings.MaxConnectionsDialog
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
+import com.mgp.app.ui.screens.settings.RateLimitDialog
 import com.mgp.app.ui.screens.settings.ResetSourcesDialog
 import com.mgp.app.ui.screens.settings.SettingsSectionHeader
 import com.mgp.app.ui.screens.settings.SourcesManagerSheet
-import com.mgp.app.ui.screens.settings.SpeedLimitsSheet
 import com.mgp.app.ui.screens.settings.StorageLocationDialog
 import com.mgp.app.ui.screens.settings.StreamingStrategyDialog
 import com.mgp.app.ui.screens.settings.ThemePresetDialog
 import com.mgp.app.ui.screens.settings.TorrentEngineDialog
-import com.mgp.app.ui.screens.settings.TrackerListDialog
-import com.mgp.app.ui.screens.settings.TrackerManagerSheet
+import com.mgp.app.ui.screens.settings.TrackerSubscriptionsSheet
 import com.mgp.app.ui.theme.MgpThemePreset
 import com.mgp.app.ui.theme.ThemePresetStore
 import org.koin.androidx.compose.koinViewModel
@@ -76,13 +82,39 @@ fun SettingsScreen(
     val settings = uiState.settings
     val selectedThemePreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
+    val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
+    val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
+    val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
     val defaultSourcesById = remember { AppSettings.defaultSources().associateBy { it.id } }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(context, settings.trackerListUrl, settings.syncedTrackers.size) {
+        TrackerSubscriptionStore.ensureLoaded(
+            context = context,
+            legacyUrl = settings.trackerListUrl,
+            legacySyncedTrackers = settings.syncedTrackers,
+            legacyUpdatedAtMs = settings.trackerListUpdatedAtMs,
+        )
+    }
+
+    LaunchedEffect(uiState.trackerSyncMessage) {
+        val msg = uiState.trackerSyncMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeTrackerSyncMessage()
+    }
 
     var hasAllFilesAccess by remember { mutableStateOf(DownloadTaskManager.hasPublicStorageAccess(context)) }
     val legacyStorageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
         hasAllFilesAccess = DownloadTaskManager.hasPublicStorageAccess(context)
+    }
+    val backgroundPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            ThemePresetStore.setCustomBackgroundFromUri(context, uri)
+        }
     }
 
     fun requestPublicStoragePermission() {
@@ -115,16 +147,18 @@ fun SettingsScreen(
     var showTorrentEngineDialog by remember { mutableStateOf(false) }
     var showStorageLocationDialog by remember { mutableStateOf(false) }
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
-    var showSpeedLimitsSheet by remember { mutableStateOf(false) }
+    var showDownloadLimitDialog by remember { mutableStateOf(false) }
+    var showUploadLimitDialog by remember { mutableStateOf(false) }
     var showStreamingStrategyDialog by remember { mutableStateOf(false) }
     var showMaxConnectionsDialog by remember { mutableStateOf(false) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
-    var showTrackerListDialog by remember { mutableStateOf(false) }
-    var showTrackersSheet by remember { mutableStateOf(false) }
+    var showTrackerSubsSheet by remember { mutableStateOf(false) }
+    var showCustomTrackersSheet by remember { mutableStateOf(false) }
     var showAddManualTrackerDialog by remember { mutableStateOf(false) }
     var showBatchEditTrackersDialog by remember { mutableStateOf(false) }
     var showDarkModeDialog by remember { mutableStateOf(false) }
     var showThemePresetDialog by remember { mutableStateOf(false) }
+    var showCustomBgDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -139,6 +173,7 @@ fun SettingsScreen(
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val topInset = contentPadding.calculateTopPadding()
+    val hasCustomBg = !customBgPath.isNullOrBlank()
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -149,14 +184,14 @@ fun SettingsScreen(
                 top = topInset + 8.dp,
                 bottom = contentPadding.calculateBottomPadding(),
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
                 Text(
                     text = "设置",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 2.dp),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
                 )
             }
 
@@ -178,7 +213,8 @@ fun SettingsScreen(
                     onEditStorageLocation = { showStorageLocationDialog = true },
                     onRequestStoragePermission = ::requestPublicStoragePermission,
                     onEditMaxConcurrent = { showMaxConcurrentDialog = true },
-                    onEditSpeedLimits = { showSpeedLimitsSheet = true },
+                    onEditDownloadLimit = { showDownloadLimitDialog = true },
+                    onEditUploadLimit = { showUploadLimitDialog = true },
                 )
             }
 
@@ -189,8 +225,7 @@ fun SettingsScreen(
                     networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,
-                    isSyncingTrackerList = uiState.isSyncingTrackerList,
-                    trackerSyncMessage = uiState.trackerSyncMessage,
+                    subscriptionCount = subscriptions.size,
                     onEditMaxConnections = { showMaxConnectionsDialog = true },
                     onToggleIpv6 = { enabled ->
                         viewModel.setIpv6Mode(if (enabled) Ipv6Mode.AUTO else Ipv6Mode.IPV4_ONLY)
@@ -200,9 +235,8 @@ fun SettingsScreen(
                     onToggleForceEncryption = viewModel::setForceEncryption,
                     onToggleDht = viewModel::setDhtEnabled,
                     onOpenDhtBootstrap = { showDhtBootstrapSheet = true },
-                    onEditTrackerList = { showTrackerListDialog = true },
-                    onSyncTrackerList = { viewModel.syncTrackerList() },
-                    onOpenTrackersSheet = { showTrackersSheet = true },
+                    onOpenTrackerSubscriptions = { showTrackerSubsSheet = true },
+                    onOpenCustomTrackers = { showCustomTrackersSheet = true },
                     onResetDefaults = viewModel::resetDownloadParameters,
                 )
             }
@@ -212,8 +246,10 @@ fun SettingsScreen(
                 AppearanceSectionCard(
                     selectedDarkMode = selectedDarkMode,
                     selectedPreset = selectedThemePreset,
+                    hasCustomBackground = hasCustomBg,
                     onEditDarkMode = { showDarkModeDialog = true },
                     onEditThemePreset = { showThemePresetDialog = true },
+                    onEditBackground = { showCustomBgDialog = true },
                 )
             }
         }
@@ -226,13 +262,21 @@ fun SettingsScreen(
                 .height(topInset + 16.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            backgroundColor,
-                            backgroundColor.copy(alpha = 0.85f),
-                            Color.Transparent,
-                        ),
+                        colors = if (hasCustomBg) {
+                            listOf(backgroundColor.copy(alpha = 0.55f), Color.Transparent)
+                        } else {
+                            listOf(backgroundColor, backgroundColor.copy(alpha = 0.85f), Color.Transparent)
+                        },
                     ),
                 ),
+        )
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = contentPadding.calculateBottomPadding()),
         )
     }
 
@@ -317,15 +361,28 @@ fun SettingsScreen(
             onDismiss = { showMaxConcurrentDialog = false },
         )
     }
-    if (showSpeedLimitsSheet) {
-        SpeedLimitsSheet(
-            initialDownloadKbps = settings.downloadLimitKbps,
-            initialUploadKbps = settings.uploadLimitKbps,
-            onSave = { dl, ul ->
-                viewModel.setSpeedLimits(dl, ul)
-                showSpeedLimitsSheet = false
+    if (showDownloadLimitDialog) {
+        RateLimitDialog(
+            title = "下载限速",
+            initialKbps = settings.downloadLimitKbps,
+            presets = listOf(0 to "不限速", 2048 to "2M", 5120 to "5M", 10240 to "10M"),
+            onSave = { dl ->
+                viewModel.setSpeedLimits(dl, settings.uploadLimitKbps)
+                showDownloadLimitDialog = false
             },
-            onDismiss = { showSpeedLimitsSheet = false },
+            onDismiss = { showDownloadLimitDialog = false },
+        )
+    }
+    if (showUploadLimitDialog) {
+        RateLimitDialog(
+            title = "上传限速",
+            initialKbps = settings.uploadLimitKbps,
+            presets = listOf(0 to "不限速", 256 to "256K", 512 to "512K", 1024 to "1M"),
+            onSave = { ul ->
+                viewModel.setSpeedLimits(settings.downloadLimitKbps, ul)
+                showUploadLimitDialog = false
+            },
+            onDismiss = { showUploadLimitDialog = false },
         )
     }
     if (showStreamingStrategyDialog) {
@@ -360,29 +417,31 @@ fun SettingsScreen(
             onDismiss = { showDhtBootstrapSheet = false },
         )
     }
-    if (showTrackerListDialog) {
-        TrackerListDialog(
-            initialUrl = settings.trackerListUrl,
-            syncedTrackerCount = settings.syncedTrackers.size,
-            onSaveAndSync = {
-                viewModel.syncTrackerList(it)
-                showTrackerListDialog = false
+    if (showTrackerSubsSheet) {
+        TrackerSubscriptionsSheet(
+            subscriptions = subscriptions,
+            isSyncing = uiState.isSyncingTrackerList,
+            snackbarMessage = uiState.trackerSyncMessage,
+            onConsumeSnackbar = viewModel::consumeTrackerSyncMessage,
+            onSyncAll = { viewModel.syncAllSubscriptions(context) },
+            onSyncOne = { sub -> viewModel.syncSingleSubscription(context, sub) },
+            onAdd = { url, label ->
+                val added = TrackerSubscriptionStore.add(context, url, label)
+                if (added != null) {
+                    viewModel.syncSingleSubscription(context, added)
+                }
             },
-            onClear = {
-                viewModel.clearTrackerList()
-                showTrackerListDialog = false
-            },
-            onDismiss = { showTrackerListDialog = false },
+            onRemove = { id -> viewModel.removeSubscriptionAndApply(context, id) },
+            onDismiss = { showTrackerSubsSheet = false },
         )
     }
-    if (showTrackersSheet) {
-        TrackerManagerSheet(
+    if (showCustomTrackersSheet) {
+        CustomTrackersSheet(
             customTrackers = settings.customTrackers,
-            syncedTrackers = settings.syncedTrackers,
             onAddManual = { showAddManualTrackerDialog = true },
             onBatchEditManual = { showBatchEditTrackersDialog = true },
             onRemoveCustom = viewModel::removeCustomTracker,
-            onDismiss = { showTrackersSheet = false },
+            onDismiss = { showCustomTrackersSheet = false },
         )
     }
     if (showAddManualTrackerDialog) {
@@ -423,6 +482,23 @@ fun SettingsScreen(
                 showThemePresetDialog = false
             },
             onDismiss = { showThemePresetDialog = false },
+        )
+    }
+    if (showCustomBgDialog) {
+        CustomBackgroundDialog(
+            hasBackground = hasCustomBg,
+            dim = customBgDim,
+            onPickImage = {
+                backgroundPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onDimChange = { ThemePresetStore.setBackgroundDim(context, it) },
+            onClear = {
+                ThemePresetStore.clearCustomBackground(context)
+                showCustomBgDialog = false
+            },
+            onDismiss = { showCustomBgDialog = false },
         )
     }
 }

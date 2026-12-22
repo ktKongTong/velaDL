@@ -3,6 +3,7 @@ package com.mgp.app.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 enum class MgpThemePreset(
     val id: String,
@@ -67,12 +69,21 @@ object ThemePresetStore {
     private const val PREFS_NAME = "mgp_theme_prefs"
     private const val KEY_PRESET = "theme_preset"
     private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_BG_PATH = "custom_bg_path"
+    private const val KEY_BG_DIM = "custom_bg_dim"
+    const val DEFAULT_BG_DIM = 0.72f
 
     private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
     val preset: StateFlow<MgpThemePreset> = _preset.asStateFlow()
 
     private val _darkMode = MutableStateFlow(MgpDarkMode.SYSTEM)
     val darkMode: StateFlow<MgpDarkMode> = _darkMode.asStateFlow()
+
+    private val _customBackgroundPath = MutableStateFlow<String?>(null)
+    val customBackgroundPath: StateFlow<String?> = _customBackgroundPath.asStateFlow()
+
+    private val _backgroundDim = MutableStateFlow(DEFAULT_BG_DIM)
+    val backgroundDim: StateFlow<Float> = _backgroundDim.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -84,6 +95,9 @@ object ThemePresetStore {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             _preset.value = MgpThemePreset.fromId(prefs.getString(KEY_PRESET, null))
             _darkMode.value = MgpDarkMode.fromId(prefs.getString(KEY_DARK_MODE, null))
+            val savedPath = prefs.getString(KEY_BG_PATH, null)
+            _customBackgroundPath.value = savedPath?.takeIf { File(it).exists() }
+            _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
             initialized = true
         }
     }
@@ -105,6 +119,59 @@ object ThemePresetStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_DARK_MODE, next.id)
+            .apply()
+    }
+
+    fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val destFile = File(appCtx.filesDir, "custom_background_${System.currentTimeMillis()}.img")
+        val ok = runCatching {
+            appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@runCatching false
+            destFile.exists() && destFile.length() > 0L
+        }.getOrDefault(false)
+        if (!ok) {
+            try { destFile.delete() } catch (_: Throwable) {}
+            return false
+        }
+        val oldPath = _customBackgroundPath.value
+        _customBackgroundPath.value = destFile.absolutePath
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BG_PATH, destFile.absolutePath)
+            .apply()
+        if (oldPath != null && oldPath != destFile.absolutePath) {
+            try { File(oldPath).delete() } catch (_: Throwable) {}
+        }
+        return true
+    }
+
+    fun clearCustomBackground(context: Context) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val oldPath = _customBackgroundPath.value
+        _customBackgroundPath.value = null
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_BG_PATH)
+            .apply()
+        if (oldPath != null) {
+            try { File(oldPath).delete() } catch (_: Throwable) {}
+        }
+    }
+
+    fun setBackgroundDim(context: Context, dim: Float) {
+        ensureLoaded(context)
+        val clamped = dim.coerceIn(0.25f, 0.92f)
+        _backgroundDim.value = clamped
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_BG_DIM, clamped)
             .apply()
     }
 }

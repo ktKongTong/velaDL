@@ -1,9 +1,9 @@
 package com.mgp.app.ui.screens.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,174 +16,43 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun SpeedLimitsSheet(
-    initialDownloadKbps: Int,
-    initialUploadKbps: Int,
-    onSave: (downloadKbps: Int, uploadKbps: Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    var dlInput by remember(initialDownloadKbps) { mutableStateOf(initialDownloadKbps.toString()) }
-    var ulInput by remember(initialUploadKbps) { mutableStateOf(initialUploadKbps.toString()) }
-    val dlKbps = dlInput.trim().toIntOrNull()
-    val ulKbps = ulInput.trim().toIntOrNull()
-    val valid = dlKbps != null && dlKbps >= 0 && ulKbps != null && ulKbps >= 0
-    val dlPresets = listOf(0 to "不限速", 2048 to "2M", 5120 to "5M", 10240 to "10M", 20480 to "20M")
-    val ulPresets = listOf(0 to "不限速", 256 to "256K", 512 to "512K", 1024 to "1M", 2048 to "2M")
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = "速率限制",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            SettingsTonalCard(verticalSpacing = 12) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "下载上限",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = dlInput,
-                        onValueChange = { s -> dlInput = s.filter { it.isDigit() } },
-                        suffix = { Text("KB/s", style = MaterialTheme.typography.labelSmall) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier.width(148.dp),
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    dlPresets.forEach { (kbps, label) ->
-                        FilterChip(
-                            selected = dlKbps == kbps,
-                            onClick = { dlInput = kbps.toString() },
-                            shape = CircleShape,
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-            }
-
-            SettingsTonalCard(verticalSpacing = 12) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "上传上限",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = ulInput,
-                        onValueChange = { s -> ulInput = s.filter { it.isDigit() } },
-                        suffix = { Text("KB/s", style = MaterialTheme.typography.labelSmall) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
-                        ),
-                        modifier = Modifier.width(148.dp),
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ulPresets.forEach { (kbps, label) ->
-                        FilterChip(
-                            selected = ulKbps == kbps,
-                            onClick = { ulInput = kbps.toString() },
-                            shape = CircleShape,
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("取消", maxLines = 1, softWrap = false)
-                }
-                Button(
-                    onClick = {
-                        if (dlKbps != null && ulKbps != null) onSave(dlKbps, ulKbps)
-                    },
-                    enabled = valid,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("保存", maxLines = 1, softWrap = false)
-                }
-            }
-        }
-    }
-}
+import com.mgp.app.data.prefs.TrackerSubscription
+import com.mgp.app.ui.screens.isValidHttpUrl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -357,23 +226,30 @@ internal fun DhtBootstrapSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TrackerManagerSheet(
-    customTrackers: List<String>,
-    syncedTrackers: List<String>,
-    onAddManual: () -> Unit,
-    onBatchEditManual: () -> Unit,
-    onRemoveCustom: (String) -> Unit,
+internal fun TrackerSubscriptionsSheet(
+    subscriptions: List<TrackerSubscription>,
+    isSyncing: Boolean,
+    snackbarMessage: String?,
+    onConsumeSnackbar: () -> Unit,
+    onSyncAll: () -> Unit,
+    onSyncOne: (TrackerSubscription) -> Unit,
+    onAdd: (url: String, label: String) -> Unit,
+    onRemove: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
-    val totalCount = (customTrackers + syncedTrackers)
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()
-        .size
+    var showAddDialog by remember { mutableStateOf(false) }
+    var expandedId by remember { mutableStateOf<String?>(null) }
+    val sheetSnackbarState = remember { SnackbarHostState() }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage ?: return@LaunchedEffect
+        sheetSnackbarState.showSnackbar(msg)
+        onConsumeSnackbar()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -397,12 +273,252 @@ internal fun TrackerManagerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Tracker",
+                        text = "Tracker 订阅",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     SettingsStatusPill(
-                        text = "$totalCount",
+                        text = "${subscriptions.size}",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        horizontalPadding = 8,
+                        verticalPadding = 2,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onSyncAll,
+                        enabled = subscriptions.isNotEmpty() && !isSyncing,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("同步", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    }
+                    FilledTonalButton(
+                        onClick = { showAddDialog = true },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("添加", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
+            if (subscriptions.isEmpty()) {
+                SettingsTonalCard(contentPaddingHorizontal = 16, contentPaddingVertical = 14) {
+                    Text(
+                        text = "暂无订阅",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(subscriptions, key = { _, sub -> sub.id }) { _, sub ->
+                        val isExpanded = expandedId == sub.id
+                        SettingsTonalCard(
+                            verticalSpacing = 6,
+                            contentPaddingHorizontal = 14,
+                            contentPaddingVertical = 10,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable {
+                                        if (sub.trackers.isNotEmpty()) {
+                                            expandedId = if (isExpanded) null else sub.id
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                    Text(
+                                        text = sub.label.ifBlank { sub.url },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (sub.label.isNotBlank()) {
+                                        Text(
+                                            text = sub.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (sub.trackers.isNotEmpty()) {
+                                    Text(
+                                        text = "${sub.trackers.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSyncOne(sub) },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = "同步",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemove(sub.id) },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = isExpanded && sub.trackers.isNotEmpty()) {
+                                Column(modifier = Modifier.padding(top = 4.dp)) {
+                                    SettingsDivider()
+                                    sub.trackers.forEachIndexed { idx, trackerUrl ->
+                                        Text(
+                                            text = trackerUrl,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        )
+                                        if (idx < sub.trackers.lastIndex) {
+                                            SettingsDivider()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SnackbarHost(hostState = sheetSnackbarState)
+        }
+    }
+
+    if (showAddDialog) {
+        var urlInput by remember { mutableStateOf("") }
+        var labelInput by remember { mutableStateOf("") }
+        val urlValid = isValidHttpUrl(urlInput)
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("添加订阅") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = labelInput,
+                        onValueChange = { labelInput = it },
+                        label = { Text("名称（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("订阅地址") },
+                        placeholder = { Text("https://...") },
+                        singleLine = true,
+                        isError = urlInput.isNotBlank() && !urlValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdd(urlInput.trim(), labelInput.trim())
+                        showAddDialog = false
+                    },
+                    enabled = urlValid,
+                ) {
+                    Text("添加", maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("取消", maxLines = 1, softWrap = false)
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CustomTrackersSheet(
+    customTrackers: List<String>,
+    onAddManual: () -> Unit,
+    onBatchEditManual: () -> Unit,
+    onRemoveCustom: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "自定义 Tracker",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    SettingsStatusPill(
+                        text = "${customTrackers.size}",
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         horizontalPadding = 8,
@@ -435,96 +551,52 @@ internal fun TrackerManagerSheet(
                 }
             }
 
-            if (customTrackers.isEmpty() && syncedTrackers.isEmpty()) {
-                SettingsTonalCard {
+            SettingsTonalCard(
+                verticalSpacing = 0,
+                contentPaddingHorizontal = 16,
+                contentPaddingVertical = 6,
+            ) {
+                if (customTrackers.isEmpty()) {
                     Text(
-                        text = "暂无 Tracker",
+                        text = "暂无自定义 Tracker",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
                     )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (customTrackers.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "手动（${customTrackers.size}）",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
-                        item {
-                            SettingsTonalCard(
-                                verticalSpacing = 0,
-                                contentPaddingHorizontal = 16,
-                                contentPaddingVertical = 4,
-                            ) {
-                                customTrackers.forEachIndexed { index, url ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = url,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(
-                                            onClick = { onRemoveCustom(url) },
-                                            modifier = Modifier.size(32.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "删除",
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                    if (index < customTrackers.lastIndex) {
-                                        SettingsDivider()
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (syncedTrackers.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "订阅（${syncedTrackers.size}）",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
-                        itemsIndexed(syncedTrackers, key = { idx, url -> "sub_${idx}_$url" }) { index, url ->
-                            Column(
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp),
+                    ) {
+                        itemsIndexed(customTrackers, key = { idx, url -> "${idx}_$url" }) { index, url ->
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = url,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    modifier = Modifier.weight(1f),
                                 )
-                                if (index < syncedTrackers.lastIndex) {
-                                    SettingsDivider()
+                                IconButton(
+                                    onClick = { onRemoveCustom(url) },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除",
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
+                            }
+                            if (index < customTrackers.lastIndex) {
+                                SettingsDivider()
                             }
                         }
                     }

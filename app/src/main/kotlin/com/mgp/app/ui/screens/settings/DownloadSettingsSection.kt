@@ -5,9 +5,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,17 +49,19 @@ internal fun GeneralSectionCard(
         EngineCapability.STREAMING_STRATEGY,
     )
 
-    SettingsTonalCard(verticalSpacing = 2, contentPaddingVertical = 6) {
+    SettingsTonalCard {
         SettingsValueRow(
             title = "搜索源",
+            icon = Icons.Outlined.TravelExplore,
             value = "$enabledCount/${settings.sources.size}",
             onClick = onOpenSources,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
-            title = "流媒体策略",
+            title = "边下边播",
+            icon = Icons.Outlined.PlayCircle,
             value = if (supportsStreamingStrategy) {
                 streamingStrategyShortLabel(settings.streamingStrategy)
             } else {
@@ -66,43 +81,57 @@ internal fun DownloadSectionCard(
     onEditStorageLocation: () -> Unit,
     onRequestStoragePermission: () -> Unit,
     onEditMaxConcurrent: () -> Unit,
-    onEditSpeedLimits: () -> Unit,
+    onEditDownloadLimit: () -> Unit,
+    onEditUploadLimit: () -> Unit,
 ) {
     val activeDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
     val needsPermissionBanner =
         settings.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess
 
-    SettingsTonalCard(verticalSpacing = 2, contentPaddingVertical = 6) {
+    SettingsTonalCard {
         SettingsValueRow(
             title = "下载引擎",
+            icon = Icons.Outlined.Memory,
             value = activeDescriptor.displayName,
             onClick = onEditTorrentEngine,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
             title = "保存位置",
+            icon = Icons.Outlined.FolderOpen,
             value = storageModeShortLabel(settings.storageMode),
             subtitle = if (needsPermissionBanner) "未授权，暂存私有目录 · 点此授权" else null,
             subtitleColor = MaterialTheme.colorScheme.error,
             onClick = if (needsPermissionBanner) onRequestStoragePermission else onEditStorageLocation,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
             title = "同时下载数",
+            icon = Icons.Outlined.Layers,
             value = "${settings.maxConcurrentDownloads}",
             onClick = onEditMaxConcurrent,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
-            title = "速率限制",
-            value = formatSpeedSummary(settings.downloadLimitKbps, settings.uploadLimitKbps),
-            onClick = onEditSpeedLimits,
+            title = "下载限速",
+            icon = Icons.Outlined.Download,
+            value = formatRateLimitLabel(settings.downloadLimitKbps),
+            onClick = onEditDownloadLimit,
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "上传限速",
+            icon = Icons.Outlined.Upload,
+            value = formatRateLimitLabel(settings.uploadLimitKbps),
+            onClick = onEditUploadLimit,
         )
     }
 }
@@ -113,8 +142,7 @@ internal fun NetworkDiscoverySectionCard(
     networkDiagnostics: EngineNetworkDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
-    isSyncingTrackerList: Boolean,
-    trackerSyncMessage: String?,
+    subscriptionCount: Int,
     onEditMaxConnections: () -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onTogglePreferTcpSpeed: (Boolean) -> Unit,
@@ -122,9 +150,8 @@ internal fun NetworkDiscoverySectionCard(
     onToggleForceEncryption: (Boolean) -> Unit,
     onToggleDht: (Boolean) -> Unit,
     onOpenDhtBootstrap: () -> Unit,
-    onEditTrackerList: () -> Unit,
-    onSyncTrackerList: () -> Unit,
-    onOpenTrackersSheet: () -> Unit,
+    onOpenTrackerSubscriptions: () -> Unit,
+    onOpenCustomTrackers: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
     val supportsTcpPriority = BuiltinEngineDescriptors.isCapabilitySupported(
@@ -138,7 +165,7 @@ internal fun NetworkDiscoverySectionCard(
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
     val ipv6Subtitle = when {
         !supportsFullIpv6Policy -> "当前引擎仅支持开关"
-        !ipv6Enabled -> "已关闭，仅使用 IPv4"
+        !ipv6Enabled -> "已关闭"
         !networkDiagnostics.detectedGlobalIpv6.isNullOrBlank() -> networkDiagnostics.detectedGlobalIpv6
         else -> null
     }
@@ -146,77 +173,80 @@ internal fun NetworkDiscoverySectionCard(
         .split(',')
         .count { it.trim().isNotEmpty() }
 
-    SettingsTonalCard(verticalSpacing = 2, contentPaddingVertical = 6) {
+    SettingsTonalCard {
         SettingsValueRow(
             title = "最大连接数",
+            icon = Icons.Outlined.Hub,
             value = "${settings.maxConnections}",
             onClick = onEditMaxConnections,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsToggleRow(
             title = "启用 IPv6",
+            icon = Icons.Outlined.Public,
             subtitle = ipv6Subtitle,
             checked = ipv6Enabled,
             onCheckedChange = onToggleIpv6,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsToggleRow(
             title = "TCP 优先",
-            subtitle = if (supportsTcpPriority) "减少弱网波动" else "当前引擎暂不支持",
+            icon = Icons.Outlined.Speed,
+            subtitle = if (supportsTcpPriority) null else "当前引擎暂不支持",
             checked = settings.preferTcpSpeed,
             onCheckedChange = onTogglePreferTcpSpeed,
             enabled = supportsTcpPriority,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsToggleRow(
             title = "启用 uTP",
-            subtitle = "NAT 穿透困难时开启",
+            icon = Icons.Outlined.SwapHoriz,
             checked = settings.enableUtp,
             onCheckedChange = onToggleEnableUtp,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         SettingsToggleRow(
             title = "强制加密",
-            subtitle = "仅接受加密连接",
+            icon = Icons.Outlined.Lock,
             checked = settings.forceEncryption,
             onCheckedChange = onToggleForceEncryption,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         TrackerDhtRows(
             settings = settings,
             dhtRunning = dhtRunning,
             dhtNodes = dhtNodes,
             bootstrapCount = bootstrapCount,
-            isSyncingTrackerList = isSyncingTrackerList,
-            trackerSyncMessage = trackerSyncMessage,
+            subscriptionCount = subscriptionCount,
             onToggleDht = onToggleDht,
             onOpenDhtBootstrap = onOpenDhtBootstrap,
-            onEditTrackerList = onEditTrackerList,
-            onSyncTrackerList = onSyncTrackerList,
-            onOpenTrackersSheet = onOpenTrackersSheet,
+            onOpenTrackerSubscriptions = onOpenTrackerSubscriptions,
+            onOpenCustomTrackers = onOpenCustomTrackers,
         )
 
-        SettingsDivider()
+        SettingsDivider(insetStartDp = 52)
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.End,
         ) {
             TextButton(
                 onClick = onResetDefaults,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
             ) {
-                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "恢复默认",

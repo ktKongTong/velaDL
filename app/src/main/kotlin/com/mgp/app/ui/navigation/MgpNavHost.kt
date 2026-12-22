@@ -1,5 +1,6 @@
 package com.mgp.app.ui.navigation
 
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -8,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -49,8 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +88,9 @@ import com.mgp.app.ui.screens.SettingsScreen
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksScreen
 import com.mgp.app.ui.screens.TasksViewModel
+import com.mgp.app.ui.theme.ThemePresetStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
 
 enum class MgpDestination(
@@ -138,7 +146,31 @@ fun MgpAppShell(
         onConsumePendingExternalInput()
     }
 
+    val context = LocalContext.current
     val backgroundColor = MaterialTheme.colorScheme.background
+    val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
+    val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
+    var customBgBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+
+    LaunchedEffect(customBgPath) {
+        val path = customBgPath
+        customBgBitmap = if (path.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(path, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxDim / sample > 2048) sample *= 2
+                    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                        ?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+
     val liquidMenuController = remember { LiquidMenuController() }
     val rootBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
@@ -158,14 +190,31 @@ fun MgpAppShell(
                 .fillMaxSize()
                 .background(backgroundColor),
         ) {
-            Crossfade(
-                targetState = selectedTab,
-                animationSpec = tween(durationMillis = 160),
-                label = "mgp_tab_crossfade",
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .layerBackdrop(rootBackdrop),
-            ) { destination ->
+            ) {
+                val bg = customBgBitmap
+                if (bg != null) {
+                    Image(
+                        bitmap = bg,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(backgroundColor.copy(alpha = customBgDim)),
+                    )
+                }
+                Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "mgp_tab_crossfade",
+                    modifier = Modifier.fillMaxSize(),
+                ) { destination ->
                 when (destination) {
                     MgpDestination.Search -> SearchScreen(
                         contentPadding = screenPadding,
@@ -187,6 +236,7 @@ fun MgpAppShell(
                         contentPadding = screenPadding,
                         viewModel = settingsViewModel,
                     )
+                }
                 }
             }
 

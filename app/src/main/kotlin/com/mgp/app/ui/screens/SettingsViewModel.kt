@@ -328,6 +328,10 @@ class SettingsViewModel(
         }
     }
 
+    fun consumeTrackerSyncMessage() {
+        trackerSyncMessageFlow.value = null
+    }
+
     fun syncTrackerList(urlOverride: String? = null) {
         val targetUrl = (urlOverride ?: uiState.value.settings.trackerListUrl).trim()
         if (!isValidHttpUrl(targetUrl)) {
@@ -367,6 +371,129 @@ class SettingsViewModel(
             } finally {
                 isSyncingTrackerListFlow.value = false
             }
+        }
+    }
+
+    fun syncAllSubscriptions(
+        context: android.content.Context,
+    ) {
+        val subs = com.mgp.app.data.prefs.TrackerSubscriptionStore.subscriptions.value
+        if (subs.isEmpty()) {
+            trackerSyncMessageFlow.value = "请先添加订阅地址"
+            return
+        }
+        trackerSyncJob?.cancel()
+        trackerSyncJob = viewModelScope.launch {
+            isSyncingTrackerListFlow.value = true
+            var okCount = 0
+            var failCount = 0
+            try {
+                for (sub in subs) {
+                    if (!isValidHttpUrl(sub.url)) {
+                        failCount += 1
+                        continue
+                    }
+                    val parsed = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val request = Request.Builder()
+                                .url(sub.url)
+                                .header("User-Agent", "mgp/1.0")
+                                .build()
+                            okHttpClient.newCall(request).execute().use { resp ->
+                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                                parseTrackerLines(resp.body.string())
+                            }
+                        }
+                    }.getOrNull()
+                    if (!parsed.isNullOrEmpty()) {
+                        com.mgp.app.data.prefs.TrackerSubscriptionStore.updateSynced(
+                            context = context,
+                            id = sub.id,
+                            trackers = parsed,
+                            syncedAtMs = System.currentTimeMillis(),
+                        )
+                        okCount += 1
+                    } else {
+                        failCount += 1
+                    }
+                }
+                val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
+                val firstUrl = subs.firstOrNull()?.url.orEmpty()
+                settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
+                val current = uiState.value.settings
+                pushMergedTrackers(current, current.customTrackers, mergedSynced)
+                trackerSyncMessageFlow.value = when {
+                    failCount == 0 -> "已同步 ${mergedSynced.size} 条 Tracker"
+                    okCount == 0 -> "订阅同步失败"
+                    else -> "已同步 ${mergedSynced.size} 条（$failCount 个失败）"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                isSyncingTrackerListFlow.value = false
+            }
+        }
+    }
+
+    fun syncSingleSubscription(
+        context: android.content.Context,
+        sub: com.mgp.app.data.prefs.TrackerSubscription,
+    ) {
+        if (!isValidHttpUrl(sub.url)) {
+            trackerSyncMessageFlow.value = "请输入合法的订阅地址"
+            return
+        }
+        trackerSyncJob?.cancel()
+        trackerSyncJob = viewModelScope.launch {
+            isSyncingTrackerListFlow.value = true
+            try {
+                val parsed = withContext(Dispatchers.IO) {
+                    val request = Request.Builder()
+                        .url(sub.url)
+                        .header("User-Agent", "mgp/1.0")
+                        .build()
+                    okHttpClient.newCall(request).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        parseTrackerLines(resp.body.string())
+                    }
+                }
+                if (parsed.isEmpty()) {
+                    trackerSyncMessageFlow.value = "未解析到有效 Tracker"
+                    return@launch
+                }
+                com.mgp.app.data.prefs.TrackerSubscriptionStore.updateSynced(
+                    context = context,
+                    id = sub.id,
+                    trackers = parsed,
+                    syncedAtMs = System.currentTimeMillis(),
+                )
+                val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
+                settingsRepository.saveTrackerList(sub.url, mergedSynced, System.currentTimeMillis())
+                val current = uiState.value.settings
+                pushMergedTrackers(current, current.customTrackers, mergedSynced)
+                trackerSyncMessageFlow.value = "已同步 ${parsed.size} 条 Tracker"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                trackerSyncMessageFlow.value = "同步失败：${t.message ?: "网络异常"}"
+            } finally {
+                isSyncingTrackerListFlow.value = false
+            }
+        }
+    }
+
+    fun removeSubscriptionAndApply(
+        context: android.content.Context,
+        id: String,
+    ) {
+        com.mgp.app.data.prefs.TrackerSubscriptionStore.remove(context, id)
+        viewModelScope.launch {
+            val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
+            val firstUrl = com.mgp.app.data.prefs.TrackerSubscriptionStore.subscriptions.value
+                .firstOrNull()?.url.orEmpty()
+            settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
+            val current = uiState.value.settings
+            pushMergedTrackers(current, current.customTrackers, mergedSynced)
         }
     }
 

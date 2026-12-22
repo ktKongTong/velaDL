@@ -1,14 +1,17 @@
 package com.mgp.app.ui.screens.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Card
@@ -24,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -31,14 +36,20 @@ import java.util.Locale
 @Composable
 internal fun SettingsTonalCard(
     modifier: Modifier = Modifier,
-    verticalSpacing: Int = 10,
-    contentPaddingHorizontal: Int = 16,
-    contentPaddingVertical: Int = 12,
+    verticalSpacing: Int = 0,
+    contentPaddingHorizontal: Int = 0,
+    contentPaddingVertical: Int = 0,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val containerColor = if (isSystemInDarkTheme()) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -61,14 +72,14 @@ internal fun SettingsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, start = 4.dp, end = 4.dp),
+            .padding(top = 12.dp, bottom = 2.dp, start = 16.dp, end = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         trailing?.invoke()
     }
@@ -103,22 +114,26 @@ internal fun SettingsStatusPill(
 }
 
 @Composable
-internal fun SettingsDivider(modifier: Modifier = Modifier) {
+internal fun SettingsDivider(
+    modifier: Modifier = Modifier,
+    insetStartDp: Int = 0,
+) {
     HorizontalDivider(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+        modifier = modifier.padding(start = insetStartDp.dp, end = if (insetStartDp > 0) 16.dp else 0.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
     )
 }
 
 /**
- * Standard clean settings row: title (+ optional short subtitle) on the left,
- * current value and optional subtle chevron on the right — no redundant edit pencils.
+ * FLClash-inspired settings row: crisp leading icon, clean title (+ optional short subtitle),
+ * optional right value + subtle chevron.
  */
 @Composable
 internal fun SettingsValueRow(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     value: String? = null,
     valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     subtitle: String? = null,
@@ -131,20 +146,32 @@ internal fun SettingsValueRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
+            .heightIn(min = 54.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.bodyLarge,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -163,8 +190,8 @@ internal fun SettingsValueRow(
         if (value != null) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (enabled) valueColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) valueColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -174,8 +201,8 @@ internal fun SettingsValueRow(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.7f else 0.35f),
-                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.72f else 0.3f),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -187,6 +214,7 @@ internal fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     subtitle: String? = null,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     enabled: Boolean = true,
@@ -194,21 +222,35 @@ internal fun SettingsToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
+            .heightIn(min = 54.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.bodyLarge,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (subtitle != null) {
                 Text(
@@ -233,9 +275,4 @@ internal fun formatRateLimitLabel(kbps: Int): String = when {
     kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
     kbps >= 1024 -> String.format(Locale.US, "%.1f MB/s", kbps / 1024f)
     else -> "$kbps KB/s"
-}
-
-internal fun formatSpeedSummary(downloadKbps: Int, uploadKbps: Int): String {
-    if (downloadKbps <= 0 && uploadKbps <= 0) return "不限速"
-    return "↓ ${formatRateLimitLabel(downloadKbps)} · ↑ ${formatRateLimitLabel(uploadKbps)}"
 }
