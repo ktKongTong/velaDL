@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
@@ -44,7 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +92,7 @@ import com.mgp.app.ui.screens.TasksScreen
 import com.mgp.app.ui.screens.TasksViewModel
 import com.mgp.app.ui.theme.ThemePresetStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
 
@@ -108,7 +111,19 @@ fun MgpAppShell(
     pendingExternalInput: PendingExternalInput? = null,
     onConsumePendingExternalInput: () -> Unit = {},
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(MgpDestination.Search) }
+    val pagerState = rememberPagerState(
+        initialPage = MgpDestination.Search.ordinal,
+        pageCount = { MgpDestination.entries.size },
+    )
+    val coroutineScope = rememberCoroutineScope()
+    val selectedTab = MgpDestination.entries[pagerState.currentPage]
+    val selectTab: (MgpDestination) -> Unit = { destination ->
+        if (pagerState.currentPage != destination.ordinal) {
+            coroutineScope.launch {
+                pagerState.animateScrollToPage(destination.ordinal)
+            }
+        }
+    }
 
     // Hoist ViewModels to MgpAppShell so switching tabs never loses state or re-subscribes flows
     val searchViewModel: SearchViewModel = koinViewModel()
@@ -209,34 +224,33 @@ fun MgpAppShell(
                             .background(backgroundColor.copy(alpha = customBgDim)),
                     )
                 }
-                Crossfade(
-                    targetState = selectedTab,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "mgp_tab_crossfade",
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 2,
                     modifier = Modifier.fillMaxSize(),
-                ) { destination ->
-                when (destination) {
-                    MgpDestination.Search -> SearchScreen(
-                        contentPadding = screenPadding,
-                        onOpenMagnet = { link ->
-                            tasksViewModel.openLinkOrPreview(
-                                rawUrl = link,
-                                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
-                            )
-                        },
-                        onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
-                        onNavigateToSettings = { selectedTab = MgpDestination.Settings },
-                        viewModel = searchViewModel,
-                    )
-                    MgpDestination.Tasks -> TasksScreen(
-                        contentPadding = screenPadding,
-                        viewModel = tasksViewModel,
-                    )
-                    MgpDestination.Settings -> SettingsScreen(
-                        contentPadding = screenPadding,
-                        viewModel = settingsViewModel,
-                    )
-                }
+                ) { page ->
+                    when (MgpDestination.entries[page]) {
+                        MgpDestination.Search -> SearchScreen(
+                            contentPadding = screenPadding,
+                            onOpenMagnet = { link ->
+                                tasksViewModel.openLinkOrPreview(
+                                    rawUrl = link,
+                                    onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
+                                )
+                            },
+                            onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
+                            onNavigateToSettings = { selectTab(MgpDestination.Settings) },
+                            viewModel = searchViewModel,
+                        )
+                        MgpDestination.Tasks -> TasksScreen(
+                            contentPadding = screenPadding,
+                            viewModel = tasksViewModel,
+                        )
+                        MgpDestination.Settings -> SettingsScreen(
+                            contentPadding = screenPadding,
+                            viewModel = settingsViewModel,
+                        )
+                    }
                 }
             }
 
@@ -268,7 +282,7 @@ fun MgpAppShell(
         ) {
             LiquidBottomTabs(
                 selectedTabIndex = selectedTab.ordinal,
-                onTabSelected = { index -> selectedTab = MgpDestination.entries[index] },
+                onTabSelected = { index -> selectTab(MgpDestination.entries[index]) },
                 backdrop = rootBackdrop,
                 tabsCount = MgpDestination.entries.size,
                 accentColor = MaterialTheme.colorScheme.primary,
@@ -287,7 +301,7 @@ fun MgpAppShell(
                         label = "tab_tint_${destination.route}",
                     )
                     LiquidBottomTab(
-                        onClick = { selectedTab = destination },
+                        onClick = { selectTab(destination) },
                     ) {
                         Icon(
                             imageVector = destination.icon,
@@ -371,7 +385,7 @@ fun MgpAppShell(
         onDirectDownloadMagnet = { magnet ->
             tasksViewModel.directDownloadUrl(
                 rawUrl = magnet,
-                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+                onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
             )
         },
         onToggleFile = tasksViewModel::toggleFileSelection,
@@ -383,7 +397,7 @@ fun MgpAppShell(
                 metadata = meta,
                 selectedIndices = indices,
                 streamMode = streamMode,
-                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+                onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
             )
         },
     )

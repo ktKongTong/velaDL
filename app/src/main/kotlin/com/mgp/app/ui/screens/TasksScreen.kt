@@ -957,11 +957,6 @@ fun TasksScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = "任务",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
                         val selectedCount = filterCounts[selectedFilter] ?: 0
                         val filterChipText = if (selectedCount > 0) {
                             "${selectedFilter.label} $selectedCount"
