@@ -40,6 +40,9 @@ data class MagnetResult(
     val category: String = "",
     val qualityTag: String = "",
     val torrentUrl: String? = null,
+    val sourceType: SearchSourceType? = null,
+    val inlineMedia: MediaInfo? = null,
+    val publishedAtEpochMs: Long? = null,
 )
 
 @Serializable

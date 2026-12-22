@@ -10,6 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,14 +33,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
@@ -57,15 +64,18 @@ import androidx.compose.material.icons.rounded.Dataset
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Sailing
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -76,6 +86,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,10 +101,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +115,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -137,13 +151,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.remote.downloadTorrentBytes
+import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.MediaInfo
+import com.mgp.app.domain.model.MediaSource
+import com.mgp.app.domain.model.ParsedReleaseTitle
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
+import com.mgp.app.domain.model.SubtitleLanguage
 import com.mgp.app.domain.model.formatBytes
+import com.mgp.app.domain.model.isEligibleForMediaScraping
+import com.mgp.app.domain.model.resolveMediaFilterKey
+import com.mgp.app.domain.model.resolveMediaFilterLabel
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
@@ -152,23 +175,41 @@ import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.ui.components.LiquidMenuItem
 import com.mgp.app.ui.components.LocalLiquidMenuController
+import com.mgp.app.ui.components.PosterThumbnail
 import com.mgp.app.ui.components.translucentGlassPill
+import com.mgp.app.ui.screens.search.DetailStatPill
+import com.mgp.app.ui.screens.search.GenericSearchResultCard
+import com.mgp.app.ui.screens.search.MediaFilter
+import com.mgp.app.ui.screens.search.MikanFilterSheetContent
+import com.mgp.app.ui.screens.search.MikanFilterState
+import com.mgp.app.ui.screens.search.MikanQuality
+import com.mgp.app.ui.screens.search.MikanResultCard
+import com.mgp.app.ui.screens.search.buildMikanFacets
+import com.mgp.app.ui.screens.search.formatPublishedDateTime
+import com.mgp.app.ui.screens.search.mediaSourceLabel
+import com.mgp.app.ui.screens.search.seederHealthColor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.koin.androidx.compose.koinViewModel
+import java.util.Locale
 
 enum class SearchSortOrder(val label: String) {
     DEFAULT("综合"),
     SEEDERS("做种最多"),
+    PUBLISHED_DESC("最新发布"),
     SIZE("体积最大"),
 }
 
@@ -184,6 +225,10 @@ data class SearchUiState(
     val lastQuery: String = "",
     val sources: List<SearchSource> = emptyList(),
     val results: List<MagnetResult> = emptyList(),
+    val parsedTitles: Map<String, ParsedReleaseTitle> = emptyMap(),
+    val resolvedMedia: Map<String, MediaInfo> = emptyMap(),
+    val activeMediaFilter: MediaFilter? = null,
+    val mikanFilter: MikanFilterState = MikanFilterState(),
     val history: List<String> = emptyList(),
     val sourceErrors: List<String> = emptyList(),
     val sortOrder: SearchSortOrder = SearchSortOrder.DEFAULT,
@@ -205,6 +250,7 @@ class SearchViewModel(
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
     private val okHttpClient: OkHttpClient,
+    private val mediaEnricher: SearchMediaEnricher,
 ) : ViewModel() {
     val queryState = TextFieldState()
 
@@ -213,6 +259,10 @@ class SearchViewModel(
     private val hasSearchedFlow = MutableStateFlow(false)
     private val lastQueryFlow = MutableStateFlow("")
     private val resultsFlow = MutableStateFlow<List<MagnetResult>>(emptyList())
+    private val parsedTitlesFlow = MutableStateFlow<Map<String, ParsedReleaseTitle>>(emptyMap())
+    private val resolvedMediaFlow = MutableStateFlow<Map<String, MediaInfo>>(emptyMap())
+    private val activeMediaFilterFlow = MutableStateFlow<MediaFilter?>(null)
+    private val mikanFilterFlow = MutableStateFlow(MikanFilterState())
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
     private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
     private val selectedSearchSourceIdFlow = MutableStateFlow<String?>(null)
@@ -222,7 +272,19 @@ class SearchViewModel(
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
+    private var enrichmentScope: CoroutineScope = newEnrichmentScope()
     private var toastDismissJob: Job? = null
+    private var currentMikanOrigin: String? = null
+    private val requestedEnrichIds = HashSet<String>()
+
+    private fun newEnrichmentScope(): CoroutineScope =
+        CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
+
+    private fun resetEnrichmentScope() {
+        enrichmentScope.cancel()
+        enrichmentScope = newEnrichmentScope()
+        requestedEnrichIds.clear()
+    }
 
     private data class SearchQueryState(
         val isSearching: Boolean,
@@ -232,6 +294,13 @@ class SearchViewModel(
         val lastQuery: String,
         val results: List<MagnetResult>,
         val errors: List<String>,
+    )
+
+    private data class SearchMediaState(
+        val parsedTitles: Map<String, ParsedReleaseTitle>,
+        val resolvedMedia: Map<String, MediaInfo>,
+        val activeMediaFilter: MediaFilter?,
+        val mikanFilter: MikanFilterState,
     )
 
     private data class SearchInteractiveState(
@@ -268,6 +337,20 @@ class SearchViewModel(
         )
     }
 
+    private val mediaStateFlow = combine(
+        parsedTitlesFlow,
+        resolvedMediaFlow,
+        activeMediaFilterFlow,
+        mikanFilterFlow,
+    ) { parsed, media, filter, mikanFilter ->
+        SearchMediaState(
+            parsedTitles = parsed,
+            resolvedMedia = media,
+            activeMediaFilter = filter,
+            mikanFilter = mikanFilter,
+        )
+    }
+
     private val interactiveStateFlow = combine(
         combine(
             sortOrderFlow,
@@ -301,9 +384,10 @@ class SearchViewModel(
 
     val uiState: StateFlow<SearchUiState> = combine(
         queryMetaFlow,
+        mediaStateFlow,
         interactiveStateFlow,
         settingsRepository.settings,
-    ) { queryMeta, interactive, settings: AppSettings ->
+    ) { queryMeta, mediaState, interactive, settings: AppSettings ->
         val enabledIds = settings.sources.asSequence().filter { it.enabled }.map { it.id }.toSet()
         val effectiveSearchSourceId = interactive.selectedSearchSourceId?.takeIf {
             settings.sources.isEmpty() || it in enabledIds
@@ -315,6 +399,10 @@ class SearchViewModel(
             lastQuery = queryMeta.lastQuery,
             sources = settings.sources,
             results = queryMeta.results,
+            parsedTitles = mediaState.parsedTitles,
+            resolvedMedia = mediaState.resolvedMedia,
+            activeMediaFilter = mediaState.activeMediaFilter,
+            mikanFilter = mediaState.mikanFilter,
             history = settings.searchHistory,
             sourceErrors = queryMeta.errors,
             sortOrder = interactive.sortOrder,
@@ -362,6 +450,14 @@ class SearchViewModel(
         if (selectedSearchSourceIdFlow.value == sourceId) return
         selectedSearchSourceIdFlow.value = sourceId
         selectedSourceFlow.value = null
+        mikanFilterFlow.value = MikanFilterState()
+        activeMediaFilterFlow.value = null
+        val targetType = uiState.value.sources.firstOrNull { it.id == sourceId }?.type
+        if (targetType == SearchSourceType.MIKAN_RSS && sortOrderFlow.value == SearchSortOrder.SEEDERS) {
+            sortOrderFlow.value = SearchSortOrder.DEFAULT
+        } else if (targetType != SearchSourceType.MIKAN_RSS && sortOrderFlow.value == SearchSortOrder.PUBLISHED_DESC) {
+            sortOrderFlow.value = SearchSortOrder.DEFAULT
+        }
         val currentText = queryState.text.toString().trim()
         if (hasSearchedFlow.value &&
             currentText.isNotEmpty() &&
@@ -376,6 +472,74 @@ class SearchViewModel(
 
     fun setSourceFilter(sourceName: String?) {
         selectedSourceFlow.value = sourceName
+    }
+
+    fun setMediaFilter(filter: MediaFilter?) {
+        activeMediaFilterFlow.value = if (activeMediaFilterFlow.value?.key == filter?.key) null else filter
+    }
+
+    fun clearMediaFilter() {
+        activeMediaFilterFlow.value = null
+    }
+
+    fun setMikanReleaseGroup(group: String?) {
+        mikanFilterFlow.update { current ->
+            current.copy(releaseGroup = if (current.releaseGroup == group) null else group)
+        }
+    }
+
+    fun setMikanQuality(quality: MikanQuality?) {
+        mikanFilterFlow.update { current ->
+            current.copy(quality = quality)
+        }
+    }
+
+    fun toggleMikanSubtitleLanguage(language: SubtitleLanguage) {
+        mikanFilterFlow.update { current ->
+            val next = if (language in current.subtitleLanguages) {
+                current.subtitleLanguages - language
+            } else {
+                current.subtitleLanguages + language
+            }
+            current.copy(subtitleLanguages = next)
+        }
+    }
+
+    fun toggleMikanBatchOnly() {
+        mikanFilterFlow.update { it.copy(batchOnly = !it.batchOnly) }
+    }
+
+    fun clearMikanFilters() {
+        mikanFilterFlow.value = MikanFilterState()
+    }
+
+    /**
+     * Triggers lazy, singleflight-coalesced metadata lookup for visible search results.
+     * Safe to call repeatedly on scroll; already requested IDs in this search are skipped.
+     */
+    fun requestEnrichment(items: List<MagnetResult>) {
+        if (items.isEmpty()) return
+        val scope = enrichmentScope
+        val mikanOrigin = currentMikanOrigin
+        val parsedMap = parsedTitlesFlow.value
+        val toFetch = items.filter { item ->
+            item.inlineMedia == null &&
+                item.isEligibleForMediaScraping() &&
+                item.id !in resolvedMediaFlow.value &&
+                requestedEnrichIds.add(item.id)
+        }
+        if (toFetch.isEmpty()) return
+        for (item in toFetch) {
+            val parsed = parsedMap[item.id] ?: ReleaseTitleParser.parse(item.title)
+            scope.launch {
+                val info = mediaEnricher.enrich(item, parsed, mikanOrigin)
+                if (info != null) {
+                    resolvedMediaFlow.update { current ->
+                        if (current[item.id] == info) current else current + (item.id to info)
+                    }
+                }
+            }
+        }
     }
 
     fun removeHistory(query: String) {
@@ -424,6 +588,7 @@ class SearchViewModel(
 
     private fun runSearch(query: String, fromPullToRefresh: Boolean) {
         searchJob?.cancel()
+        resetEnrichmentScope()
         searchJob = viewModelScope.launch {
             dismissToast()
             lastQueryFlow.value = query
@@ -441,20 +606,38 @@ class SearchViewModel(
             } else {
                 enabledSources
             }
+            currentMikanOrigin = targetSources.firstOrNull { it.type == SearchSourceType.MIKAN_RSS }?.baseUrl
             val multiSource = targetSources.size > 1
             isMultiSourceSearchFlow.value = multiSource
             if (!fromPullToRefresh || !multiSource) {
                 selectedSourceFlow.value = null
             }
+            if (!fromPullToRefresh) {
+                activeMediaFilterFlow.value = null
+                mikanFilterFlow.value = MikanFilterState()
+            }
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)
             val outcome = searchRepository.search(query, targetSources)
             outcome.onSuccess {
+                val parsed = it.results.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
+                val immediateMedia = LinkedHashMap<String, MediaInfo>()
+                for (r in it.results) {
+                    val cached = mediaEnricher.getCached(r, parsed.getValue(r.id))
+                    if (cached != null) immediateMedia[r.id] = cached
+                }
+                parsedTitlesFlow.value = parsed
+                resolvedMediaFlow.value = immediateMedia
                 resultsFlow.value = it.results
                 errorsFlow.value = it.errors
+                // Warm up the first screenful right away before LazyColumn emits scroll deltas.
+                requestEnrichment(it.results.take(8))
             }.onFailure { err ->
                 if (!fromPullToRefresh) {
                     resultsFlow.value = emptyList()
+                    parsedTitlesFlow.value = emptyMap()
+                    resolvedMediaFlow.value = emptyMap()
+                    activeMediaFilterFlow.value = null
                 }
                 errorsFlow.value = listOf(err.message ?: "搜索失败")
             }
@@ -517,6 +700,12 @@ class SearchViewModel(
             }
         }
     }
+    override fun onCleared() {
+        searchJob?.cancel()
+        enrichmentScope.cancel()
+        toastDismissJob?.cancel()
+        super.onCleared()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -538,6 +727,7 @@ fun SearchScreen(
 
     var isSearchFocused by remember { mutableStateOf(false) }
     var detailResult by remember { mutableStateOf<MagnetResult?>(null) }
+    var showMikanFilterSheet by remember { mutableStateOf(false) }
 
     fun triggerSearch(text: String) {
         keyboard?.hide()
@@ -567,17 +757,93 @@ fun SearchScreen(
         state.results.map { it.sourceName }.distinct()
     }
 
-    val sortedResults = remember(state.results, state.sortOrder, state.selectedSource) {
-        val filtered = if (state.selectedSource == null) {
+    val isMikanMode = remember(state.selectedSearchSourceId, state.sources, state.results) {
+        val selectedType = state.sources.firstOrNull { it.id == state.selectedSearchSourceId }?.type
+        selectedType == SearchSourceType.MIKAN_RSS ||
+            (state.results.isNotEmpty() && state.results.all { it.sourceType == SearchSourceType.MIKAN_RSS })
+    }
+
+    val availableSortOrders = remember(isMikanMode) {
+        if (isMikanMode) {
+            listOf(SearchSortOrder.DEFAULT, SearchSortOrder.PUBLISHED_DESC, SearchSortOrder.SIZE)
+        } else {
+            listOf(SearchSortOrder.DEFAULT, SearchSortOrder.SEEDERS, SearchSortOrder.SIZE)
+        }
+    }
+
+    val mikanFacets = remember(isMikanMode, state.results, state.parsedTitles) {
+        if (!isMikanMode) {
+            null
+        } else {
+            val parsedList = state.results.mapNotNull { state.parsedTitles[it.id] }
+            buildMikanFacets(parsedList)
+        }
+    }
+
+    val sortedResults = remember(
+        state.results,
+        state.sortOrder,
+        state.selectedSource,
+        state.activeMediaFilter,
+        state.mikanFilter,
+        isMikanMode,
+        state.parsedTitles,
+        state.resolvedMedia,
+    ) {
+        val bySource = if (state.selectedSource == null) {
             state.results
         } else {
             state.results.filter { it.sourceName == state.selectedSource }
         }
+        val mediaFilter = state.activeMediaFilter
+        val byMedia = if (mediaFilter == null) {
+            bySource
+        } else {
+            bySource.filter { item ->
+                val media = state.resolvedMedia[item.id] ?: item.inlineMedia
+                val parsed = state.parsedTitles[item.id]
+                val effectiveKey = parsed?.let { resolveMediaFilterKey(it, media) } ?: media?.mediaId
+                effectiveKey == mediaFilter.key ||
+                    (mediaFilter.fallbackMediaKey != null && parsed?.mediaKey == mediaFilter.fallbackMediaKey)
+            }
+        }
+        val filtered = if (isMikanMode && state.mikanFilter.hasActiveFilter) {
+            byMedia.filter { item -> state.mikanFilter.matches(state.parsedTitles[item.id]) }
+        } else {
+            byMedia
+        }
         when (state.sortOrder) {
             SearchSortOrder.DEFAULT -> filtered
             SearchSortOrder.SEEDERS -> filtered.sortedByDescending { it.seeders }
+            SearchSortOrder.PUBLISHED_DESC -> filtered.sortedByDescending { it.publishedAtEpochMs ?: 0L }
             SearchSortOrder.SIZE -> filtered.sortedByDescending { it.sizeBytes }
         }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(sortedResults, listState) {
+        if (sortedResults.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+        }
+            .distinctUntilChanged()
+            .collect { visibleKeys ->
+                if (visibleKeys.isEmpty()) return@collect
+                val keySet = visibleKeys.toHashSet()
+                var minIdx = Int.MAX_VALUE
+                var maxIdx = -1
+                for (i in sortedResults.indices) {
+                    if (sortedResults[i].id in keySet) {
+                        if (i < minIdx) minIdx = i
+                        if (i > maxIdx) maxIdx = i
+                    }
+                }
+                if (maxIdx >= minIdx) {
+                    val from = (minIdx - 2).coerceAtLeast(0)
+                    val to = (maxIdx + 4).coerceAtMost(sortedResults.lastIndex)
+                    viewModel.requestEnrichment(sortedResults.subList(from, to + 1))
+                }
+            }
     }
 
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -616,8 +882,28 @@ fun SearchScreen(
     var searchSourceAnchor by remember { mutableStateOf<Rect?>(null) }
     var sortAnchor by remember { mutableStateOf<Rect?>(null) }
     var sourceFilterAnchor by remember { mutableStateOf<Rect?>(null) }
-    val showHistory = state.history.isNotEmpty() &&
-        (!state.hasSearched || state.results.isEmpty() || (isSearchFocused && isImeVisible))
+    val showInlineHistory = state.history.isNotEmpty() && (!state.hasSearched || state.results.isEmpty())
+    val currentQueryText = viewModel.queryState.text.toString().trim()
+    val filteredHistory = remember(state.history, currentQueryText) {
+        if (currentQueryText.isEmpty()) {
+            state.history
+        } else {
+            val matches = state.history.filter {
+                it.contains(currentQueryText, ignoreCase = true) && !it.equals(currentQueryText, ignoreCase = true)
+            }
+            matches.ifEmpty {
+                // If user already typed the exact current query (e.g. just tapped search bar again), show all history.
+                if (state.history.any { it.equals(currentQueryText, ignoreCase = true) }) {
+                    state.history
+                } else {
+                    emptyList()
+                }
+            }
+        }
+    }
+    val showFloatingHistory = isSearchFocused &&
+        state.results.isNotEmpty() &&
+        filteredHistory.isNotEmpty()
     val needsStoragePermChip = state.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD &&
         !DownloadTaskManager.hasPublicStorageAccess(context)
     val floatingHeaderTopPadding = topInset + 10.dp + 48.dp + 12.dp
@@ -662,6 +948,7 @@ fun SearchScreen(
                 }
                 else -> {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxSize()
                             .nestedScroll(dismissKeyboardOnScroll),
@@ -683,7 +970,7 @@ fun SearchScreen(
                             }
                         }
 
-                        if (showHistory) {
+                        if (showInlineHistory) {
                             item(key = "recent_history") {
                                 Column {
                                     Row(
@@ -745,7 +1032,13 @@ fun SearchScreen(
 
                         if (state.results.isNotEmpty()) {
                             item(key = "result_summary_strip") {
-                                ResultSummaryStrip(resultCount = sortedResults.size)
+                                ResultSummaryStrip(
+                                    resultCount = sortedResults.size,
+                                    totalCount = state.results.size,
+                                    isFiltered = state.activeMediaFilter != null ||
+                                        (isMikanMode && state.mikanFilter.hasActiveFilter) ||
+                                        state.selectedSource != null,
+                                )
                             }
                         }
 
@@ -794,31 +1087,97 @@ fun SearchScreen(
                         } else {
                             items(sortedResults, key = { it.id }) { item ->
                                 val isAdded = isResultInTasks(item)
-                                SearchResultCard(
-                                    item = item,
-                                    isEnqueuing = item.id in state.enqueuingResultIds,
-                                    isAdded = isAdded,
-                                    onClick = {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        detailResult = item
-                                    },
-                                    onLongClick = { copyResultLink(item) },
-                                    onActionClick = {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        if (isAdded) {
-                                            onNavigateToTasks()
-                                        } else {
-                                            viewModel.startResultDownload(item)
-                                        }
-                                    },
-                                )
+                                val parsed = state.parsedTitles[item.id]
+                                val media = state.resolvedMedia[item.id] ?: item.inlineMedia
+                                val mediaFilter = parsed?.let { p ->
+                                    val key = resolveMediaFilterKey(p, media)
+                                    val label = resolveMediaFilterLabel(p, media)
+                                    if (key != null && label != null) {
+                                        MediaFilter(
+                                            key = key,
+                                            label = label,
+                                            fallbackMediaKey = if (media == null) p.mediaKey else null,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                } ?: media?.let { m ->
+                                    MediaFilter(key = m.mediaId, label = m.title)
+                                }
+                                if (item.sourceType == SearchSourceType.MIKAN_RSS) {
+                                    MikanResultCard(
+                                        item = item,
+                                        parsed = parsed,
+                                        media = media,
+                                        isEnqueuing = item.id in state.enqueuingResultIds,
+                                        isAdded = isAdded,
+                                        onClick = {
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            detailResult = item
+                                        },
+                                        onLongClick = { copyResultLink(item) },
+                                        onActionClick = {
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            if (isAdded) {
+                                                onNavigateToTasks()
+                                            } else {
+                                                viewModel.startResultDownload(item)
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    GenericSearchResultCard(
+                                        item = item,
+                                        parsed = parsed,
+                                        media = media,
+                                        isActiveMediaFilter = mediaFilter != null && state.activeMediaFilter?.key == mediaFilter.key,
+                                        isEnqueuing = item.id in state.enqueuingResultIds,
+                                        isAdded = isAdded,
+                                        onClick = {
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            detailResult = item
+                                        },
+                                        onLongClick = { copyResultLink(item) },
+                                        onMediaChipClick = null,
+                                        onActionClick = {
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            if (isAdded) {
+                                                onNavigateToTasks()
+                                            } else {
+                                                viewModel.startResultDownload(item)
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Soft dimming scrim between scrolling results and the floating search bar + history layer
+        AnimatedVisibility(
+            visible = showFloatingHistory,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(140)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(backgroundColor.copy(alpha = 0.42f))
+                    .pointerInput(keyboard, focusManager) {
+                        detectTapGestures {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                        }
+                    },
+            )
         }
 
         // Soft vertical scrim behind status bar & floating search pill
@@ -1043,7 +1402,7 @@ fun SearchScreen(
                                 liquidMenu?.show(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = true,
-                                    items = SearchSortOrder.entries.map { order ->
+                                    items = availableSortOrders.map { order ->
                                         LiquidMenuItem(
                                             label = order.label,
                                             selected = order == state.sortOrder,
@@ -1069,50 +1428,209 @@ fun SearchScreen(
                         )
                     }
 
-                    if (showSourceFilter) {
+                    val activeFilterCount = if (isMikanMode) {
+                        state.mikanFilter.activeFilterCount + if (state.activeMediaFilter != null) 1 else 0
+                    } else {
+                        (if (state.selectedSource != null) 1 else 0) + if (state.activeMediaFilter != null) 1 else 0
+                    }
+                    if (showSourceFilter || isMikanMode) {
+                        val isFilterActive = activeFilterCount > 0
                         IconButton(
                             onClick = {
                                 keyboard?.hide()
                                 focusManager.clearFocus()
-                                sourceFilterAnchor?.let { anchor ->
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = anchor,
-                                        alignEnd = true,
-                                        items = buildList {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "全部源",
-                                                    selected = state.selectedSource == null,
-                                                    onClick = { viewModel.setSourceFilter(null) },
-                                                ),
-                                            )
-                                            availableSources.forEach { source ->
+                                if (isMikanMode) {
+                                    showMikanFilterSheet = true
+                                } else {
+                                    sourceFilterAnchor?.let { anchor ->
+                                        liquidMenu?.show(
+                                            anchorBoundsInRoot = anchor,
+                                            alignEnd = true,
+                                            items = buildList {
                                                 add(
                                                     LiquidMenuItem(
-                                                        label = source,
-                                                        selected = state.selectedSource == source,
-                                                        onClick = { viewModel.setSourceFilter(source) },
+                                                        label = "全部源",
+                                                        selected = state.selectedSource == null,
+                                                        onClick = { viewModel.setSourceFilter(null) },
                                                     ),
                                                 )
-                                            }
-                                        },
-                                    )
+                                                availableSources.forEach { source ->
+                                                    add(
+                                                        LiquidMenuItem(
+                                                            label = source,
+                                                            selected = state.selectedSource == source,
+                                                            onClick = { viewModel.setSourceFilter(source) },
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             },
                             modifier = Modifier
                                 .size(40.dp)
                                 .onGloballyPositioned { sourceFilterAnchor = it.boundsInRoot() },
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FilterAlt,
-                                contentDescription = state.selectedSource?.let { "筛选源：$it" } ?: "筛选源：全部源",
-                                tint = if (state.selectedSource != null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.size(20.dp),
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FilterAlt,
+                                    contentDescription = if (isMikanMode) "筛选蜜柑资源" else state.selectedSource?.let { "筛选源：$it" } ?: "筛选源：全部源",
+                                    tint = if (isFilterActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                if (activeFilterCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-4).dp)
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = activeFilterCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                lineHeight = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Liquid Glass recent-search panel sitting on the same layer as the search bar
+        AnimatedVisibility(
+            visible = showFloatingHistory,
+            enter = fadeIn(animationSpec = tween(180)) +
+                slideInVertically(animationSpec = tween(200), initialOffsetY = { -it / 8 }) +
+                expandVertically(animationSpec = tween(200), expandFrom = Alignment.Top),
+            exit = fadeOut(animationSpec = tween(130)) +
+                slideOutVertically(animationSpec = tween(150), targetOffsetY = { -it / 10 }) +
+                shrinkVertically(animationSpec = tween(150), shrinkTowards = Alignment.Top),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topInset + 10.dp + 48.dp + 10.dp, start = 20.dp, end = 20.dp)
+                .fillMaxWidth(),
+        ) {
+            val panelShape = RoundedCornerShape(24.dp)
+            val panelSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .drawBackdrop(
+                        backdrop = resultsBackdrop,
+                        shape = { panelShape },
+                        effects = {
+                            vibrancy()
+                            blur(16f.dp.toPx())
+                            lens(12f.dp.toPx(), 20f.dp.toPx())
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                        shadow = { Shadow(alpha = 0.22f) },
+                        onDrawSurface = { drawRect(panelSurfaceColor) },
+                    )
+                    .clip(panelShape)
+                    .padding(vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "最近搜索",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "清空",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                viewModel.clearHistory()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    filteredHistory.forEachIndexed { index, historyItem ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
                             )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .combinedClickable(
+                                    onClick = {
+                                        viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
+                                        triggerSearch(historyItem)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.removeHistory(historyItem)
+                                    },
+                                )
+                                .padding(start = 16.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = historyItem,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = {
+                                    viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "填入搜索框",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1182,6 +1700,33 @@ fun SearchScreen(
         }
     }
 
+    if (showMikanFilterSheet && mikanFacets != null) {
+        val filterSheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showMikanFilterSheet = false },
+            sheetState = filterSheetState,
+        ) {
+            MikanFilterSheetContent(
+                resultCount = sortedResults.size,
+                facets = mikanFacets,
+                filter = state.mikanFilter,
+                hasActiveMediaFilter = state.activeMediaFilter != null,
+                onSelectReleaseGroup = viewModel::setMikanReleaseGroup,
+                onSelectQuality = viewModel::setMikanQuality,
+                onToggleSubtitleLanguage = viewModel::toggleMikanSubtitleLanguage,
+                onToggleBatchOnly = viewModel::toggleMikanBatchOnly,
+                onClearAll = {
+                    viewModel.clearMikanFilters()
+                    viewModel.clearMediaFilter()
+                },
+                onDismiss = { showMikanFilterSheet = false },
+            )
+        }
+    }
+
     detailResult?.let { item ->
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -1190,119 +1735,252 @@ fun SearchScreen(
         val isAdded = isResultInTasks(item)
         val isEnqueuing = item.id in state.enqueuingResultIds
         val shareableLink = item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
+        val detailParsed = state.parsedTitles[item.id]
+        val detailMedia = state.resolvedMedia[item.id] ?: item.inlineMedia
+        val hasBackdropCover = !detailMedia?.coverUrl.isNullOrBlank()
+        val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
 
         ModalBottomSheet(
             onDismissRequest = { detailResult = null },
             sheetState = sheetState,
+            containerColor = sheetContainerColor,
+            dragHandle = null,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (item.sizeBytes > 0L) {
-                        DetailStatPill(text = formatBytes(item.sizeBytes))
-                    }
-                    DetailStatPill(
-                        text = "${item.seeders} 做种",
-                        contentColor = seederHealthColor(item.seeders),
-                    )
-                    if (item.leechers > 0) {
-                        DetailStatPill(text = "${item.leechers} 下载")
-                    }
-                    DetailStatPill(text = item.sourceName)
-                }
-
-                if (shareableLink.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (hasBackdropCover && detailMedia != null) {
+                    PosterThumbnail(
+                        coverUrl = detailMedia.coverUrl,
+                        contentDescription = detailMedia.title,
+                        shape = RectangleShape,
+                        showPlaceholder = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { copyResultLink(item) },
-                    ) {
-                        Text(
-                            text = shareableLink,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
+                            .height(220.dp)
+                            .align(Alignment.TopCenter),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to sheetContainerColor.copy(alpha = 0.28f),
+                                    0.42f to sheetContainerColor.copy(alpha = 0.68f),
+                                    0.78f to sheetContainerColor.copy(alpha = 0.94f),
+                                    1f to sheetContainerColor,
+                                ),
+                            ),
+                    )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (item.magnetUri.isNotBlank()) {
-                        FilledTonalButton(
-                            onClick = {
-                                detailResult = null
-                                onOpenMagnet(item.magnetUri)
-                            },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("选文件", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    if (shareableLink.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                copyResultLink(item)
-                                detailResult = null
-                            },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("复制", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            detailResult = null
-                            if (isAdded) {
-                                onNavigateToTasks()
-                            } else {
-                                viewModel.startResultDownload(item)
-                            }
-                        },
-                        enabled = !isEnqueuing,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1.15f),
+                    // Drag handle overlaid cleanly on top of the backdrop
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = if (hasBackdropCover) 28.dp else 4.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = when {
-                                isEnqueuing -> "添加中"
-                                isAdded -> "查看任务"
-                                else -> "直接下载"
-                            },
-                            maxLines = 1,
-                            softWrap = false,
+                        Box(
+                            modifier = Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (hasBackdropCover) {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    },
+                                ),
                         )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (detailMedia != null) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = detailMedia.title,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                detailMedia.originalTitle?.let { orig ->
+                                    Text(
+                                        text = orig,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(top = 2.dp),
+                                ) {
+                                    detailMedia.year?.let { DetailStatPill(text = "$it") }
+                                    detailMedia.rating?.let { r ->
+                                        DetailStatPill(
+                                            text = String.format(Locale.US, "★ %.1f", r),
+                                            contentColor = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    detailMedia.totalEpisodes?.let { eps ->
+                                        DetailStatPill(text = "$eps 集")
+                                    }
+                                    DetailStatPill(text = mediaSourceLabel(detailMedia.source))
+                                }
+                                detailMedia.summary?.let { summary ->
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = item.title,
+                            style = if (detailMedia != null) {
+                                MaterialTheme.typography.bodyMedium
+                            } else {
+                                MaterialTheme.typography.titleMedium
+                            },
+                            color = if (detailMedia != null) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val isMikanItem = item.sourceType == SearchSourceType.MIKAN_RSS
+                            if (item.sizeBytes > 0L) {
+                                DetailStatPill(text = formatBytes(item.sizeBytes))
+                            }
+                            if (!isMikanItem) {
+                                DetailStatPill(
+                                    text = "${item.seeders} 做种",
+                                    contentColor = seederHealthColor(item.seeders),
+                                )
+                                if (item.leechers > 0) {
+                                    DetailStatPill(text = "${item.leechers} 下载")
+                                }
+                            } else {
+                                item.publishedAtEpochMs?.let { ts ->
+                                    DetailStatPill(text = formatPublishedDateTime(ts))
+                                }
+                            }
+                            DetailStatPill(text = item.sourceName)
+                            detailParsed?.releaseGroup?.let { DetailStatPill(text = it) }
+                            detailParsed?.compactTags?.forEach { tag -> DetailStatPill(text = tag) }
+                        }
+
+                        if (shareableLink.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { copyResultLink(item) },
+                            ) {
+                                Text(
+                                    text = shareableLink,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (item.magnetUri.isNotBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        detailResult = null
+                                        onOpenMagnet(item.magnetUri)
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("选文件", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            if (shareableLink.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        copyResultLink(item)
+                                        detailResult = null
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("复制", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    detailResult = null
+                                    if (isAdded) {
+                                        onNavigateToTasks()
+                                    } else {
+                                        viewModel.startResultDownload(item)
+                                    }
+                                },
+                                enabled = !isEnqueuing,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1.15f),
+                            ) {
+                                Text(
+                                    text = when {
+                                        isEnqueuing -> "添加中"
+                                        isAdded -> "查看任务"
+                                        else -> "直接下载"
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1313,165 +1991,26 @@ fun SearchScreen(
 @Composable
 private fun ResultSummaryStrip(
     resultCount: Int,
+    totalCount: Int,
+    isFiltered: Boolean,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 24.dp),
+            .heightIn(min = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "$resultCount 条结果",
+            text = if (isFiltered) {
+                "$resultCount / $totalCount 条结果"
+            } else {
+                "$resultCount 条结果"
+            },
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
         )
-    }
-}
-
-@Composable
-private fun seederHealthColor(seeders: Int) = when {
-    seeders >= 20 -> MaterialTheme.colorScheme.primary
-    seeders > 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-    else -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-}
-
-@Composable
-private fun DetailStatPill(
-    text: String,
-    contentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SearchResultCard(
-    item: MagnetResult,
-    isEnqueuing: Boolean,
-    isAdded: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onActionClick: () -> Unit,
-) {
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            ),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (item.sizeBytes > 0L) {
-                        Text(
-                            text = formatBytes(item.sizeBytes),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    Text(
-                        text = "${item.seeders} 做种",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = seederHealthColor(item.seeders),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = item.sourceName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Button(
-                    onClick = onActionClick,
-                    enabled = !isEnqueuing,
-                    shape = CircleShape,
-                    colors = if (isAdded) {
-                        ButtonDefaults.filledTonalButtonColors()
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp),
-                ) {
-                    when {
-                        isEnqueuing -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("添加中", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                        }
-                        isAdded -> {
-                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("已添加", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                        }
-                        else -> {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("下载", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

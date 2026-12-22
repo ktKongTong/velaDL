@@ -2,6 +2,7 @@ package com.mgp.app.data.remote
 
 import com.mgp.app.data.repository.SearchRepositoryImpl
 import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
 import kotlinx.coroutines.delay
@@ -62,7 +63,15 @@ class SourceAdaptersTest {
               "data": {
                 "movies": [
                   {
+                    "id": 99,
+                    "imdb_code": "tt1375666",
+                    "title": "Inception",
                     "title_long": "Inception (2010)",
+                    "year": 2010,
+                    "rating": 8.8,
+                    "medium_cover_image": "https://yts.example/inception.jpg",
+                    "summary": "A thief steals corporate secrets.",
+                    "url": "https://yts.example/movies/inception-2010",
                     "torrents": [
                       {"hash": "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD", "quality": "1080p", "type": "bluray", "size_bytes": 2147483648, "seeds": 88, "peers": 12}
                     ]
@@ -75,6 +84,14 @@ class SourceAdaptersTest {
         assertEquals(1, ytsResults.size)
         assertEquals("Inception (2010) · 1080p · bluray", ytsResults[0].title)
         assertEquals("1080p", ytsResults[0].qualityTag)
+        assertEquals(SearchSourceType.YTS, ytsResults[0].sourceType)
+        assertEquals("yts:tt1375666", ytsResults[0].inlineMedia?.mediaId)
+        assertEquals("Inception", ytsResults[0].inlineMedia?.title)
+        assertEquals(2010, ytsResults[0].inlineMedia?.year)
+        assertEquals(8.8, ytsResults[0].inlineMedia?.rating ?: 0.0, 0.001)
+        assertEquals("https://yts.example/inception.jpg", ytsResults[0].inlineMedia?.coverUrl)
+        assertEquals(MediaSource.YTS, ytsResults[0].inlineMedia?.source)
+        assertEquals(SearchSourceType.KNABEN, knabenResults[0].sourceType)
     }
 
     @Test
@@ -111,17 +128,25 @@ class SourceAdaptersTest {
                   <torrent xmlns="https://mikanani.me/0.1/">
                     <link>https://mikanani.me/Home/Episode/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</link>
                     <contentLength>524288000</contentLength>
+                    <pubDate>2026-12-21T20:55:54.668</pubDate>
                   </torrent>
                   <enclosure type="application/x-bittorrent" length="0" url="https://mikanani.me/Download/test.torrent" />
                 </item>
               </channel>
             </rss>
         """.trimIndent()
-        val mikan = parseRssFeed(mikanXml, "mikan", "蜜柑计划")
+        val mikan = parseRssFeed(mikanXml, "mikan", "蜜柑计划", SearchSourceType.MIKAN_RSS)
         assertEquals(1, mikan.size)
         assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", mikan[0].infoHash)
         assertEquals(524288000L, mikan[0].sizeBytes)
         assertEquals("https://mikanani.me/Download/test.torrent", mikan[0].torrentUrl)
+        assertEquals(SearchSourceType.MIKAN_RSS, mikan[0].sourceType)
+        assertTrue((mikan[0].publishedAtEpochMs ?: 0L) > 0L)
+        assertEquals(
+            mikan[0].publishedAtEpochMs,
+            parseRssPubDateEpochMs("2026-12-21T12:55:54.668Z"),
+        )
+        assertTrue((parseRssPubDateEpochMs("Mon, 21 Dec 2026 12:55:54 GMT") ?: 0L) > 0L)
 
         val torznabXml = """
             <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">

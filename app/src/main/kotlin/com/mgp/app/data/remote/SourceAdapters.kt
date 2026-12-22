@@ -1,6 +1,8 @@
 package com.mgp.app.data.remote
 
 import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.MediaInfo
+import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,11 @@ import java.io.StringReader
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
@@ -146,6 +153,9 @@ private fun JsonElement?.asLongOrNull(): Long? =
 private fun JsonElement?.asIntOrNull(): Int? =
     asStringOrNull()?.trim()?.toIntOrNull()
 
+private fun JsonElement?.asDoubleOrNull(): Double? =
+    asStringOrNull()?.trim()?.toDoubleOrNull()
+
 private fun Json.parseObjectOrError(raw: String): JsonObject {
     val trimmed = raw.trim()
     if (!trimmed.startsWith("{")) {
@@ -222,6 +232,7 @@ class KnabenAdapter(
                     leechers = peers.coerceAtLeast(0),
                     sourceName = origin,
                     category = category,
+                    sourceType = source.type,
                 )
             }
         }
@@ -264,6 +275,7 @@ class TorrentsCsvAdapter(
                     seeders = seeders.coerceAtLeast(0),
                     leechers = leechers.coerceAtLeast(0),
                     sourceName = source.name,
+                    sourceType = source.type,
                 )
             }
         }
@@ -306,6 +318,7 @@ class ApiBayAdapter(
                     seeders = seeders.coerceAtLeast(0),
                     leechers = leechers.coerceAtLeast(0),
                     sourceName = source.name,
+                    sourceType = source.type,
                 )
             }
         }
@@ -342,6 +355,37 @@ class YtsAdapter(
                 val titleLong = movie["title_long"].asStringOrNull()
                     ?: movie["title"].asStringOrNull()
                     ?: continue
+                val movieTitle = movie["title"].asStringOrNull()?.trim()
+                    ?: movie["title_english"].asStringOrNull()?.trim()
+                    ?: titleLong
+                val imdbCode = movie["imdb_code"].asStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                val movieId = movie["id"].asStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                val year = movie["year"].asIntOrNull()?.takeIf { it in 1900..2100 }
+                val rating = movie["rating"].asDoubleOrNull()?.takeIf { it > 0.0 }
+                val coverUrl = movie["medium_cover_image"].asStringOrNull()?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                    ?: movie["large_cover_image"].asStringOrNull()?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                    ?: movie["small_cover_image"].asStringOrNull()?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                val summary = movie["summary"].asStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                    ?: movie["synopsis"].asStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                    ?: movie["description_full"].asStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                val subjectUrl = movie["url"].asStringOrNull()?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                val mediaId = when {
+                    imdbCode != null -> "yts:$imdbCode"
+                    movieId != null -> "yts:$movieId"
+                    else -> null
+                }
+                val inlineMedia = mediaId?.let {
+                    MediaInfo(
+                        mediaId = it,
+                        title = movieTitle,
+                        coverUrl = coverUrl,
+                        year = year,
+                        rating = rating,
+                        summary = summary,
+                        source = MediaSource.YTS,
+                        subjectUrl = subjectUrl,
+                    )
+                }
                 val torrents = movie["torrents"].asArrayOrNull() ?: continue
                 for (torrentElem in torrents) {
                     val t = torrentElem.asObjectOrNull() ?: continue
@@ -365,6 +409,8 @@ class YtsAdapter(
                         leechers = peers.coerceAtLeast(0),
                         sourceName = source.name,
                         qualityTag = quality,
+                        sourceType = source.type,
+                        inlineMedia = inlineMedia,
                     )
                 }
             }
@@ -383,7 +429,7 @@ class NyaaRssAdapter(
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
         val xml = client.executeText("$base${separator}q=$encoded")
-        return parseRssFeed(xml, source.id, source.name)
+        return parseRssFeed(xml, source.id, source.name, source.type)
     }
 }
 
@@ -397,7 +443,7 @@ class MikanRssAdapter(
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
         val xml = client.executeText("$base${separator}searchstr=$encoded")
-        return parseRssFeed(xml, source.id, source.name)
+        return parseRssFeed(xml, source.id, source.name, source.type)
     }
 }
 
@@ -411,7 +457,7 @@ class AcgRipRssAdapter(
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
         val xml = client.executeText("$base${separator}term=$encoded")
-        return parseRssFeed(xml, source.id, source.name)
+        return parseRssFeed(xml, source.id, source.name, source.type)
     }
 }
 
@@ -424,7 +470,7 @@ class TpbHtmlAdapter(
         val base = source.baseUrl.trim().trimEnd('/')
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")
         val html = client.executeText("$base/search/$encoded/1/99/0")
-        return parseTpbHtml(html, source.id, source.name)
+        return parseTpbHtml(html, source.id, source.name, source.type)
     }
 
     internal companion object {
@@ -433,7 +479,12 @@ class TpbHtmlAdapter(
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
 
-        fun parseTpbHtml(html: String, sourceId: String, sourceName: String): List<MagnetResult> {
+        fun parseTpbHtml(
+            html: String,
+            sourceId: String,
+            sourceName: String,
+            sourceType: SearchSourceType? = null,
+        ): List<MagnetResult> {
             val trimmed = html.trim()
             if (trimmed.isEmpty()) return emptyList()
             val hasMagnets = trimmed.contains("magnet:?xt=urn:btih:", ignoreCase = true)
@@ -461,6 +512,7 @@ class TpbHtmlAdapter(
                     seeders = seeders,
                     leechers = leechers,
                     sourceName = sourceName,
+                    sourceType = sourceType,
                 )
             }.toList()
         }
@@ -482,11 +534,16 @@ class TorznabRssAdapter(
             ""
         }
         val xml = client.executeText("$base${separator}t=search$keyPart&q=$encoded")
-        return parseRssFeed(xml, source.id, source.name)
+        return parseRssFeed(xml, source.id, source.name, source.type)
     }
 }
 
-internal fun parseRssFeed(xml: String, sourceId: String, sourceName: String): List<MagnetResult> {
+internal fun parseRssFeed(
+    xml: String,
+    sourceId: String,
+    sourceName: String,
+    sourceType: SearchSourceType? = null,
+): List<MagnetResult> {
     val trimmed = xml.trim()
     if (trimmed.isEmpty()) return emptyList()
     if (trimmed.startsWith("<!doctype html", ignoreCase = true) ||
@@ -523,6 +580,7 @@ internal fun parseRssFeed(xml: String, sourceId: String, sourceName: String): Li
         var leechers = 0
         var magnetUrl = ""
         var torrentUrl = ""
+        var publishedAtEpochMs: Long? = null
 
         val children = itemEl.childNodes
         for (j in 0 until children.length) {
@@ -543,6 +601,11 @@ internal fun parseRssFeed(xml: String, sourceId: String, sourceName: String): Li
                     leechers = el.textContent.orEmpty().trim().toIntOrNull() ?: leechers
                 }
                 "nyaa:size" -> sizeText = el.textContent.orEmpty().trim()
+                "pubdate" -> {
+                    if (publishedAtEpochMs == null) {
+                        publishedAtEpochMs = parseRssPubDateEpochMs(el.textContent.orEmpty())
+                    }
+                }
                 "size", "torrent:contentlength", "contentlength" -> {
                     sizeBytes = el.textContent.orEmpty().trim().toLongOrNull() ?: sizeBytes
                 }
@@ -563,6 +626,11 @@ internal fun parseRssFeed(xml: String, sourceId: String, sourceName: String): Li
                             }
                             "infohash" -> {
                                 if (infoHash.isBlank()) infoHash = subEl.textContent.orEmpty().trim().lowercase()
+                            }
+                            "pubdate" -> {
+                                parseRssPubDateEpochMs(subEl.textContent.orEmpty())?.let {
+                                    publishedAtEpochMs = it
+                                }
                             }
                         }
                     }
@@ -636,6 +704,8 @@ internal fun parseRssFeed(xml: String, sourceId: String, sourceName: String): Li
                 leechers = leechers.coerceAtLeast(0),
                 sourceName = sourceName,
                 torrentUrl = torrentUrl.takeIf { it.isNotBlank() },
+                sourceType = sourceType,
+                publishedAtEpochMs = publishedAtEpochMs,
             )
         }
     }
@@ -694,6 +764,25 @@ private fun base32ToHex(base32: String): String? {
         }
     }
     return if (out.length == 40) out.toString() else null
+}
+
+private val MIKAN_ZONE_ID = ZoneId.of("Asia/Shanghai")
+
+internal fun parseRssPubDateEpochMs(raw: String): Long? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    return runCatching {
+        OffsetDateTime.parse(trimmed, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant().toEpochMilli()
+    }.getOrNull()
+        ?: runCatching {
+            LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                .atZone(MIKAN_ZONE_ID)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
+        ?: runCatching {
+            ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+        }.getOrNull()
 }
 
 internal fun parseHumanSize(text: String): Long {

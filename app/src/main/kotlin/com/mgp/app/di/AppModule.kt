@@ -3,10 +3,15 @@ package com.mgp.app.di
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.mgp.app.data.local.AppDatabase
+import com.mgp.app.data.media.DefaultMediaMetadataResolver
+import com.mgp.app.data.media.MediaMetadataResolver
+import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.data.remote.AcgRipRssAdapter
 import com.mgp.app.data.remote.ApiBayAdapter
+import com.mgp.app.data.remote.BangumiApiClient
 import com.mgp.app.data.remote.KnabenAdapter
+import com.mgp.app.data.remote.MikanMetadataClient
 import com.mgp.app.data.remote.MikanRssAdapter
 import com.mgp.app.data.remote.NyaaRssAdapter
 import com.mgp.app.data.remote.TorrentSourceAdapter
@@ -96,6 +101,11 @@ val appModule = module {
     single<TaskRepository> { TaskRepositoryImpl(get()) }
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
 
+    single { MikanMetadataClient(get()) }
+    single { BangumiApiClient(get(), get()) }
+    single<MediaMetadataResolver> { DefaultMediaMetadataResolver(get(), get()) }
+    single { SearchMediaEnricher(get()) }
+
     single { TorrentEngineManager(androidContext(), get()) }
     single { AnacrolixEngineManager(androidContext(), get()) }
     single { TorrentEngineRouter(get(), get()) }
@@ -103,7 +113,7 @@ val appModule = module {
     single { DownloadTaskManager(androidContext(), get(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
 }
