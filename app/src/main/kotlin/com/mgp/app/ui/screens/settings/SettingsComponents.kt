@@ -146,7 +146,7 @@ internal fun SettingsScopeBadge(
             MaterialTheme.colorScheme.onPrimaryContainer,
         )
         SettingsScope.ENGINE_IGNORED -> Triple(
-            "当前引擎未启用",
+            "未启用",
             MaterialTheme.colorScheme.surfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )

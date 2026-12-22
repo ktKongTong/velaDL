@@ -767,10 +767,10 @@ internal fun Ipv6ModeDialog(
         onDismissRequest = onDismiss,
         title = { Text("IPv6 网络策略") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "当前网络探测：${diagnostics.ipv6ProbeReason}" +
-                        (diagnostics.detectedGlobalIpv6?.let { "\n公网地址：$it" } ?: ""),
+                    text = "当前：${diagnostics.ipv6ProbeReason}" +
+                        (diagnostics.detectedGlobalIpv6?.let { "\n$it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -782,19 +782,19 @@ internal fun Ipv6ModeDialog(
                             .clip(MaterialTheme.shapes.small)
                             .clickable { onSelect(mode) }
                             .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = selected,
                             onClick = { onSelect(mode) },
                         )
-                        Column(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = mode.label,
+                                text = ipv6ModeShortLabel(mode),
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                text = mode.description,
+                                text = ipv6ModeShortDesc(mode),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -819,32 +819,53 @@ internal fun TorrentEngineDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("切换 BT 下载引擎") },
+        title = { Text("下载引擎") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "当前行为：切换后会停止旧引擎并重启所选引擎，同时尝试重绑定正在运行的 BT 任务（已暂停任务不会自动迁移）。任务级粘性引擎绑定尚未启用。",
+                    text = "切换会重启引擎，进行中任务将重新连接。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TorrentEngineType.entries.forEach { engine ->
+                    val descriptor = BuiltinEngineDescriptors.descriptorFor(engine)
                     val selected = currentEngine == engine
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.small)
                             .clickable { onSelect(engine) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = selected,
                             onClick = { onSelect(engine) },
                         )
-                        Column(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
-                            Text(text = engine.label, style = MaterialTheme.typography.titleSmall)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(text = descriptor.displayName, style = MaterialTheme.typography.titleSmall)
+                                descriptor.badge?.let { badge ->
+                                    SettingsStatusPill(
+                                        text = badge,
+                                        containerColor = if (descriptor.isExperimental) {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        contentColor = if (descriptor.isExperimental) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                    )
+                                }
+                            }
                             Text(
-                                text = engine.description,
+                                text = descriptor.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -872,11 +893,10 @@ internal fun StreamingStrategyDialog(
         onDismissRequest = onDismiss,
         title = { Text("流媒体读取策略") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val engineDescriptor = BuiltinEngineDescriptors.descriptorFor(activeEngine)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!BuiltinEngineDescriptors.isCapabilitySupported(activeEngine, EngineCapability.STREAMING_STRATEGY)) {
                     Text(
-                        text = "提示：当前引擎 (${engineDescriptor.shortLabel}) 会忽略此设置，修改仅在切换至支持该能力的引擎后生效。",
+                        text = "当前引擎暂不支持。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -889,16 +909,19 @@ internal fun StreamingStrategyDialog(
                             .clip(MaterialTheme.shapes.small)
                             .clickable { onSelect(strategy) }
                             .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = selected,
                             onClick = { onSelect(strategy) },
                         )
-                        Column(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
-                            Text(text = strategy.label, style = MaterialTheme.typography.titleSmall)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = strategy.description,
+                                text = streamingStrategyShortLabel(strategy),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = streamingStrategyShortDesc(strategy),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -927,11 +950,11 @@ internal fun CloudSeedDialog(
     val valid = trimmed.isEmpty() || isValidHttpUrl(trimmed)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("云端 / WebSeed 根地址") },
+        title = { Text("云端加速根地址") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "配置自建 NAS、AList、WebDAV 或 HTTP 镜像根目录（支持 Range 请求）。播放未完整缓存片段时将优先通过 HTTP Range 秒级响应，并同步作为 BT WebSeed 加速。",
+                    text = "自建 NAS / AList 等 HTTP 镜像根地址（可选）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

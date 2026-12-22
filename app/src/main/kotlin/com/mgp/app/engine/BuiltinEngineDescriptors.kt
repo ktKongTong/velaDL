@@ -30,25 +30,50 @@ object EngineSettingKeys {
  * `TorrentEngineManager` (`libtorrent4j`) and `AnacrolixEngineManager` (`anacrolix/torrent`).
  */
 object BuiltinEngineDescriptors {
-    private val streamingStrategyChoices: List<EngineSettingChoice> =
-        StreamingStrategy.entries.map {
-            EngineSettingChoice(value = it.name, label = it.label, description = it.description)
-        }
+    private val streamingStrategyChoices: List<EngineSettingChoice> = listOf(
+        EngineSettingChoice(
+            value = StreamingStrategy.FAST_SUBPIECE.name,
+            label = "极速（推荐）",
+            description = "边下边播响应更快",
+        ),
+        EngineSettingChoice(
+            value = StreamingStrategy.STRICT_PIECE.name,
+            label = "严格校验",
+            description = "校验完成后再播放，更稳",
+        ),
+    )
 
-    private val ipv6ModeChoices: List<EngineSettingChoice> =
-        Ipv6Mode.entries.map {
-            EngineSettingChoice(value = it.name, label = it.label, description = it.description)
-        }
+    private val ipv6ModeChoices: List<EngineSettingChoice> = listOf(
+        EngineSettingChoice(
+            value = Ipv6Mode.AUTO.name,
+            label = "智能（推荐）",
+            description = "有可用 IPv6 时自动启用",
+        ),
+        EngineSettingChoice(
+            value = Ipv6Mode.DUAL_STACK.name,
+            label = "强制双栈",
+            description = "同时使用 IPv4 与 IPv6",
+        ),
+        EngineSettingChoice(
+            value = Ipv6Mode.IPV4_ONLY.name,
+            label = "仅 IPv4",
+            description = "IPv6 网络不稳时选择",
+        ),
+        EngineSettingChoice(
+            value = Ipv6Mode.IPV6_ONLY.name,
+            label = "仅 IPv6",
+            description = "仅连接 IPv6 节点",
+        ),
+    )
 
     private val commonTransferGroup = EngineSettingGroup(
         id = "transfer",
         title = "连接与传输",
-        subtitle = "按当前引擎命名空间独立保存",
         items = listOf(
             EngineSettingItem.IntRange(
                 key = EngineSettingKeys.MAX_CONNECTIONS,
                 title = "最大连接数",
-                description = "控制单引擎允许建立的最大 Peer 连接数",
+                description = "最多同时建立的连接数",
                 defaultValue = AppSettings.DEFAULT_MAX_CONNECTIONS.toString(),
                 min = 50,
                 max = 2000,
@@ -58,21 +83,21 @@ object BuiltinEngineDescriptors {
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.SEQUENTIAL_STREAMING,
                 title = "顺序下载",
-                description = "优先拉取靠前分片以改善边下边播体验",
+                description = "优先下载靠前分片",
                 defaultValue = "false",
                 requiredCapability = EngineCapability.SEQUENTIAL_DOWNLOAD,
             ),
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.WEB_SEED_ENABLED,
-                title = "WebSeed / HTTP 镜像加速",
-                description = "允许从磁力 ws 参数或云端镜像地址并发拉取",
+                title = "WebSeed 加速",
+                description = "使用 HTTP 镜像辅助加速",
                 defaultValue = "true",
                 requiredCapability = EngineCapability.WEB_SEED,
             ),
             EngineSettingItem.Text(
                 key = EngineSettingKeys.CLOUD_SEED_BASE_URL,
-                title = "全局云端镜像根地址",
-                description = "可选，作为任务未单独配置镜像时的 HTTP 加速基址",
+                title = "云端加速根地址",
+                description = "可选，HTTP 镜像根目录",
                 defaultValue = "",
                 placeholder = "https://example.com/seeds",
                 requiredCapability = EngineCapability.CLOUD_MIRROR,
@@ -87,22 +112,22 @@ object BuiltinEngineDescriptors {
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.DHT_ENABLED,
                 title = "启用 DHT",
-                description = "启用分布式哈希表发现 Peer 与磁力元数据",
+                description = "无 Tracker 时寻找节点",
                 defaultValue = "true",
                 requiredCapability = EngineCapability.DHT,
             ),
             EngineSettingItem.Text(
                 key = EngineSettingKeys.DHT_BOOTSTRAP_NODES,
                 title = "DHT 引导节点",
-                description = "逗号分隔的 host:port 节点列表",
+                description = "逗号分隔的 host:port",
                 defaultValue = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
                 multiline = true,
                 requiredCapability = EngineCapability.DHT_BOOTSTRAP,
             ),
             EngineSettingItem.Action(
                 key = EngineSettingKeys.NETWORK_DIAGNOSTICS,
-                title = "网络与 DHT 诊断",
-                description = "查看当前引擎 DHT 节点数与监听状态",
+                title = "网络诊断",
+                description = "查看 DHT 与监听状态",
                 actionLabel = "查看",
                 requiredCapability = EngineCapability.NETWORK_DIAGNOSTICS,
             ),
@@ -112,41 +137,40 @@ object BuiltinEngineDescriptors {
     private val libtorrentNetworkGroup = EngineSettingGroup(
         id = "network_tuning",
         title = "流式与协议调优",
-        subtitle = "仅 libtorrent4j 原生支持",
         items = listOf(
             EngineSettingItem.SingleChoice(
                 key = EngineSettingKeys.STREAMING_STRATEGY,
                 title = "流媒体读取策略",
-                description = "选择 16 KB 块级直出或严格整片 SHA-1 校验",
+                description = "极速响应或严格校验",
                 defaultValue = StreamingStrategy.FAST_SUBPIECE.name,
                 options = streamingStrategyChoices,
                 requiredCapability = EngineCapability.STREAMING_STRATEGY,
             ),
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.PREFER_TCP_SPEED,
-                title = "TCP 优先并发调度",
-                description = "优先通过 TCP 建立高速连接以减少弱网抖动",
+                title = "TCP 优先",
+                description = "减少弱网波动",
                 defaultValue = "true",
                 requiredCapability = EngineCapability.TCP_PRIORITY,
             ),
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.ENABLE_UTP,
                 title = "启用 uTP",
-                description = "允许基于 UDP 的 uTP 传输协议",
+                description = "NAT 穿透困难时开启",
                 defaultValue = "false",
                 requiredCapability = EngineCapability.UTP,
             ),
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.FORCE_ENCRYPTION,
                 title = "强制协议加密",
-                description = "仅接受加密的 Peer 连接",
+                description = "仅接受加密连接",
                 defaultValue = "false",
                 requiredCapability = EngineCapability.FORCE_ENCRYPTION,
             ),
             EngineSettingItem.SingleChoice(
                 key = EngineSettingKeys.IPV6_MODE,
-                title = "IPv6 监听策略",
-                description = "支持智能公网探测、强制双栈、仅 IPv4 与仅 IPv6",
+                title = "IPv6 网络策略",
+                description = "选择 IPv4 / IPv6 策略",
                 defaultValue = Ipv6Mode.AUTO.name,
                 options = ipv6ModeChoices,
                 requiredCapability = EngineCapability.IPV6_POLICY,
@@ -157,19 +181,18 @@ object BuiltinEngineDescriptors {
     private val anacrolixNetworkGroup = EngineSettingGroup(
         id = "network_tuning",
         title = "协议与安全",
-        subtitle = "anacrolix/torrent 当前忽略 TCP 优先级、流媒体策略及完整 IPv6 探测监听",
         items = listOf(
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.ENABLE_UTP,
                 title = "启用 uTP",
-                description = "变更后将重启 Go 引擎会话生效",
+                description = "NAT 穿透困难时开启",
                 defaultValue = "false",
                 requiredCapability = EngineCapability.UTP,
             ),
             EngineSettingItem.Toggle(
                 key = EngineSettingKeys.FORCE_ENCRYPTION,
                 title = "强制协议加密",
-                description = "变更后将重启 Go 引擎会话生效",
+                description = "仅接受加密连接",
                 defaultValue = "false",
                 requiredCapability = EngineCapability.FORCE_ENCRYPTION,
             ),
@@ -181,9 +204,9 @@ object BuiltinEngineDescriptors {
      */
     val libtorrent: EngineDescriptor = EngineDescriptor(
         id = EngineId.LIBTORRENT,
-        displayName = "libtorrent4j（默认 C++ 引擎）",
+        displayName = "libtorrent4j",
         shortLabel = "libtorrent4j",
-        description = "支持 16 KB 块级直出、完整 IPv6 双栈探测与 DHT 路由缓存，综合兼容性与稳定性最佳",
+        description = "稳定均衡，推荐日常使用",
         badge = "默认",
         isExperimental = false,
         capabilities = EngineCapability.entries.toSet(),
@@ -203,9 +226,9 @@ object BuiltinEngineDescriptors {
      */
     val anacrolix: EngineDescriptor = EngineDescriptor(
         id = EngineId.ANACROLIX,
-        displayName = "anacrolix/torrent（Go 流式引擎）",
+        displayName = "anacrolix",
         shortLabel = "anacrolix",
-        description = "原生 Responsive Reader 块级拉取与请求窃取，优先响应播放 Seek 偏移（实验）",
+        description = "实验性引擎，拖动进度条更快",
         badge = "实验",
         isExperimental = true,
         capabilities = setOf(

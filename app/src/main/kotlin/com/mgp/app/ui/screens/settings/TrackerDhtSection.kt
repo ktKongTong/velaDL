@@ -59,9 +59,9 @@ internal fun TrackerDhtSectionCard(
         SettingsToggleRow(
             title = "启用 DHT 网络",
             subtitle = when {
-                !settings.dhtEnabled -> "已关闭，仅使用 Tracker 或手动节点"
+                !settings.dhtEnabled -> "已关闭"
                 dhtRunning -> "运行中 · $dhtNodes 节点"
-                else -> "无 Tracker 时通过去中心化节点发现连接"
+                else -> "无 Tracker 时寻找节点"
             },
             checked = settings.dhtEnabled,
             onCheckedChange = onToggleDht,
@@ -103,7 +103,7 @@ internal fun TrackerDhtSectionCard(
                     }
                 }
                 Text(
-                    text = settings.trackerListUrl.ifBlank { "未配置，点击选择预设或输入订阅地址" },
+                    text = settings.trackerListUrl.ifBlank { "未配置" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -187,7 +187,7 @@ internal fun TrackerDhtSectionCard(
 
             if (settings.customTrackers.isEmpty()) {
                 Text(
-                    text = "未手动指定，可添加 udp:// 或 https:// Tracker（支持多行粘贴）",
+                    text = "未添加",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

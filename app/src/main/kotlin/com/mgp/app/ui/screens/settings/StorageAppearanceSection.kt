@@ -55,11 +55,15 @@ internal fun StorageAppearanceSectionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 DownloadStorageMode.entries.forEach { mode ->
+                    val shortLabel = when (mode) {
+                        DownloadStorageMode.PRIVATE -> "应用私有目录（推荐）"
+                        DownloadStorageMode.PUBLIC_DOWNLOAD -> "公共 Download/mgp"
+                    }
                     FilterChip(
                         selected = storageMode == mode,
                         onClick = { onSelectStorageMode(mode) },
                         shape = CircleShape,
-                        label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                        label = { Text(shortLabel, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -70,13 +74,12 @@ internal fun StorageAppearanceSectionCard(
             )
             Text(
                 text = if (storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        "尚未授予所有文件访问权限，将暂落回应用外部私有目录"
-                    } else {
-                        "尚未授予存储读写权限，将暂落回应用外部私有目录"
-                    }
+                    "需授权，暂存私有目录"
                 } else {
-                    storageMode.description
+                    when (storageMode) {
+                        DownloadStorageMode.PRIVATE -> "无需权限，读写更快"
+                        DownloadStorageMode.PUBLIC_DOWNLOAD -> "可在文件管理器查看"
+                    }
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) {
@@ -105,9 +108,9 @@ internal fun StorageAppearanceSectionCard(
                 )
                 Text(
                     text = when {
-                        hasAllFilesAccess -> "已授权，可写入公共 Download/mgp/"
-                        storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD -> "需授权后才能直接写入公共 Download/mgp/"
-                        else -> "仅在切换到公共目录时需要"
+                        hasAllFilesAccess -> "已授权"
+                        storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD -> "请授权以写入公共目录"
+                        else -> "切换公共目录时需要"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -128,9 +131,9 @@ internal fun StorageAppearanceSectionCard(
         SettingsToggleRow(
             title = "Material You 动态取色",
             subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                "跟随 Android 12+ 壁纸提取色调"
+                "跟随壁纸配色"
             } else {
-                "需要 Android 12+，当前系统使用默认主题配色"
+                "需 Android 12+"
             },
             checked = dynamicColorEnabled,
             onCheckedChange = onToggleDynamicColor,

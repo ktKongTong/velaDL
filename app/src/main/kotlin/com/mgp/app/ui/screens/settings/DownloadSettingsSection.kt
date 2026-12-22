@@ -46,13 +46,14 @@ internal fun UniversalDownloadSettingsCard(
     onEditSpeedLimits: () -> Unit,
     onToggleSequentialStreaming: (Boolean) -> Unit,
 ) {
+    val activeDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
     SettingsTonalCard {
         SettingsClickableRow(
             title = "BT 下载引擎",
-            subtitle = settings.torrentEngine.label,
+            subtitle = activeDescriptor.displayName,
             subtitleColor = MaterialTheme.colorScheme.primary,
             subtitleMaxLines = 1,
-            extraCaption = settings.torrentEngine.description,
+            extraCaption = activeDescriptor.description,
             extraCaptionColor = MaterialTheme.colorScheme.onSurfaceVariant,
             trailingContentDescription = "切换 BT 引擎",
             onClick = onEditTorrentEngine,
@@ -68,7 +69,7 @@ internal fun UniversalDownloadSettingsCard(
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(text = "最大同时下载数", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    text = "超出上限的任务自动排队，避免连接数过载",
+                    text = "超出后自动排队",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -118,8 +119,8 @@ internal fun UniversalDownloadSettingsCard(
         SettingsDivider()
 
         SettingsToggleRow(
-            title = "顺序下载（优先边下边播）",
-            subtitle = "默认关闭以启用稀缺分片极速下载；点播时仍自动切回顺序优先",
+            title = "顺序下载",
+            subtitle = "默认关闭；播放时自动优先",
             checked = settings.sequentialStreaming,
             onCheckedChange = onToggleSequentialStreaming,
         )
@@ -151,7 +152,6 @@ internal fun EngineParametersCard(
     onRefreshAndEditIpv6: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
-    val engineDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
     val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
         settings.torrentEngine,
         EngineCapability.STREAMING_STRATEGY,
@@ -168,7 +168,7 @@ internal fun EngineParametersCard(
     SettingsTonalCard {
         SettingsClickableRow(
             title = "全局最大连接数",
-            subtitle = "当前上限 ${settings.maxConnections} 个 Peer 连接",
+            subtitle = "最多 ${settings.maxConnections} 个连接",
             trailingContentDescription = "配置最大连接数",
             onClick = onEditMaxConnections,
         )
@@ -177,14 +177,10 @@ internal fun EngineParametersCard(
 
         SettingsClickableRow(
             title = "流媒体读取策略",
-            subtitle = "${settings.streamingStrategy.label} · ${settings.streamingStrategy.description}",
-            subtitleMaxLines = 2,
+            subtitle = streamingStrategyShortLabel(settings.streamingStrategy),
+            subtitleMaxLines = 1,
             scopeBadge = if (!supportsStreamingStrategy) SettingsScope.ENGINE_IGNORED else null,
-            extraCaption = if (!supportsStreamingStrategy) {
-                "当前引擎 (${engineDescriptor.shortLabel}) 会忽略此策略，切换至支持该能力的引擎后生效"
-            } else {
-                null
-            },
+            extraCaption = if (!supportsStreamingStrategy) "当前引擎暂不支持" else null,
             extraCaptionColor = MaterialTheme.colorScheme.onSurfaceVariant,
             trailingContentDescription = "配置流媒体读取策略",
             onClick = onEditStreamingStrategy,
@@ -193,8 +189,8 @@ internal fun EngineParametersCard(
         SettingsDivider()
 
         SettingsToggleRow(
-            title = "启用 WebSeed / HTTP 加速源",
-            subtitle = "自动注入磁力 ws= 镜像并启用云端 HTTP Range 极速 Seek",
+            title = "WebSeed 加速",
+            subtitle = "使用 HTTP 镜像辅助加速",
             checked = settings.webSeedEnabled,
             onCheckedChange = onToggleWebSeed,
         )
@@ -202,8 +198,8 @@ internal fun EngineParametersCard(
         SettingsDivider()
 
         SettingsClickableRow(
-            title = "全局云端 / WebSeed 根地址",
-            subtitle = settings.cloudSeedBaseUrl.ifBlank { "未配置（可绑定自建 NAS / AList / WebDAV 镜像根地址）" },
+            title = "云端加速根地址",
+            subtitle = settings.cloudSeedBaseUrl.ifBlank { "未配置" },
             subtitleColor = if (settings.cloudSeedBaseUrl.isNotBlank()) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -217,23 +213,19 @@ internal fun EngineParametersCard(
         SettingsDivider()
 
         SettingsToggleRow(
-            title = "TCP 优先并发调度",
-            subtitle = "关闭 uTP 丢包对 TCP 下载速率的连带限流（推荐开启）",
+            title = "TCP 优先",
+            subtitle = "减少弱网波动",
             checked = settings.preferTcpSpeed,
             onCheckedChange = onTogglePreferTcpSpeed,
             scopeBadge = if (!supportsTcpPriority) SettingsScope.ENGINE_IGNORED else null,
-            caption = if (!supportsTcpPriority) {
-                "当前引擎 (${engineDescriptor.shortLabel}) 会忽略此开关，切换至支持该能力的引擎后生效"
-            } else {
-                null
-            },
+            caption = if (!supportsTcpPriority) "当前引擎暂不支持" else null,
         )
 
         SettingsDivider()
 
         SettingsToggleRow(
-            title = "启用 uTP 协议",
-            subtitle = "默认关闭以走纯 TCP 极速（对齐 aria2）；NAT 穿透困难时可开启",
+            title = "启用 uTP",
+            subtitle = "NAT 穿透困难时开启",
             checked = settings.enableUtp,
             onCheckedChange = onToggleEnableUtp,
         )
@@ -241,29 +233,32 @@ internal fun EngineParametersCard(
         SettingsDivider()
 
         SettingsToggleRow(
-            title = "强制协议加密（抗限速）",
-            subtitle = "部分运营商对明文 BT 限速时开启；默认自动协商兼容更多节点",
+            title = "强制协议加密",
+            subtitle = "仅接受加密连接",
             checked = settings.forceEncryption,
             onCheckedChange = onToggleForceEncryption,
         )
 
         SettingsDivider()
 
-        val statusDetail = buildString {
-            append(settings.ipv6Mode.label)
-            append(" · ")
-            append(networkDiagnostics.detectedGlobalIpv6 ?: networkDiagnostics.ipv6ProbeReason)
-        }
-        val ipv6ExtraCaption = buildList {
-            networkDiagnostics.listenInterfaces.takeIf { it.isNotBlank() }?.let { add("监听 $it") }
-            if (!supportsFullIpv6Policy) {
-                add("当前引擎 (${engineDescriptor.shortLabel}) 仅区分「仅 IPv4」与开启，无双栈探测与监听接口控制")
+        val statusDetail = if (supportsFullIpv6Policy) {
+            buildString {
+                append(ipv6ModeShortLabel(settings.ipv6Mode))
+                append(" · ")
+                append(networkDiagnostics.detectedGlobalIpv6 ?: networkDiagnostics.ipv6ProbeReason)
             }
-        }.joinToString("\n").ifEmpty { null }
+        } else {
+            ipv6ModeShortLabel(settings.ipv6Mode)
+        }
+        val ipv6ExtraCaption = if (supportsFullIpv6Policy) {
+            networkDiagnostics.listenInterfaces.takeIf { it.isNotBlank() }?.let { "监听 $it" }
+        } else {
+            "仅支持「仅 IPv4」开关"
+        }
         SettingsClickableRow(
             title = "IPv6 网络策略",
             subtitle = statusDetail,
-            subtitleMaxLines = 2,
+            subtitleMaxLines = 1,
             scopeBadge = if (!supportsFullIpv6Policy) SettingsScope.ENGINE_IGNORED else null,
             scopeLabel = if (!supportsFullIpv6Policy) "部分支持" else null,
             extraCaption = ipv6ExtraCaption,
@@ -272,7 +267,7 @@ internal fun EngineParametersCard(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            extraCaptionMaxLines = 3,
+            extraCaptionMaxLines = 1,
             trailingContentDescription = "配置 IPv6 策略",
             onClick = onEditIpv6Mode,
             onTrailingClick = onRefreshAndEditIpv6,
@@ -291,7 +286,7 @@ internal fun EngineParametersCard(
                 Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "恢复高速默认",
+                    text = "恢复默认",
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     softWrap = false,
@@ -300,3 +295,31 @@ internal fun EngineParametersCard(
         }
     }
 }
+
+internal fun streamingStrategyShortLabel(strategy: com.mgp.app.domain.model.StreamingStrategy): String =
+    when (strategy) {
+        com.mgp.app.domain.model.StreamingStrategy.FAST_SUBPIECE -> "极速（推荐）"
+        com.mgp.app.domain.model.StreamingStrategy.STRICT_PIECE -> "严格校验"
+    }
+
+internal fun streamingStrategyShortDesc(strategy: com.mgp.app.domain.model.StreamingStrategy): String =
+    when (strategy) {
+        com.mgp.app.domain.model.StreamingStrategy.FAST_SUBPIECE -> "边下边播响应更快"
+        com.mgp.app.domain.model.StreamingStrategy.STRICT_PIECE -> "校验完成后再播放，更稳"
+    }
+
+internal fun ipv6ModeShortLabel(mode: com.mgp.app.domain.model.Ipv6Mode): String =
+    when (mode) {
+        com.mgp.app.domain.model.Ipv6Mode.AUTO -> "智能（推荐）"
+        com.mgp.app.domain.model.Ipv6Mode.DUAL_STACK -> "强制双栈"
+        com.mgp.app.domain.model.Ipv6Mode.IPV4_ONLY -> "仅 IPv4"
+        com.mgp.app.domain.model.Ipv6Mode.IPV6_ONLY -> "仅 IPv6"
+    }
+
+internal fun ipv6ModeShortDesc(mode: com.mgp.app.domain.model.Ipv6Mode): String =
+    when (mode) {
+        com.mgp.app.domain.model.Ipv6Mode.AUTO -> "有可用 IPv6 时自动启用"
+        com.mgp.app.domain.model.Ipv6Mode.DUAL_STACK -> "同时使用 IPv4 与 IPv6"
+        com.mgp.app.domain.model.Ipv6Mode.IPV4_ONLY -> "IPv6 网络不稳时选择"
+        com.mgp.app.domain.model.Ipv6Mode.IPV6_ONLY -> "仅连接 IPv6 节点"
+    }
