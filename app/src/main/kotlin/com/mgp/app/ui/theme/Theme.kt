@@ -1,8 +1,10 @@
 package com.mgp.app.ui.theme
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,12 +13,67 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class MgpThemePreset(
+    val id: String,
+    val label: String,
+    val swatchColor: Color,
+) {
+    DYNAMIC("dynamic", "壁纸取色", Color(0xFF4F82A6)),
+    OCEAN("ocean", "海蓝", Color(0xFF18638A)),
+    INDIGO("indigo", "靛蓝", Color(0xFF4355B9)),
+    FOREST("forest", "森绿", Color(0xFF2E6A4E)),
+    CORAL("coral", "珊瑚", Color(0xFFA84A3A)),
+    VIOLET("violet", "暮紫", Color(0xFF6B4FA0));
+
+    companion object {
+        fun fromId(id: String?): MgpThemePreset =
+            entries.firstOrNull { it.id == id } ?: DYNAMIC
+    }
+}
+
+object ThemePresetStore {
+    private const val PREFS_NAME = "mgp_theme_prefs"
+    private const val KEY_PRESET = "theme_preset"
+
+    private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
+    val preset: StateFlow<MgpThemePreset> = _preset.asStateFlow()
+
+    @Volatile
+    private var initialized = false
+
+    fun ensureLoaded(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _preset.value = MgpThemePreset.fromId(prefs.getString(KEY_PRESET, null))
+            initialized = true
+        }
+    }
+
+    fun select(context: Context, next: MgpThemePreset) {
+        ensureLoaded(context)
+        _preset.value = next
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PRESET, next.id)
+            .apply()
+    }
+}
 
 private val FallbackDarkColorScheme = darkColorScheme(
     primary = Color(0xFF8DD0F8),
@@ -108,6 +165,94 @@ val MgpTypography = Typography(
     ),
 )
 
+private fun presetDarkColorScheme(preset: MgpThemePreset): ColorScheme = when (preset) {
+    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN -> FallbackDarkColorScheme
+    MgpThemePreset.INDIGO -> FallbackDarkColorScheme.copy(
+        primary = Color(0xFFB4C5FF),
+        onPrimary = Color(0xFF0E2978),
+        primaryContainer = Color(0xFF283F90),
+        onPrimaryContainer = Color(0xFFDBE1FF),
+        secondary = Color(0xFFC1C5DD),
+        onSecondary = Color(0xFF2A3042),
+        secondaryContainer = Color(0xFF404659),
+        onSecondaryContainer = Color(0xFFDDE1F9),
+    )
+    MgpThemePreset.FOREST -> FallbackDarkColorScheme.copy(
+        primary = Color(0xFF96D5B0),
+        onPrimary = Color(0xFF003822),
+        primaryContainer = Color(0xFF135137),
+        onPrimaryContainer = Color(0xFFB1F1CA),
+        secondary = Color(0xFFB5CCBC),
+        onSecondary = Color(0xFF213529),
+        secondaryContainer = Color(0xFF374B3F),
+        onSecondaryContainer = Color(0xFFD1E8D7),
+    )
+    MgpThemePreset.CORAL -> FallbackDarkColorScheme.copy(
+        primary = Color(0xFFFFB4A3),
+        onPrimary = Color(0xFF63140A),
+        primaryContainer = Color(0xFF832D1F),
+        onPrimaryContainer = Color(0xFFFFDAD2),
+        secondary = Color(0xFFE7BDB4),
+        onSecondary = Color(0xFF442923),
+        secondaryContainer = Color(0xFF5D3F39),
+        onSecondaryContainer = Color(0xFFFFDAD2),
+    )
+    MgpThemePreset.VIOLET -> FallbackDarkColorScheme.copy(
+        primary = Color(0xFFD2BCFF),
+        onPrimary = Color(0xFF3B1E6E),
+        primaryContainer = Color(0xFF523786),
+        onPrimaryContainer = Color(0xFFEADDFF),
+        secondary = Color(0xFFCCC2DB),
+        onSecondary = Color(0xFF332D41),
+        secondaryContainer = Color(0xFF4A4458),
+        onSecondaryContainer = Color(0xFFE8DEF8),
+    )
+}
+
+private fun presetLightColorScheme(preset: MgpThemePreset): ColorScheme = when (preset) {
+    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN -> FallbackLightColorScheme
+    MgpThemePreset.INDIGO -> FallbackLightColorScheme.copy(
+        primary = Color(0xFF4355B9),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFDBE1FF),
+        onPrimaryContainer = Color(0xFF001257),
+        secondary = Color(0xFF585E72),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFDDE1F9),
+        onSecondaryContainer = Color(0xFF151B2C),
+    )
+    MgpThemePreset.FOREST -> FallbackLightColorScheme.copy(
+        primary = Color(0xFF2E6A4E),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFB1F1CA),
+        onPrimaryContainer = Color(0xFF002112),
+        secondary = Color(0xFF4E6356),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFD1E8D7),
+        onSecondaryContainer = Color(0xFF0B1F15),
+    )
+    MgpThemePreset.CORAL -> FallbackLightColorScheme.copy(
+        primary = Color(0xFFA84A3A),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFFFDAD2),
+        onPrimaryContainer = Color(0xFF3F0500),
+        secondary = Color(0xFF77564F),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFFFDAD2),
+        onSecondaryContainer = Color(0xFF2C1510),
+    )
+    MgpThemePreset.VIOLET -> FallbackLightColorScheme.copy(
+        primary = Color(0xFF6B4FA0),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFEADDFF),
+        onPrimaryContainer = Color(0xFF240457),
+        secondary = Color(0xFF625B71),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFE8DEF8),
+        onSecondaryContainer = Color(0xFF1D192B),
+    )
+}
+
 @Composable
 fun MgpTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -115,12 +260,17 @@ fun MgpTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    LaunchedEffect(context) { ThemePresetStore.ensureLoaded(context) }
+    val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
+
+    val useDynamic = selectedPreset == MgpThemePreset.DYNAMIC &&
+        dynamicColor &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
         useDynamic && darkTheme -> dynamicDarkColorScheme(context)
         useDynamic && !darkTheme -> dynamicLightColorScheme(context)
-        darkTheme -> FallbackDarkColorScheme
-        else -> FallbackLightColorScheme
+        darkTheme -> presetDarkColorScheme(selectedPreset)
+        else -> presetLightColorScheme(selectedPreset)
     }
 
     MaterialTheme(

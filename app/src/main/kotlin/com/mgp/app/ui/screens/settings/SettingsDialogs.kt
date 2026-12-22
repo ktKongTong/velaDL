@@ -1,12 +1,16 @@
 package com.mgp.app.ui.screens.settings
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -49,7 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.AppSettings
-import com.mgp.app.domain.model.Ipv6Mode
+import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
@@ -57,12 +61,12 @@ import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.engine.BuiltinEngineDescriptors
 import com.mgp.app.engine.EngineCapability
-import com.mgp.app.torrent.EngineNetworkDiagnostics
 import com.mgp.app.ui.screens.ADDABLE_SOURCE_TYPES
 import com.mgp.app.ui.screens.MIRROR_PRESETS
 import com.mgp.app.ui.screens.SourceProbeState
 import com.mgp.app.ui.screens.TRACKER_LIST_PRESETS
 import com.mgp.app.ui.screens.isValidHttpUrl
+import com.mgp.app.ui.theme.MgpThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -757,31 +761,34 @@ internal fun SpeedLimitsDialog(
 }
 
 @Composable
-internal fun Ipv6ModeDialog(
-    currentMode: Ipv6Mode,
-    diagnostics: EngineNetworkDiagnostics,
-    onSelect: (Ipv6Mode) -> Unit,
+internal fun StorageLocationDialog(
+    currentMode: DownloadStorageMode,
+    hasAllFilesAccess: Boolean,
+    onSelect: (DownloadStorageMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("IPv6 网络策略") },
+        title = { Text("保存位置") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "当前：${diagnostics.ipv6ProbeReason}" +
-                        (diagnostics.detectedGlobalIpv6?.let { "\n$it" } ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Ipv6Mode.entries.forEach { mode ->
+                DownloadStorageMode.entries.forEach { mode ->
                     val selected = currentMode == mode
+                    val title = storageModeShortLabel(mode)
+                    val subtitle = when (mode) {
+                        DownloadStorageMode.PRIVATE -> "无需权限，读写更快"
+                        DownloadStorageMode.PUBLIC_DOWNLOAD -> if (hasAllFilesAccess) {
+                            "可在文件管理器查看"
+                        } else {
+                            "选择后需要授予文件访问权限"
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.small)
                             .clickable { onSelect(mode) }
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -789,15 +796,163 @@ internal fun Ipv6ModeDialog(
                             onClick = { onSelect(mode) },
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(text = title, style = MaterialTheme.typography.titleSmall)
+                                if (mode == DownloadStorageMode.PRIVATE) {
+                                    SettingsStatusPill(
+                                        text = "推荐",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
                             Text(
-                                text = ipv6ModeShortLabel(mode),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = ipv6ModeShortDesc(mode),
+                                text = subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", maxLines = 1, softWrap = false)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MaxConcurrentDialog(
+    initialCount: Int,
+    onSave: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(initialCount) { mutableStateOf(initialCount.toString()) }
+    val parsed = input.trim().toIntOrNull()
+    val min = AppSettings.MIN_CONCURRENT_DOWNLOADS
+    val max = AppSettings.MAX_CONCURRENT_DOWNLOADS
+    val isValid = parsed != null && parsed in min..max
+    val presets = listOf(1, 2, 3, 5, 8)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("同时下载数") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { s -> input = s.filter { it.isDigit() } },
+                    label = { Text("任务上限（$min - $max）") },
+                    singleLine = true,
+                    isError = input.isNotBlank() && !isValid,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = parsed == preset,
+                            onClick = { input = preset.toString() },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = "$preset",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsed?.let(onSave) },
+                enabled = isValid,
+            ) {
+                Text("保存", maxLines = 1, softWrap = false)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", maxLines = 1, softWrap = false)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ThemePresetDialog(
+    selectedPreset: MgpThemePreset,
+    onSelect: (MgpThemePreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val availablePresets = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MgpThemePreset.entries
+        } else {
+            MgpThemePreset.entries.filter { it != MgpThemePreset.DYNAMIC }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("主题配色") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                availablePresets.forEach { preset ->
+                    val selected = selectedPreset == preset
+                    val swatchColor = if (preset == MgpThemePreset.DYNAMIC) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        preset.swatchColor
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onSelect(preset) },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(text = preset.label, style = MaterialTheme.typography.titleSmall)
+                                if (preset == MgpThemePreset.DYNAMIC) {
+                                    SettingsStatusPill(
+                                        text = "默认",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

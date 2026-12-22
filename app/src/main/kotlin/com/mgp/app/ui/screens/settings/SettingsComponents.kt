@@ -10,12 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -25,23 +24,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
-internal enum class SettingsScope {
-    UNIVERSAL,
-    ENGINE,
-    ENGINE_IGNORED,
-}
-
 @Composable
 internal fun SettingsTonalCard(
     modifier: Modifier = Modifier,
-    verticalSpacing: Int = 12,
+    verticalSpacing: Int = 10,
     contentPaddingHorizontal: Int = 16,
-    contentPaddingVertical: Int = 16,
+    contentPaddingVertical: Int = 12,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
@@ -64,38 +56,20 @@ internal fun SettingsTonalCard(
 internal fun SettingsSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
-    countBadge: String? = null,
-    scopeBadge: SettingsScope? = null,
-    scopeLabel: String? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, start = 4.dp, end = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (countBadge != null) {
-                SettingsStatusPill(
-                    text = countBadge,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    horizontalPadding = 8,
-                    verticalPadding = 2,
-                )
-            }
-            if (scopeBadge != null) {
-                SettingsScopeBadge(scope = scopeBadge, labelOverride = scopeLabel)
-            }
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
         trailing?.invoke()
     }
 }
@@ -129,113 +103,78 @@ internal fun SettingsStatusPill(
 }
 
 @Composable
-internal fun SettingsScopeBadge(
-    scope: SettingsScope,
-    modifier: Modifier = Modifier,
-    labelOverride: String? = null,
-) {
-    val (defaultLabel, containerColor, contentColor) = when (scope) {
-        SettingsScope.UNIVERSAL -> Triple(
-            "通用",
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        SettingsScope.ENGINE -> Triple(
-            "当前引擎",
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-        SettingsScope.ENGINE_IGNORED -> Triple(
-            "未启用",
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    SettingsStatusPill(
-        text = labelOverride ?: defaultLabel,
-        containerColor = containerColor,
-        contentColor = contentColor,
-        modifier = modifier,
-    )
-}
-
-@Composable
 internal fun SettingsDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
     )
 }
 
+/**
+ * Standard clean settings row: title (+ optional short subtitle) on the left,
+ * current value and optional subtle chevron on the right — no redundant edit pencils.
+ */
 @Composable
-internal fun SettingsClickableRow(
+internal fun SettingsValueRow(
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
+    value: String? = null,
+    valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    subtitle: String? = null,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    subtitleMaxLines: Int = 2,
-    extraCaption: String? = null,
-    extraCaptionColor: Color = MaterialTheme.colorScheme.primary,
-    extraCaptionMaxLines: Int = 2,
-    scopeBadge: SettingsScope? = null,
-    scopeLabel: String? = null,
-    trailingIcon: ImageVector = Icons.Rounded.Edit,
-    trailingContentDescription: String,
-    onTrailingClick: (() -> Unit)? = null,
+    subtitleMaxLines: Int = 1,
+    enabled: Boolean = true,
+    showChevron: Boolean = true,
+    leadingTrailingContent: @Composable (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 2.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                if (scopeBadge != null) {
-                    SettingsScopeBadge(scope = scopeBadge, labelOverride = scopeLabel)
-                }
-            }
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = subtitleColor,
-                maxLines = subtitleMaxLines,
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (extraCaption != null) {
+            if (subtitle != null) {
                 Text(
-                    text = extraCaption,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = extraCaptionColor,
-                    maxLines = extraCaptionMaxLines,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        IconButton(
-            onClick = onTrailingClick ?: onClick,
-            enabled = enabled,
-            modifier = Modifier.size(36.dp),
-        ) {
+        leadingTrailingContent?.invoke()
+        if (value != null) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (enabled) valueColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showChevron) {
             Icon(
-                imageVector = trailingIcon,
-                contentDescription = trailingContentDescription,
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.7f else 0.35f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -245,50 +184,46 @@ internal fun SettingsClickableRow(
 @Composable
 internal fun SettingsToggleRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    caption: String? = null,
-    captionColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    scopeBadge: SettingsScope? = null,
-    scopeLabel: String? = null,
+    subtitle: String? = null,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
-                if (scopeBadge != null) {
-                    SettingsScopeBadge(scope = scopeBadge, labelOverride = scopeLabel)
-                }
-            }
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
-            if (caption != null) {
+            if (subtitle != null) {
                 Text(
-                    text = caption,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = captionColor,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
         )
     }
 }
@@ -298,4 +233,9 @@ internal fun formatRateLimitLabel(kbps: Int): String = when {
     kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
     kbps >= 1024 -> String.format(Locale.US, "%.1f MB/s", kbps / 1024f)
     else -> "$kbps KB/s"
+}
+
+internal fun formatSpeedSummary(downloadKbps: Int, uploadKbps: Int): String {
+    if (downloadKbps <= 0 && uploadKbps <= 0) return "不限速"
+    return "↓ ${formatRateLimitLabel(downloadKbps)} · ↑ ${formatRateLimitLabel(uploadKbps)}"
 }
