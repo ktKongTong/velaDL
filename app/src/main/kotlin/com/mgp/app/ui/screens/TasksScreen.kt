@@ -89,9 +89,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
@@ -889,420 +899,481 @@ fun TasksScreen(
     val allVisibleSelected = filteredTasks.isNotEmpty() &&
         filteredTasks.all { it.infoHash in state.selectedTaskHashes }
 
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val topInset = contentPadding.calculateTopPadding()
+    val tasksBackdrop = rememberLayerBackdrop {
+        drawRect(backgroundColor)
+        drawContent()
+    }
+    val floatingTopPadding = topInset + 10.dp + 44.dp + 12.dp
+    val showGroupHeader = !state.isSelectionMode &&
+        (selectedFilter == TaskFilter.ALL || selectedFilter == TaskFilter.ACTIVE) &&
+        incompleteTasks.isNotEmpty()
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
+        // Full-bleed scrolling layer behind floating Liquid Glass toolbar
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp)
-                .padding(top = contentPadding.calculateTopPadding()),
+                .layerBackdrop(tasksBackdrop),
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Layer 1: Minimal App Bar (normal mode vs multi-select edit mode)
-            if (state.isSelectionMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            if (filteredTasks.isEmpty()) {
+                val (emptyTitle, emptyBody) = when (selectedFilter) {
+                    TaskFilter.ALL -> "暂无下载任务" to
+                        "从搜索页选择资源或点击右下角 + 添加磁力 / 种子，文件将保存至 Download/mgp/ 并支持边下边播。"
+                    TaskFilter.ACTIVE -> "当前没有进行中的任务" to
+                        "已暂停或已完成的任务可在「全部」中查看，或恢复暂停的任务继续下载。"
+                    TaskFilter.PLAYABLE -> "暂无可播放任务" to
+                        "任务完成首尾元数据缓冲或下载完成后，将自动出现在这里。"
+                    TaskFilter.COMPLETED -> "暂无已完成任务" to
+                        "下载完成的磁力或直链资源会归档在此处。"
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = floatingTopPadding,
+                        bottom = contentPadding.calculateBottomPadding(),
+                    ),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        IconButton(
-                            onClick = viewModel::exitSelectionMode,
-                            modifier = Modifier.size(36.dp),
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "退出多选",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Text(
-                            text = "已选 ${state.selectedTaskHashes.size} 项",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            if (allVisibleSelected) {
-                                viewModel.clearTaskSelection()
-                            } else {
-                                viewModel.selectAllVisible(filteredTasks.map { it.infoHash })
+                            Column(modifier = Modifier.padding(20.dp)) {
+                                Text(
+                                    text = emptyTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = emptyBody,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (selectedFilter != TaskFilter.ALL && state.tasks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    FilledTonalButton(
+                                        onClick = { viewModel.setFilter(TaskFilter.ALL) },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("查看全部 (${state.tasks.size})", maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
-                        },
-                        enabled = filteredTasks.isNotEmpty(),
-                    ) {
-                        Text(
-                            text = if (allVisibleSelected) "取消全选" else "全选",
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        }
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = floatingTopPadding,
+                        bottom = contentPadding.calculateBottomPadding() +
+                            if (state.isSelectionMode) 60.dp else 0.dp,
+                    ),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val selectedCount = filterCounts[selectedFilter] ?: 0
-                        val filterChipText = if (selectedCount > 0) {
-                            "${selectedFilter.label} $selectedCount"
-                        } else {
-                            selectedFilter.label
-                        }
-                        val isFiltered = selectedFilter != TaskFilter.ALL
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isFiltered) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            modifier = Modifier
-                                .onGloballyPositioned { filterAnchor = it.boundsInRoot() }
-                                .clip(CircleShape)
-                                .clickable {
-                                    filterAnchor?.let { anchor ->
-                                        liquidMenu?.show(
-                                            anchorBoundsInRoot = anchor,
-                                            alignEnd = false,
-                                            items = TaskFilter.entries.map { filter ->
-                                                val count = filterCounts[filter] ?: 0
-                                                val itemLabel = if (count > 0) {
-                                                    "${filter.label} ($count)"
-                                                } else {
-                                                    filter.label
-                                                }
-                                                LiquidMenuItem(
-                                                    label = itemLabel,
-                                                    selected = filter == selectedFilter,
-                                                    onClick = { viewModel.setFilter(filter) },
-                                                )
-                                            },
-                                        )
+                    if (showGroupHeader) {
+                        item(key = "group_status_header") {
+                            val summaryText = if (runningIncompleteTasks.isNotEmpty()) {
+                                buildString {
+                                    append("下载中 $activeRunningCount")
+                                    if (queuedIncompleteCount > 0) {
+                                        append(" · 排队 $queuedIncompleteCount")
                                     }
-                                },
-                        ) {
+                                    append(" · ↓ ${formatSpeed(totalDownloadSpeed)}")
+                                    if (totalUploadSpeed > 0L ||
+                                        runningIncompleteTasks.any { it.providerType == DownloadProviderType.TORRENT }
+                                    ) {
+                                        append(" · ↑ ${formatSpeed(totalUploadSpeed)}")
+                                    }
+                                }
+                            } else {
+                                "已暂停 ${pausedOrErrorIncompleteTasks.size} 个任务"
+                            }
                             Row(
-                                modifier = Modifier.padding(start = 11.dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(32.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = filterChipText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isFiltered) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "筛选任务状态",
-                                    tint = if (isFiltered) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
+                                TextButton(
+                                    onClick = {
+                                        if (runningIncompleteTasks.isNotEmpty()) {
+                                            viewModel.pauseAll()
+                                        } else {
+                                            viewModel.resumeAll()
+                                        }
                                     },
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        IconButton(
-                            onClick = { viewModel.enterSelectionMode() },
-                            enabled = state.tasks.isNotEmpty(),
-                            modifier = Modifier.size(38.dp),
-                        ) {
-                            val checklistEnabled = state.tasks.isNotEmpty()
-                            Icon(
-                                imageVector = Icons.Rounded.Checklist,
-                                contentDescription = "多选管理",
-                                tint = if (checklistEnabled) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                },
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                sortAnchor?.let { anchor ->
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = anchor,
-                                        alignEnd = true,
-                                        items = TaskSortOrder.entries.map { order ->
-                                            LiquidMenuItem(
-                                                label = order.label,
-                                                selected = order == state.sortOrder,
-                                                onClick = { viewModel.setSortOrder(order) },
-                                            )
-                                        },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Text(
+                                        text = if (runningIncompleteTasks.isNotEmpty()) "全部暂停" else "全部继续",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
-                            },
-                            enabled = state.tasks.size > 1,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
-                        ) {
-                            val sortEnabled = state.tasks.size > 1
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                contentDescription = "排序",
-                                tint = if (sortEnabled) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                },
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                overflowAnchor?.let { anchor ->
-                                    val menuItems = buildList {
-                                        if (runningIncompleteTasks.isNotEmpty()) {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "全部暂停",
-                                                    icon = Icons.Rounded.Pause,
-                                                    onClick = viewModel::pauseAll,
-                                                ),
-                                            )
-                                        } else if (pausedOrErrorIncompleteTasks.isNotEmpty()) {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "全部继续",
-                                                    icon = Icons.Rounded.PlayArrow,
-                                                    onClick = viewModel::resumeAll,
-                                                ),
-                                            )
-                                        }
-                                        if (completedCount > 0) {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "清理已完成",
-                                                    icon = Icons.Rounded.DeleteSweep,
-                                                    isDestructive = true,
-                                                    onClick = {
-                                                        clearCompletedLocalFiles = false
-                                                        showClearCompletedDialog = true
-                                                    },
-                                                ),
-                                            )
-                                        }
-                                    }
-                                    if (menuItems.isNotEmpty()) {
-                                        liquidMenu?.show(
-                                            anchorBoundsInRoot = anchor,
-                                            alignEnd = true,
-                                            items = menuItems,
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = incompleteTasks.isNotEmpty() || completedCount > 0,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .onGloballyPositioned { overflowAnchor = it.boundsInRoot() },
-                        ) {
-                            val overflowEnabled = incompleteTasks.isNotEmpty() || completedCount > 0
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "更多操作",
-                                tint = if (overflowEnabled) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                },
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // On-demand compact group status header (only in ALL / ACTIVE when incomplete tasks exist)
-            val showGroupHeader = !state.isSelectionMode &&
-                (selectedFilter == TaskFilter.ALL || selectedFilter == TaskFilter.ACTIVE) &&
-                incompleteTasks.isNotEmpty()
-            AnimatedVisibility(
-                visible = showGroupHeader,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                val summaryText = if (runningIncompleteTasks.isNotEmpty()) {
-                    buildString {
-                        append("下载中 $activeRunningCount")
-                        if (queuedIncompleteCount > 0) {
-                            append(" · 排队 $queuedIncompleteCount")
-                        }
-                        append(" · ↓ ${formatSpeed(totalDownloadSpeed)}")
-                        if (totalUploadSpeed > 0L ||
-                            runningIncompleteTasks.any { it.providerType == DownloadProviderType.TORRENT }
-                        ) {
-                            append(" · ↑ ${formatSpeed(totalUploadSpeed)}")
-                        }
-                    }
-                } else {
-                    "已暂停 ${pausedOrErrorIncompleteTasks.size} 个任务"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .height(32.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = summaryText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TextButton(
-                        onClick = {
-                            if (runningIncompleteTasks.isNotEmpty()) {
-                                viewModel.pauseAll()
-                            } else {
-                                viewModel.resumeAll()
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Text(
-                            text = if (runningIncompleteTasks.isNotEmpty()) "全部暂停" else "全部继续",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false,
+                        }
+                    }
+
+                    items(filteredTasks, key = { it.infoHash }) { task ->
+                        val pendingFileIndex = if (state.pendingPlayKey?.first == task.infoHash) {
+                            state.pendingPlayKey?.second
+                        } else {
+                            null
+                        }
+                        val isQueued = task.infoHash.lowercase() in state.queuedTaskIds
+                        SwipeableTaskItem(
+                            task = task,
+                            isQueued = isQueued,
+                            isSelectionMode = state.isSelectionMode,
+                            isSelected = task.infoHash in state.selectedTaskHashes,
+                            expanded = task.infoHash in state.expandedTaskHashes,
+                            isLaunchingPlay = state.pendingPlayKey?.first == task.infoHash,
+                            pendingPlayFileIndex = pendingFileIndex,
+                            modifier = Modifier.animateItem(),
+                            onToggleExpand = { viewModel.toggleExpanded(task.infoHash) },
+                            onEnterSelectionMode = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.enterSelectionMode(task.infoHash)
+                            },
+                            onToggleSelection = { viewModel.toggleTaskSelection(task.infoHash) },
+                            onPause = { viewModel.pauseTask(task.infoHash) },
+                            onResume = { viewModel.resumeTask(task.infoHash) },
+                            onPlayFile = { file -> viewModel.playTaskFile(task, file) },
+                            onCopyLink = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_link", task.magnetUri))
+                                viewModel.notifyLinkCopied()
+                            },
+                            onEditCloudMirror = { cloudMirrorCandidate = task },
+                            onRequestDelete = {
+                                deleteLocalFilesChecked = false
+                                deleteCandidate = task
+                            },
                         )
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
+        // Soft top vertical gradient scrim behind status bar & floating toolbar
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topInset + 54.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            backgroundColor.copy(alpha = 0.78f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        // Floating macOS/iOS 26 Liquid Glass toolbar refracting scrolling task cards underneath
+        val glassSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
+        val filteredGlassColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
+        if (state.isSelectionMode) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                    .align(Alignment.TopCenter)
+                    .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .drawBackdrop(
+                        backdrop = tasksBackdrop,
+                        shape = { Capsule() },
+                        effects = {
+                            vibrancy()
+                            blur(10f.dp.toPx())
+                            lens(14f.dp.toPx(), 20f.dp.toPx())
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                        shadow = { Shadow(alpha = 0.18f) },
+                        onDrawSurface = { drawRect(glassSurfaceColor) },
+                    )
+                    .clip(Capsule())
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (filteredTasks.isEmpty()) {
-                    val (emptyTitle, emptyBody) = when (selectedFilter) {
-                        TaskFilter.ALL -> "暂无下载任务" to
-                            "从搜索页选择资源或点击右下角 + 添加磁力 / 种子，文件将保存至 Download/mgp/ 并支持边下边播。"
-                        TaskFilter.ACTIVE -> "当前没有进行中的任务" to
-                            "已暂停或已完成的任务可在「全部」中查看，或恢复暂停的任务继续下载。"
-                        TaskFilter.PLAYABLE -> "暂无可播放任务" to
-                            "任务完成首尾元数据缓冲或下载完成后，将自动出现在这里。"
-                        TaskFilter.COMPLETED -> "暂无已完成任务" to
-                            "下载完成的磁力或直链资源会归档在此处。"
-                    }
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(
+                        onClick = viewModel::exitSelectionMode,
+                        modifier = Modifier.size(36.dp),
                     ) {
-                        item {
-                            Card(
-                                shape = MaterialTheme.shapes.large,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(20.dp)) {
-                                    Text(
-                                        text = emptyTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = emptyBody,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (selectedFilter != TaskFilter.ALL && state.tasks.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        FilledTonalButton(
-                                            onClick = { viewModel.setFilter(TaskFilter.ALL) },
-                                            shape = CircleShape,
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        ) {
-                                            Text("查看全部 (${state.tasks.size})", maxLines = 1, softWrap = false)
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "退出多选",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = "已选 ${state.selectedTaskHashes.size} 项",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        if (allVisibleSelected) {
+                            viewModel.clearTaskSelection()
+                        } else {
+                            viewModel.selectAllVisible(filteredTasks.map { it.infoHash })
+                        }
+                    },
+                    enabled = filteredTasks.isNotEmpty(),
+                ) {
+                    Text(
+                        text = if (allVisibleSelected) "取消全选" else "全选",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
+                    .fillMaxWidth()
+                    .height(44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val selectedCount = filterCounts[selectedFilter] ?: 0
+                val filterChipText = if (selectedCount > 0) {
+                    "${selectedFilter.label} $selectedCount"
+                } else {
+                    selectedFilter.label
+                }
+                val isFiltered = selectedFilter != TaskFilter.ALL
+                val filterTintColor = if (isFiltered) filteredGlassColor else glassSurfaceColor
+
+                // Left floating glass capsule: Filter selector
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .onGloballyPositioned { filterAnchor = it.boundsInRoot() }
+                        .drawBackdrop(
+                            backdrop = tasksBackdrop,
+                            shape = { Capsule() },
+                            effects = {
+                                vibrancy()
+                                blur(10f.dp.toPx())
+                                lens(14f.dp.toPx(), 20f.dp.toPx())
+                            },
+                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                            shadow = { Shadow(alpha = 0.18f) },
+                            onDrawSurface = { drawRect(filterTintColor) },
+                        )
+                        .clip(Capsule())
+                        .clickable {
+                            filterAnchor?.let { anchor ->
+                                liquidMenu?.show(
+                                    anchorBoundsInRoot = anchor,
+                                    alignEnd = false,
+                                    items = TaskFilter.entries.map { filter ->
+                                        val count = filterCounts[filter] ?: 0
+                                        val itemLabel = if (count > 0) {
+                                            "${filter.label} ($count)"
+                                        } else {
+                                            filter.label
                                         }
+                                        LiquidMenuItem(
+                                            label = itemLabel,
+                                            selected = filter == selectedFilter,
+                                            onClick = { viewModel.setFilter(filter) },
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        .padding(start = 16.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = filterChipText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isFiltered) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "筛选任务状态",
+                        tint = if (isFiltered) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                // Right floating glass capsule: Grouped toolbar actions
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .drawBackdrop(
+                            backdrop = tasksBackdrop,
+                            shape = { Capsule() },
+                            effects = {
+                                vibrancy()
+                                blur(10f.dp.toPx())
+                                lens(14f.dp.toPx(), 20f.dp.toPx())
+                            },
+                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                            shadow = { Shadow(alpha = 0.18f) },
+                            onDrawSurface = { drawRect(glassSurfaceColor) },
+                        )
+                        .clip(Capsule())
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    IconButton(
+                        onClick = { viewModel.enterSelectionMode() },
+                        enabled = state.tasks.isNotEmpty(),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        val checklistEnabled = state.tasks.isNotEmpty()
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = "多选管理",
+                            tint = if (checklistEnabled) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            sortAnchor?.let { anchor ->
+                                liquidMenu?.show(
+                                    anchorBoundsInRoot = anchor,
+                                    alignEnd = true,
+                                    items = TaskSortOrder.entries.map { order ->
+                                        LiquidMenuItem(
+                                            label = order.label,
+                                            selected = order == state.sortOrder,
+                                            onClick = { viewModel.setSortOrder(order) },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                        enabled = state.tasks.size > 1,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
+                    ) {
+                        val sortEnabled = state.tasks.size > 1
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "排序",
+                            tint = if (sortEnabled) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            overflowAnchor?.let { anchor ->
+                                val menuItems = buildList {
+                                    if (runningIncompleteTasks.isNotEmpty()) {
+                                        add(
+                                            LiquidMenuItem(
+                                                label = "全部暂停",
+                                                icon = Icons.Rounded.Pause,
+                                                onClick = viewModel::pauseAll,
+                                            ),
+                                        )
+                                    } else if (pausedOrErrorIncompleteTasks.isNotEmpty()) {
+                                        add(
+                                            LiquidMenuItem(
+                                                label = "全部继续",
+                                                icon = Icons.Rounded.PlayArrow,
+                                                onClick = viewModel::resumeAll,
+                                            ),
+                                        )
+                                    }
+                                    if (completedCount > 0) {
+                                        add(
+                                            LiquidMenuItem(
+                                                label = "清理已完成",
+                                                icon = Icons.Rounded.DeleteSweep,
+                                                isDestructive = true,
+                                                onClick = {
+                                                    clearCompletedLocalFiles = false
+                                                    showClearCompletedDialog = true
+                                                },
+                                            ),
+                                        )
                                     }
                                 }
+                                if (menuItems.isNotEmpty()) {
+                                    liquidMenu?.show(
+                                        anchorBoundsInRoot = anchor,
+                                        alignEnd = true,
+                                        items = menuItems,
+                                    )
+                                }
                             }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(
-                            bottom = contentPadding.calculateBottomPadding() +
-                                if (state.isSelectionMode) 60.dp else 0.dp,
-                        ),
+                        },
+                        enabled = incompleteTasks.isNotEmpty() || completedCount > 0,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .onGloballyPositioned { overflowAnchor = it.boundsInRoot() },
                     ) {
-                        items(filteredTasks, key = { it.infoHash }) { task ->
-                            val pendingFileIndex = if (state.pendingPlayKey?.first == task.infoHash) {
-                                state.pendingPlayKey?.second
+                        val overflowEnabled = incompleteTasks.isNotEmpty() || completedCount > 0
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = if (overflowEnabled) {
+                                MaterialTheme.colorScheme.onSurface
                             } else {
-                                null
-                            }
-                            val isQueued = task.infoHash.lowercase() in state.queuedTaskIds
-                            SwipeableTaskItem(
-                                task = task,
-                                isQueued = isQueued,
-                                isSelectionMode = state.isSelectionMode,
-                                isSelected = task.infoHash in state.selectedTaskHashes,
-                                expanded = task.infoHash in state.expandedTaskHashes,
-                                isLaunchingPlay = state.pendingPlayKey?.first == task.infoHash,
-                                pendingPlayFileIndex = pendingFileIndex,
-                                modifier = Modifier.animateItem(),
-                                onToggleExpand = { viewModel.toggleExpanded(task.infoHash) },
-                                onEnterSelectionMode = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.enterSelectionMode(task.infoHash)
-                                },
-                                onToggleSelection = { viewModel.toggleTaskSelection(task.infoHash) },
-                                onPause = { viewModel.pauseTask(task.infoHash) },
-                                onResume = { viewModel.resumeTask(task.infoHash) },
-                                onPlayFile = { file -> viewModel.playTaskFile(task, file) },
-                                onCopyLink = {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_link", task.magnetUri))
-                                    viewModel.notifyLinkCopied()
-                                },
-                                onEditCloudMirror = { cloudMirrorCandidate = task },
-                                onRequestDelete = {
-                                    deleteLocalFilesChecked = false
-                                    deleteCandidate = task
-                                },
-                            )
-                        }
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
