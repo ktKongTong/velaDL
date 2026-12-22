@@ -72,6 +72,7 @@ internal fun SourcesManagerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 380.dp)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
