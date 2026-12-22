@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.TorrentEngineType
+import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.engine.EngineCapability
 import com.mgp.app.torrent.EngineNetworkDiagnostics
 
 @Composable
@@ -126,10 +128,7 @@ internal fun UniversalDownloadSettingsCard(
 
 @Composable
 internal fun EngineParametersSectionHeader(activeEngine: TorrentEngineType) {
-    val engineShortLabel = when (activeEngine) {
-        TorrentEngineType.LIBTORRENT -> "libtorrent4j"
-        TorrentEngineType.ANACROLIX -> "anacrolix/torrent"
-    }
+    val engineShortLabel = BuiltinEngineDescriptors.descriptorFor(activeEngine).shortLabel
     SettingsSectionHeader(
         title = "引擎专属参数",
         scopeBadge = SettingsScope.ENGINE,
@@ -152,7 +151,19 @@ internal fun EngineParametersCard(
     onRefreshAndEditIpv6: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
-    val isAnacrolix = settings.torrentEngine == TorrentEngineType.ANACROLIX
+    val engineDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
+    val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
+        settings.torrentEngine,
+        EngineCapability.STREAMING_STRATEGY,
+    )
+    val supportsTcpPriority = BuiltinEngineDescriptors.isCapabilitySupported(
+        settings.torrentEngine,
+        EngineCapability.TCP_PRIORITY,
+    )
+    val supportsFullIpv6Policy = BuiltinEngineDescriptors.isCapabilitySupported(
+        settings.torrentEngine,
+        EngineCapability.IPV6_POLICY,
+    )
 
     SettingsTonalCard {
         SettingsClickableRow(
@@ -168,9 +179,9 @@ internal fun EngineParametersCard(
             title = "流媒体读取策略",
             subtitle = "${settings.streamingStrategy.label} · ${settings.streamingStrategy.description}",
             subtitleMaxLines = 2,
-            scopeBadge = if (isAnacrolix) SettingsScope.ENGINE_IGNORED else null,
-            extraCaption = if (isAnacrolix) {
-                "当前引擎 (anacrolix/torrent) 会忽略此策略，切换回 libtorrent4j 后生效"
+            scopeBadge = if (!supportsStreamingStrategy) SettingsScope.ENGINE_IGNORED else null,
+            extraCaption = if (!supportsStreamingStrategy) {
+                "当前引擎 (${engineDescriptor.shortLabel}) 会忽略此策略，切换至支持该能力的引擎后生效"
             } else {
                 null
             },
@@ -210,9 +221,9 @@ internal fun EngineParametersCard(
             subtitle = "关闭 uTP 丢包对 TCP 下载速率的连带限流（推荐开启）",
             checked = settings.preferTcpSpeed,
             onCheckedChange = onTogglePreferTcpSpeed,
-            scopeBadge = if (isAnacrolix) SettingsScope.ENGINE_IGNORED else null,
-            caption = if (isAnacrolix) {
-                "当前引擎 (anacrolix/torrent) 会忽略此开关，切换回 libtorrent4j 后生效"
+            scopeBadge = if (!supportsTcpPriority) SettingsScope.ENGINE_IGNORED else null,
+            caption = if (!supportsTcpPriority) {
+                "当前引擎 (${engineDescriptor.shortLabel}) 会忽略此开关，切换至支持该能力的引擎后生效"
             } else {
                 null
             },
@@ -243,13 +254,25 @@ internal fun EngineParametersCard(
             append(" · ")
             append(networkDiagnostics.detectedGlobalIpv6 ?: networkDiagnostics.ipv6ProbeReason)
         }
+        val ipv6ExtraCaption = buildList {
+            networkDiagnostics.listenInterfaces.takeIf { it.isNotBlank() }?.let { add("监听 $it") }
+            if (!supportsFullIpv6Policy) {
+                add("当前引擎 (${engineDescriptor.shortLabel}) 仅区分「仅 IPv4」与开启，无双栈探测与监听接口控制")
+            }
+        }.joinToString("\n").ifEmpty { null }
         SettingsClickableRow(
             title = "IPv6 网络策略",
             subtitle = statusDetail,
             subtitleMaxLines = 2,
-            extraCaption = networkDiagnostics.listenInterfaces.takeIf { it.isNotBlank() }?.let { "监听 $it" },
-            extraCaptionColor = MaterialTheme.colorScheme.primary,
-            extraCaptionMaxLines = 1,
+            scopeBadge = if (!supportsFullIpv6Policy) SettingsScope.ENGINE_IGNORED else null,
+            scopeLabel = if (!supportsFullIpv6Policy) "部分支持" else null,
+            extraCaption = ipv6ExtraCaption,
+            extraCaptionColor = if (supportsFullIpv6Policy) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            extraCaptionMaxLines = 3,
             trailingContentDescription = "配置 IPv6 策略",
             onClick = onEditIpv6Mode,
             onTrailingClick = onRefreshAndEditIpv6,

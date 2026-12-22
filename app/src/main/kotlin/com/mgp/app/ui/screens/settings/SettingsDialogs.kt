@@ -55,6 +55,8 @@ import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.parseTrackerLines
+import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.engine.EngineCapability
 import com.mgp.app.torrent.EngineNetworkDiagnostics
 import com.mgp.app.ui.screens.ADDABLE_SOURCE_TYPES
 import com.mgp.app.ui.screens.MIRROR_PRESETS
@@ -871,9 +873,10 @@ internal fun StreamingStrategyDialog(
         title = { Text("流媒体读取策略") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (activeEngine == TorrentEngineType.ANACROLIX) {
+                val engineDescriptor = BuiltinEngineDescriptors.descriptorFor(activeEngine)
+                if (!BuiltinEngineDescriptors.isCapabilitySupported(activeEngine, EngineCapability.STREAMING_STRATEGY)) {
                     Text(
-                        text = "提示：当前引擎 (anacrolix/torrent) 会忽略此设置，修改仅在切换回 libtorrent4j 后生效。",
+                        text = "提示：当前引擎 (${engineDescriptor.shortLabel}) 会忽略此设置，修改仅在切换至支持该能力的引擎后生效。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
