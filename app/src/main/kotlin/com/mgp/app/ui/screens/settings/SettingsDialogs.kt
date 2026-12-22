@@ -66,6 +66,7 @@ import com.mgp.app.ui.screens.MIRROR_PRESETS
 import com.mgp.app.ui.screens.SourceProbeState
 import com.mgp.app.ui.screens.TRACKER_LIST_PRESETS
 import com.mgp.app.ui.screens.isValidHttpUrl
+import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -895,24 +896,59 @@ internal fun MaxConcurrentDialog(
 }
 
 @Composable
+internal fun DarkModeDialog(
+    selectedMode: MgpDarkMode,
+    onSelect: (MgpDarkMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("深色模式") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                MgpDarkMode.entries.forEach { mode ->
+                    val selected = selectedMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { onSelect(mode) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onSelect(mode) },
+                        )
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", maxLines = 1, softWrap = false)
+            }
+        },
+    )
+}
+
+@Composable
 internal fun ThemePresetDialog(
     selectedPreset: MgpThemePreset,
     onSelect: (MgpThemePreset) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val availablePresets = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MgpThemePreset.entries
-        } else {
-            MgpThemePreset.entries.filter { it != MgpThemePreset.DYNAMIC }
-        }
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("主题配色") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                availablePresets.forEach { preset ->
+                MgpThemePreset.entries.forEach { preset ->
                     val selected = selectedPreset == preset
                     val swatchColor = if (preset == MgpThemePreset.DYNAMIC) {
                         MaterialTheme.colorScheme.primary
@@ -939,21 +975,11 @@ internal fun ThemePresetDialog(
                                 .background(swatchColor)
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(text = preset.label, style = MaterialTheme.typography.titleSmall)
-                                if (preset == MgpThemePreset.DYNAMIC) {
-                                    SettingsStatusPill(
-                                        text = "默认",
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }

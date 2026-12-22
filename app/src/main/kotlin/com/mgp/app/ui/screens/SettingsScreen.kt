@@ -44,6 +44,7 @@ import com.mgp.app.ui.screens.settings.AddSourceDialog
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
 import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
 import com.mgp.app.ui.screens.settings.CloudSeedDialog
+import com.mgp.app.ui.screens.settings.DarkModeDialog
 import com.mgp.app.ui.screens.settings.DhtBootstrapDialog
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
 import com.mgp.app.ui.screens.settings.EditSourceDialog
@@ -75,6 +76,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
     val selectedThemePreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
+    val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val defaultSourcesById = remember { AppSettings.defaultSources().associateBy { it.id } }
 
     var hasAllFilesAccess by remember { mutableStateOf(DownloadTaskManager.hasPublicStorageAccess(context)) }
@@ -122,6 +124,7 @@ fun SettingsScreen(
     var showTrackerListDialog by remember { mutableStateOf(false) }
     var showAddManualTrackerDialog by remember { mutableStateOf(false) }
     var showBatchEditTrackersDialog by remember { mutableStateOf(false) }
+    var showDarkModeDialog by remember { mutableStateOf(false) }
     var showThemePresetDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -228,7 +231,9 @@ fun SettingsScreen(
             item { SettingsSectionHeader(title = "外观") }
             item {
                 AppearanceSectionCard(
+                    selectedDarkMode = selectedDarkMode,
                     selectedPreset = selectedThemePreset,
+                    onEditDarkMode = { showDarkModeDialog = true },
                     onEditThemePreset = { showThemePresetDialog = true },
                 )
             }
@@ -421,6 +426,16 @@ fun SettingsScreen(
                 showBatchEditTrackersDialog = false
             },
             onDismiss = { showBatchEditTrackersDialog = false },
+        )
+    }
+    if (showDarkModeDialog) {
+        DarkModeDialog(
+            selectedMode = selectedDarkMode,
+            onSelect = { mode ->
+                ThemePresetStore.selectDarkMode(context, mode)
+                showDarkModeDialog = false
+            },
+            onDismiss = { showDarkModeDialog = false },
         )
     }
     if (showThemePresetDialog) {

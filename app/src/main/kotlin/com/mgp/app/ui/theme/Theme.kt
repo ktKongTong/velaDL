@@ -1,6 +1,8 @@
 package com.mgp.app.ui.theme
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,13 +16,16 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +36,7 @@ enum class MgpThemePreset(
     val label: String,
     val swatchColor: Color,
 ) {
-    DYNAMIC("dynamic", "壁纸取色", Color(0xFF4F82A6)),
+    DYNAMIC("dynamic", "默认", Color(0xFF4F82A6)),
     OCEAN("ocean", "海蓝", Color(0xFF18638A)),
     INDIGO("indigo", "靛蓝", Color(0xFF4355B9)),
     FOREST("forest", "森绿", Color(0xFF2E6A4E)),
@@ -44,12 +49,30 @@ enum class MgpThemePreset(
     }
 }
 
+enum class MgpDarkMode(
+    val id: String,
+    val label: String,
+) {
+    SYSTEM("system", "跟随系统"),
+    LIGHT("light", "浅色"),
+    DARK("dark", "深色");
+
+    companion object {
+        fun fromId(id: String?): MgpDarkMode =
+            entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
 object ThemePresetStore {
     private const val PREFS_NAME = "mgp_theme_prefs"
     private const val KEY_PRESET = "theme_preset"
+    private const val KEY_DARK_MODE = "dark_mode"
 
     private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
     val preset: StateFlow<MgpThemePreset> = _preset.asStateFlow()
+
+    private val _darkMode = MutableStateFlow(MgpDarkMode.SYSTEM)
+    val darkMode: StateFlow<MgpDarkMode> = _darkMode.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -60,6 +83,7 @@ object ThemePresetStore {
             if (initialized) return
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             _preset.value = MgpThemePreset.fromId(prefs.getString(KEY_PRESET, null))
+            _darkMode.value = MgpDarkMode.fromId(prefs.getString(KEY_DARK_MODE, null))
             initialized = true
         }
     }
@@ -73,6 +97,22 @@ object ThemePresetStore {
             .putString(KEY_PRESET, next.id)
             .apply()
     }
+
+    fun selectDarkMode(context: Context, next: MgpDarkMode) {
+        ensureLoaded(context)
+        _darkMode.value = next
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DARK_MODE, next.id)
+            .apply()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private val FallbackDarkColorScheme = darkColorScheme(
@@ -260,16 +300,33 @@ fun MgpTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     LaunchedEffect(context) { ThemePresetStore.ensureLoaded(context) }
     val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
+    val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
+
+    val resolvedDark = when (selectedDarkMode) {
+        MgpDarkMode.SYSTEM -> darkTheme
+        MgpDarkMode.LIGHT -> false
+        MgpDarkMode.DARK -> true
+    }
+
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !resolvedDark
+            controller.isAppearanceLightNavigationBars = !resolvedDark
+        }
+    }
 
     val useDynamic = selectedPreset == MgpThemePreset.DYNAMIC &&
         dynamicColor &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
-        useDynamic && darkTheme -> dynamicDarkColorScheme(context)
-        useDynamic && !darkTheme -> dynamicLightColorScheme(context)
-        darkTheme -> presetDarkColorScheme(selectedPreset)
+        useDynamic && resolvedDark -> dynamicDarkColorScheme(context)
+        useDynamic && !resolvedDark -> dynamicLightColorScheme(context)
+        resolvedDark -> presetDarkColorScheme(selectedPreset)
         else -> presetLightColorScheme(selectedPreset)
     }
 
