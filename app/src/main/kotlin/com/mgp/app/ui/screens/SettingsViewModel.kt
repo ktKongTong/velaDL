@@ -259,22 +259,24 @@ class SettingsViewModel(
         }
     }
 
-    fun resetDownloadParameters() {
+    fun resetNetworkDiscoveryDefaults() {
         viewModelScope.launch {
-            settingsRepository.resetDownloadParameters()
-            downloadTaskManager.updateMaxConcurrentDownloads(AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+            settingsRepository.setMaxConnections(AppSettings.DEFAULT_MAX_CONNECTIONS)
+            settingsRepository.setIpv6Mode(Ipv6Mode.AUTO)
+            settingsRepository.setPreferTcpSpeed(true)
+            settingsRepository.setEnableUtp(false)
+            settingsRepository.setForceEncryption(false)
+            settingsRepository.setDhtEnabled(true)
+            settingsRepository.setDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             pushEngineConfig(
+                dhtEnabled = true,
+                dhtBootstrapNodes = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
                 maxConnections = AppSettings.DEFAULT_MAX_CONNECTIONS,
-                downloadLimitKbps = 0,
-                uploadLimitKbps = 0,
                 preferTcpSpeed = true,
                 enableUtp = false,
                 forceEncryption = false,
                 ipv6Mode = Ipv6Mode.AUTO,
-                streamingStrategy = StreamingStrategy.FAST_SUBPIECE,
-                webSeedEnabled = true,
             )
-            torrentEngineManager.setSequentialForActiveDownloads(false)
         }
     }
 

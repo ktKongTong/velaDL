@@ -237,7 +237,7 @@ fun SettingsScreen(
                     onOpenDhtBootstrap = { showDhtBootstrapSheet = true },
                     onOpenTrackerSubscriptions = { showTrackerSubsSheet = true },
                     onOpenCustomTrackers = { showCustomTrackersSheet = true },
-                    onResetDefaults = viewModel::resetDownloadParameters,
+                    onResetDefaults = viewModel::resetNetworkDiscoveryDefaults,
                 )
             }
 
