@@ -4,9 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -31,7 +33,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dataset
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -612,6 +614,8 @@ fun SearchScreen(
         enabledSources.firstOrNull { it.id == state.selectedSearchSourceId }
     }
     var searchSourceAnchor by remember { mutableStateOf<Rect?>(null) }
+    var sortAnchor by remember { mutableStateOf<Rect?>(null) }
+    var sourceFilterAnchor by remember { mutableStateOf<Rect?>(null) }
     val showHistory = state.history.isNotEmpty() &&
         (!state.hasSearched || state.results.isEmpty() || (isSearchFocused && isImeVisible))
     val needsStoragePermChip = state.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD &&
@@ -741,49 +745,7 @@ fun SearchScreen(
 
                         if (state.results.isNotEmpty()) {
                             item(key = "result_summary_strip") {
-                                ResultSummaryStrip(
-                                    resultCount = sortedResults.size,
-                                    sortOrder = state.sortOrder,
-                                    onOpenSortMenu = { anchor ->
-                                        liquidMenu?.show(
-                                            anchorBoundsInRoot = anchor,
-                                            alignEnd = true,
-                                            items = SearchSortOrder.entries.map { order ->
-                                                LiquidMenuItem(
-                                                    label = order.label,
-                                                    selected = order == state.sortOrder,
-                                                    onClick = { viewModel.setSortOrder(order) },
-                                                )
-                                            },
-                                        )
-                                    },
-                                    showSourceFilter = state.isMultiSourceSearch && availableSources.size > 1,
-                                    selectedSource = state.selectedSource,
-                                    onOpenSourceMenu = { anchor ->
-                                        liquidMenu?.show(
-                                            anchorBoundsInRoot = anchor,
-                                            alignEnd = true,
-                                            items = buildList {
-                                                add(
-                                                    LiquidMenuItem(
-                                                        label = "全部源",
-                                                        selected = state.selectedSource == null,
-                                                        onClick = { viewModel.setSourceFilter(null) },
-                                                    ),
-                                                )
-                                                availableSources.forEach { source ->
-                                                    add(
-                                                        LiquidMenuItem(
-                                                            label = source,
-                                                            selected = state.selectedSource == source,
-                                                            onClick = { viewModel.setSourceFilter(source) },
-                                                        ),
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    },
-                                )
+                                ResultSummaryStrip(resultCount = sortedResults.size)
                             }
                         }
 
@@ -875,168 +837,284 @@ fun SearchScreen(
                 ),
         )
 
-        // Floating Liquid Glass search bar refracting scrolling results underneath
+        // Floating Liquid Glass search bar + filter icons capsule refracting scrolling results underneath
         val searchBarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
+        val showSourceFilter = state.isMultiSourceSearch && availableSources.size > 1
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
                 .fillMaxWidth()
-                .height(48.dp)
-                .drawBackdrop(
-                    backdrop = resultsBackdrop,
-                    shape = { Capsule() },
-                    effects = {
-                        vibrancy()
-                        blur(10f.dp.toPx())
-                        lens(14f.dp.toPx(), 20f.dp.toPx())
-                    },
-                    highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                    shadow = { Shadow(alpha = 0.18f) },
-                    onDrawSurface = { drawRect(searchBarContainerColor) },
-                )
-                .clip(Capsule()),
+                .height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .onGloballyPositioned { searchSourceAnchor = it.boundsInRoot() }
-                    .clickable(enabled = enabledSources.isNotEmpty()) {
-                        keyboard?.hide()
-                        focusManager.clearFocus()
-                        searchSourceAnchor?.let { anchor ->
-                            liquidMenu?.show(
-                                anchorBoundsInRoot = anchor,
-                                alignEnd = false,
-                                items = buildList {
-                                    add(
-                                        LiquidMenuItem(
-                                            label = "全部",
-                                            icon = searchSourceIcon(null),
-                                            selected = state.selectedSearchSourceId == null,
-                                            onClick = { viewModel.setSearchSource(null) },
-                                        ),
-                                    )
-                                    enabledSources.forEach { source ->
+                    .weight(1f)
+                    .height(48.dp)
+                    .drawBackdrop(
+                        backdrop = resultsBackdrop,
+                        shape = { Capsule() },
+                        effects = {
+                            vibrancy()
+                            blur(10f.dp.toPx())
+                            lens(14f.dp.toPx(), 20f.dp.toPx())
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                        shadow = { Shadow(alpha = 0.18f) },
+                        onDrawSurface = { drawRect(searchBarContainerColor) },
+                    )
+                    .clip(Capsule()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .onGloballyPositioned { searchSourceAnchor = it.boundsInRoot() }
+                        .clickable(enabled = enabledSources.isNotEmpty()) {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                            searchSourceAnchor?.let { anchor ->
+                                liquidMenu?.show(
+                                    anchorBoundsInRoot = anchor,
+                                    alignEnd = false,
+                                    items = buildList {
                                         add(
                                             LiquidMenuItem(
-                                                label = source.name,
-                                                icon = searchSourceIcon(source),
-                                                selected = state.selectedSearchSourceId == source.id,
-                                                onClick = { viewModel.setSearchSource(source.id) },
+                                                label = "全部",
+                                                icon = searchSourceIcon(null),
+                                                selected = state.selectedSearchSourceId == null,
+                                                onClick = { viewModel.setSearchSource(null) },
                                             ),
                                         )
-                                    }
-                                },
-                            )
+                                        enabledSources.forEach { source ->
+                                            add(
+                                                LiquidMenuItem(
+                                                    label = source.name,
+                                                    icon = searchSourceIcon(source),
+                                                    selected = state.selectedSearchSourceId == source.id,
+                                                    onClick = { viewModel.setSearchSource(source.id) },
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
                         }
-                    }
-                    .padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Icon(
-                    imageVector = searchSourceIcon(activeSearchSource),
-                    contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
-                    tint = if (activeSearchSource != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(19.dp),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = if (activeSearchSource != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            )
-            BasicTextField(
-                state = viewModel.queryState,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                onKeyboardAction = KeyboardActionHandler {
-                    triggerSearch(viewModel.queryState.text.toString())
-                },
-                decorator = TextFieldDecorator { innerTextField ->
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (viewModel.queryState.text.isEmpty()) {
-                            Text(
-                                text = if (activeSearchSource != null) {
-                                    "在 ${activeSearchSource.name} 中搜索"
-                                } else {
-                                    "输入关键词或粘贴磁力链接"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(
-                        start = 10.dp,
-                        end = if (state.isSearching || viewModel.queryState.text.isNotEmpty()) 4.dp else 16.dp,
-                    )
-                    .onFocusChanged { isSearchFocused = it.isFocused },
-            )
-            if (state.isSearching) {
-                IconButton(
-                    onClick = viewModel::cancelSearchIfRunning,
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .size(36.dp),
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
+                    Icon(
+                        imageVector = searchSourceIcon(activeSearchSource),
+                        contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
+                        tint = if (activeSearchSource != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (activeSearchSource != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                )
+                BasicTextField(
+                    state = viewModel.queryState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onKeyboardAction = KeyboardActionHandler {
+                        triggerSearch(viewModel.queryState.text.toString())
+                    },
+                    decorator = TextFieldDecorator { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (viewModel.queryState.text.isEmpty()) {
+                                Text(
+                                    text = if (activeSearchSource != null) {
+                                        "在 ${activeSearchSource.name} 中搜索"
+                                    } else {
+                                        "输入关键词或粘贴磁力链接"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(
+                            start = 10.dp,
+                            end = if (state.isSearching || viewModel.queryState.text.isNotEmpty()) 4.dp else 16.dp,
                         )
+                        .onFocusChanged { isSearchFocused = it.isFocused },
+                )
+                if (state.isSearching) {
+                    IconButton(
+                        onClick = viewModel::cancelSearchIfRunning,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = "停止搜索",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                } else if (viewModel.queryState.text.isNotEmpty()) {
+                    IconButton(
+                        onClick = { viewModel.queryState.clearText() },
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(36.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "停止搜索",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(12.dp),
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "清除",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
-            } else if (viewModel.queryState.text.isNotEmpty()) {
-                IconButton(
-                    onClick = { viewModel.queryState.clearText() },
+            }
+
+            AnimatedVisibility(
+                visible = state.results.isNotEmpty(),
+                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End, clip = false),
+                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End, clip = false),
+            ) {
+                Row(
                     modifier = Modifier
-                        .padding(end = 6.dp)
-                        .size(36.dp),
+                        .padding(start = 10.dp)
+                        .height(48.dp)
+                        .drawBackdrop(
+                            backdrop = resultsBackdrop,
+                            shape = { Capsule() },
+                            effects = {
+                                vibrancy()
+                                blur(10f.dp.toPx())
+                                lens(14f.dp.toPx(), 20f.dp.toPx())
+                            },
+                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                            shadow = { Shadow(alpha = 0.18f) },
+                            onDrawSurface = { drawRect(searchBarContainerColor) },
+                        )
+                        .clip(Capsule())
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Clear,
-                        contentDescription = "清除",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    IconButton(
+                        onClick = {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                            sortAnchor?.let { anchor ->
+                                liquidMenu?.show(
+                                    anchorBoundsInRoot = anchor,
+                                    alignEnd = true,
+                                    items = SearchSortOrder.entries.map { order ->
+                                        LiquidMenuItem(
+                                            label = order.label,
+                                            selected = order == state.sortOrder,
+                                            onClick = { viewModel.setSortOrder(order) },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "排序：${state.sortOrder.label}",
+                            tint = if (state.sortOrder != SearchSortOrder.DEFAULT) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    if (showSourceFilter) {
+                        IconButton(
+                            onClick = {
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                                sourceFilterAnchor?.let { anchor ->
+                                    liquidMenu?.show(
+                                        anchorBoundsInRoot = anchor,
+                                        alignEnd = true,
+                                        items = buildList {
+                                            add(
+                                                LiquidMenuItem(
+                                                    label = "全部源",
+                                                    selected = state.selectedSource == null,
+                                                    onClick = { viewModel.setSourceFilter(null) },
+                                                ),
+                                            )
+                                            availableSources.forEach { source ->
+                                                add(
+                                                    LiquidMenuItem(
+                                                        label = source,
+                                                        selected = state.selectedSource == source,
+                                                        onClick = { viewModel.setSourceFilter(source) },
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .onGloballyPositioned { sourceFilterAnchor = it.boundsInRoot() },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterAlt,
+                                contentDescription = state.selectedSource?.let { "筛选源：$it" } ?: "筛选源：全部源",
+                                tint = if (state.selectedSource != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1235,23 +1313,13 @@ fun SearchScreen(
 @Composable
 private fun ResultSummaryStrip(
     resultCount: Int,
-    sortOrder: SearchSortOrder,
-    onOpenSortMenu: (Rect) -> Unit,
-    showSourceFilter: Boolean,
-    selectedSource: String?,
-    onOpenSourceMenu: (Rect) -> Unit,
 ) {
-    var sortAnchor by remember { mutableStateOf<Rect?>(null) }
-    var sourceAnchor by remember { mutableStateOf<Rect?>(null) }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 30.dp),
+            .heightIn(min = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Left: Result count only
         Text(
             text = "$resultCount 条结果",
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -1259,71 +1327,6 @@ private fun ResultSummaryStrip(
             maxLines = 1,
             softWrap = false,
         )
-
-        // Right: Sort & Source filters
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .onGloballyPositioned { sortAnchor = it.boundsInRoot() }
-                    .clip(CircleShape)
-                    .clickable { sortAnchor?.let(onOpenSortMenu) },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Sort,
-                        contentDescription = "排序",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = sortOrder.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-
-            if (showSourceFilter) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (selectedSource != null) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    modifier = Modifier
-                        .widthIn(max = 108.dp)
-                        .onGloballyPositioned { sourceAnchor = it.boundsInRoot() }
-                        .clip(CircleShape)
-                        .clickable { sourceAnchor?.let(onOpenSourceMenu) },
-                ) {
-                    Text(
-                        text = selectedSource ?: "全部源",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selectedSource != null) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
     }
 }
 
