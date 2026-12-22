@@ -43,26 +43,25 @@ import com.mgp.app.ui.screens.settings.AddManualTrackerDialog
 import com.mgp.app.ui.screens.settings.AddSourceDialog
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
 import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
-import com.mgp.app.ui.screens.settings.CloudSeedDialog
 import com.mgp.app.ui.screens.settings.DarkModeDialog
-import com.mgp.app.ui.screens.settings.DhtBootstrapDialog
+import com.mgp.app.ui.screens.settings.DhtBootstrapSheet
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
 import com.mgp.app.ui.screens.settings.EditSourceDialog
+import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.MaxConcurrentDialog
 import com.mgp.app.ui.screens.settings.MaxConnectionsDialog
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
 import com.mgp.app.ui.screens.settings.ResetSourcesDialog
 import com.mgp.app.ui.screens.settings.SettingsSectionHeader
-import com.mgp.app.ui.screens.settings.SettingsTonalCard
-import com.mgp.app.ui.screens.settings.SettingsValueRow
 import com.mgp.app.ui.screens.settings.SourcesManagerSheet
-import com.mgp.app.ui.screens.settings.SpeedLimitsDialog
+import com.mgp.app.ui.screens.settings.SpeedLimitsSheet
 import com.mgp.app.ui.screens.settings.StorageLocationDialog
-import com.mgp.app.ui.screens.settings.StreamingSectionCard
 import com.mgp.app.ui.screens.settings.StreamingStrategyDialog
 import com.mgp.app.ui.screens.settings.ThemePresetDialog
 import com.mgp.app.ui.screens.settings.TorrentEngineDialog
 import com.mgp.app.ui.screens.settings.TrackerListDialog
+import com.mgp.app.ui.screens.settings.TrackerManagerSheet
+import com.mgp.app.ui.theme.MgpThemePreset
 import com.mgp.app.ui.theme.ThemePresetStore
 import org.koin.androidx.compose.koinViewModel
 
@@ -116,12 +115,12 @@ fun SettingsScreen(
     var showTorrentEngineDialog by remember { mutableStateOf(false) }
     var showStorageLocationDialog by remember { mutableStateOf(false) }
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
-    var showSpeedLimitsDialog by remember { mutableStateOf(false) }
+    var showSpeedLimitsSheet by remember { mutableStateOf(false) }
     var showStreamingStrategyDialog by remember { mutableStateOf(false) }
-    var showCloudSeedDialog by remember { mutableStateOf(false) }
     var showMaxConnectionsDialog by remember { mutableStateOf(false) }
-    var showDhtBootstrapDialog by remember { mutableStateOf(false) }
+    var showDhtBootstrapSheet by remember { mutableStateOf(false) }
     var showTrackerListDialog by remember { mutableStateOf(false) }
+    var showTrackersSheet by remember { mutableStateOf(false) }
     var showAddManualTrackerDialog by remember { mutableStateOf(false) }
     var showBatchEditTrackersDialog by remember { mutableStateOf(false) }
     var showDarkModeDialog by remember { mutableStateOf(false) }
@@ -161,16 +160,13 @@ fun SettingsScreen(
                 )
             }
 
-            item { SettingsSectionHeader(title = "搜索") }
+            item { SettingsSectionHeader(title = "通用") }
             item {
-                val enabledCount = settings.sources.count { it.enabled }
-                SettingsTonalCard(verticalSpacing = 0, contentPaddingVertical = 6) {
-                    SettingsValueRow(
-                        title = "搜索源",
-                        value = "$enabledCount/${settings.sources.size}",
-                        onClick = { showSourcesSheet = true },
-                    )
-                }
+                GeneralSectionCard(
+                    settings = settings,
+                    onOpenSources = { showSourcesSheet = true },
+                    onEditStreamingStrategy = { showStreamingStrategyDialog = true },
+                )
             }
 
             item { SettingsSectionHeader(title = "下载") }
@@ -182,18 +178,7 @@ fun SettingsScreen(
                     onEditStorageLocation = { showStorageLocationDialog = true },
                     onRequestStoragePermission = ::requestPublicStoragePermission,
                     onEditMaxConcurrent = { showMaxConcurrentDialog = true },
-                    onEditSpeedLimits = { showSpeedLimitsDialog = true },
-                    onToggleSequentialStreaming = viewModel::setSequentialStreaming,
-                )
-            }
-
-            item { SettingsSectionHeader(title = "流式与加速") }
-            item {
-                StreamingSectionCard(
-                    settings = settings,
-                    onEditStreamingStrategy = { showStreamingStrategyDialog = true },
-                    onToggleWebSeed = viewModel::setWebSeedEnabled,
-                    onEditCloudSeed = { showCloudSeedDialog = true },
+                    onEditSpeedLimits = { showSpeedLimitsSheet = true },
                 )
             }
 
@@ -214,16 +199,10 @@ fun SettingsScreen(
                     onToggleEnableUtp = viewModel::setEnableUtp,
                     onToggleForceEncryption = viewModel::setForceEncryption,
                     onToggleDht = viewModel::setDhtEnabled,
-                    onEditDhtBootstrap = { showDhtBootstrapDialog = true },
+                    onOpenDhtBootstrap = { showDhtBootstrapSheet = true },
                     onEditTrackerList = { showTrackerListDialog = true },
                     onSyncTrackerList = { viewModel.syncTrackerList() },
-                    onOpenManualTrackers = {
-                        if (settings.customTrackers.isEmpty()) {
-                            showAddManualTrackerDialog = true
-                        } else {
-                            showBatchEditTrackersDialog = true
-                        }
-                    },
+                    onOpenTrackersSheet = { showTrackersSheet = true },
                     onResetDefaults = viewModel::resetDownloadParameters,
                 )
             }
@@ -338,15 +317,15 @@ fun SettingsScreen(
             onDismiss = { showMaxConcurrentDialog = false },
         )
     }
-    if (showSpeedLimitsDialog) {
-        SpeedLimitsDialog(
+    if (showSpeedLimitsSheet) {
+        SpeedLimitsSheet(
             initialDownloadKbps = settings.downloadLimitKbps,
             initialUploadKbps = settings.uploadLimitKbps,
             onSave = { dl, ul ->
                 viewModel.setSpeedLimits(dl, ul)
-                showSpeedLimitsDialog = false
+                showSpeedLimitsSheet = false
             },
-            onDismiss = { showSpeedLimitsDialog = false },
+            onDismiss = { showSpeedLimitsSheet = false },
         )
     }
     if (showStreamingStrategyDialog) {
@@ -360,20 +339,6 @@ fun SettingsScreen(
             onDismiss = { showStreamingStrategyDialog = false },
         )
     }
-    if (showCloudSeedDialog) {
-        CloudSeedDialog(
-            initialUrl = settings.cloudSeedBaseUrl,
-            onSave = {
-                viewModel.setCloudSeedBaseUrl(it)
-                showCloudSeedDialog = false
-            },
-            onClear = {
-                viewModel.setCloudSeedBaseUrl("")
-                showCloudSeedDialog = false
-            },
-            onDismiss = { showCloudSeedDialog = false },
-        )
-    }
     if (showMaxConnectionsDialog) {
         MaxConnectionsDialog(
             initialConnections = settings.maxConnections,
@@ -384,14 +349,15 @@ fun SettingsScreen(
             onDismiss = { showMaxConnectionsDialog = false },
         )
     }
-    if (showDhtBootstrapDialog) {
-        DhtBootstrapDialog(
-            initialNodes = settings.dhtBootstrapNodes,
-            onSave = {
-                viewModel.updateDhtBootstrapNodes(it)
-                showDhtBootstrapDialog = false
+    if (showDhtBootstrapSheet) {
+        DhtBootstrapSheet(
+            rawNodes = settings.dhtBootstrapNodes,
+            onAddNodes = viewModel::addDhtBootstrapNodes,
+            onRemoveNode = viewModel::removeDhtBootstrapNode,
+            onResetDefault = {
+                viewModel.updateDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             },
-            onDismiss = { showDhtBootstrapDialog = false },
+            onDismiss = { showDhtBootstrapSheet = false },
         )
     }
     if (showTrackerListDialog) {
@@ -407,6 +373,16 @@ fun SettingsScreen(
                 showTrackerListDialog = false
             },
             onDismiss = { showTrackerListDialog = false },
+        )
+    }
+    if (showTrackersSheet) {
+        TrackerManagerSheet(
+            customTrackers = settings.customTrackers,
+            syncedTrackers = settings.syncedTrackers,
+            onAddManual = { showAddManualTrackerDialog = true },
+            onBatchEditManual = { showBatchEditTrackersDialog = true },
+            onRemoveCustom = viewModel::removeCustomTracker,
+            onDismiss = { showTrackersSheet = false },
         )
     }
     if (showAddManualTrackerDialog) {
@@ -443,7 +419,7 @@ fun SettingsScreen(
             selectedPreset = selectedThemePreset,
             onSelect = { preset ->
                 ThemePresetStore.select(context, preset)
-                viewModel.setDynamicColor(preset == com.mgp.app.ui.theme.MgpThemePreset.DYNAMIC)
+                viewModel.setDynamicColor(preset == MgpThemePreset.DYNAMIC)
                 showThemePresetDialog = false
             },
             onDismiss = { showThemePresetDialog = false },

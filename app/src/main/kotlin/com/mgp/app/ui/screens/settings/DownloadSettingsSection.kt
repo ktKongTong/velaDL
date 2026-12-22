@@ -25,6 +25,40 @@ import com.mgp.app.engine.EngineCapability
 import com.mgp.app.torrent.EngineNetworkDiagnostics
 
 @Composable
+internal fun GeneralSectionCard(
+    settings: AppSettings,
+    onOpenSources: () -> Unit,
+    onEditStreamingStrategy: () -> Unit,
+) {
+    val enabledCount = settings.sources.count { it.enabled }
+    val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
+        settings.torrentEngine,
+        EngineCapability.STREAMING_STRATEGY,
+    )
+
+    SettingsTonalCard(verticalSpacing = 2, contentPaddingVertical = 6) {
+        SettingsValueRow(
+            title = "搜索源",
+            value = "$enabledCount/${settings.sources.size}",
+            onClick = onOpenSources,
+        )
+
+        SettingsDivider()
+
+        SettingsValueRow(
+            title = "流媒体策略",
+            value = if (supportsStreamingStrategy) {
+                streamingStrategyShortLabel(settings.streamingStrategy)
+            } else {
+                "暂不支持"
+            },
+            enabled = supportsStreamingStrategy,
+            onClick = onEditStreamingStrategy,
+        )
+    }
+}
+
+@Composable
 internal fun DownloadSectionCard(
     settings: AppSettings,
     hasAllFilesAccess: Boolean,
@@ -33,7 +67,6 @@ internal fun DownloadSectionCard(
     onRequestStoragePermission: () -> Unit,
     onEditMaxConcurrent: () -> Unit,
     onEditSpeedLimits: () -> Unit,
-    onToggleSequentialStreaming: (Boolean) -> Unit,
 ) {
     val activeDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
     val needsPermissionBanner =
@@ -71,64 +104,6 @@ internal fun DownloadSectionCard(
             value = formatSpeedSummary(settings.downloadLimitKbps, settings.uploadLimitKbps),
             onClick = onEditSpeedLimits,
         )
-
-        SettingsDivider()
-
-        SettingsToggleRow(
-            title = "顺序下载",
-            subtitle = "播放时自动优先",
-            checked = settings.sequentialStreaming,
-            onCheckedChange = onToggleSequentialStreaming,
-        )
-    }
-}
-
-@Composable
-internal fun StreamingSectionCard(
-    settings: AppSettings,
-    onEditStreamingStrategy: () -> Unit,
-    onToggleWebSeed: (Boolean) -> Unit,
-    onEditCloudSeed: () -> Unit,
-) {
-    val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
-        settings.torrentEngine,
-        EngineCapability.STREAMING_STRATEGY,
-    )
-
-    SettingsTonalCard(verticalSpacing = 2, contentPaddingVertical = 6) {
-        SettingsValueRow(
-            title = "流媒体策略",
-            value = if (supportsStreamingStrategy) {
-                streamingStrategyShortLabel(settings.streamingStrategy)
-            } else {
-                "暂不支持"
-            },
-            enabled = supportsStreamingStrategy,
-            onClick = onEditStreamingStrategy,
-        )
-
-        SettingsDivider()
-
-        SettingsToggleRow(
-            title = "WebSeed 加速",
-            subtitle = "HTTP 镜像辅助下载",
-            checked = settings.webSeedEnabled,
-            onCheckedChange = onToggleWebSeed,
-        )
-
-        SettingsDivider()
-
-        SettingsValueRow(
-            title = "云端加速地址",
-            value = if (settings.cloudSeedBaseUrl.isBlank()) "未配置" else "已配置",
-            subtitle = settings.cloudSeedBaseUrl.takeIf { it.isNotBlank() },
-            valueColor = if (settings.cloudSeedBaseUrl.isNotBlank()) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            onClick = onEditCloudSeed,
-        )
     }
 }
 
@@ -146,10 +121,10 @@ internal fun NetworkDiscoverySectionCard(
     onToggleEnableUtp: (Boolean) -> Unit,
     onToggleForceEncryption: (Boolean) -> Unit,
     onToggleDht: (Boolean) -> Unit,
-    onEditDhtBootstrap: () -> Unit,
+    onOpenDhtBootstrap: () -> Unit,
     onEditTrackerList: () -> Unit,
     onSyncTrackerList: () -> Unit,
-    onOpenManualTrackers: () -> Unit,
+    onOpenTrackersSheet: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
     val supportsTcpPriority = BuiltinEngineDescriptors.isCapabilitySupported(
@@ -225,10 +200,10 @@ internal fun NetworkDiscoverySectionCard(
             isSyncingTrackerList = isSyncingTrackerList,
             trackerSyncMessage = trackerSyncMessage,
             onToggleDht = onToggleDht,
-            onEditDhtBootstrap = onEditDhtBootstrap,
+            onOpenDhtBootstrap = onOpenDhtBootstrap,
             onEditTrackerList = onEditTrackerList,
             onSyncTrackerList = onSyncTrackerList,
-            onOpenManualTrackers = onOpenManualTrackers,
+            onOpenTrackersSheet = onOpenTrackersSheet,
         )
 
         SettingsDivider()

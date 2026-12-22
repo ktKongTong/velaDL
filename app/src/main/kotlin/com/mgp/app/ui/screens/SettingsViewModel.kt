@@ -162,7 +162,10 @@ class SettingsViewModel(
     }
 
     fun setMaxConcurrentDownloads(count: Int) {
-        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS)
+        val clamped = count.coerceIn(
+            AppSettings.MIN_CONCURRENT_DOWNLOADS,
+            com.mgp.app.data.prefs.SettingsDataStore.MAX_CONCURRENT_DOWNLOADS_LIMIT,
+        )
         viewModelScope.launch {
             settingsRepository.setMaxConcurrentDownloads(clamped)
             downloadTaskManager.updateMaxConcurrentDownloads(clamped)
@@ -294,6 +297,34 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setDhtBootstrapNodes(cleaned)
             pushEngineConfig(dhtBootstrapNodes = cleaned)
+        }
+    }
+
+    fun addDhtBootstrapNodes(rawInput: String) {
+        val current = uiState.value.settings.dhtBootstrapNodes
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val additions = rawInput
+            .lineSequence()
+            .flatMap { it.split(',').asSequence() }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (additions.isEmpty()) return
+        val merged = (current + additions).distinct().joinToString(",")
+        updateDhtBootstrapNodes(merged)
+    }
+
+    fun removeDhtBootstrapNode(node: String) {
+        val remaining = uiState.value.settings.dhtBootstrapNodes
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != node }
+            .joinToString(",")
+        viewModelScope.launch {
+            settingsRepository.setDhtBootstrapNodes(remaining)
+            pushEngineConfig(dhtBootstrapNodes = remaining.ifEmpty { AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES })
         }
     }
 

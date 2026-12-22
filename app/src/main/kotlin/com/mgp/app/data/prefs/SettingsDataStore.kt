@@ -105,7 +105,7 @@ class SettingsDataStore(
             cloudSeedBaseUrl = prefs[Keys.cloudSeedBaseUrl] ?: "",
             maxConcurrentDownloads = (prefs[Keys.maxConcurrentDownloads]
                 ?: AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
-                .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS),
+                .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_LIMIT),
             maxConnections = (prefs[Keys.maxConnections] ?: AppSettings.DEFAULT_MAX_CONNECTIONS)
                 .coerceIn(50, 2000),
             downloadLimitKbps = (prefs[Keys.downloadLimitKbps] ?: 0).coerceAtLeast(0),
@@ -157,7 +157,7 @@ class SettingsDataStore(
     }
 
     suspend fun setMaxConcurrentDownloads(count: Int) {
-        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS)
+        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_LIMIT)
         context.mgpDataStore.edit { it[Keys.maxConcurrentDownloads] = clamped }
     }
 
@@ -264,5 +264,9 @@ class SettingsDataStore(
         context.mgpDataStore.edit { prefs ->
             prefs[Keys.customTrackersJson] = json.encodeToString(trackers)
         }
+    }
+
+    companion object {
+        const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
     }
 }

@@ -22,10 +22,10 @@ internal fun TrackerDhtRows(
     isSyncingTrackerList: Boolean,
     trackerSyncMessage: String?,
     onToggleDht: (Boolean) -> Unit,
-    onEditDhtBootstrap: () -> Unit,
+    onOpenDhtBootstrap: () -> Unit,
     onEditTrackerList: () -> Unit,
     onSyncTrackerList: () -> Unit,
-    onOpenManualTrackers: () -> Unit,
+    onOpenTrackersSheet: () -> Unit,
 ) {
     SettingsToggleRow(
         title = "启用 DHT",
@@ -44,7 +44,7 @@ internal fun TrackerDhtRows(
         title = "DHT 引导节点",
         value = "$bootstrapCount 个节点",
         enabled = settings.dhtEnabled,
-        onClick = onEditDhtBootstrap,
+        onClick = onOpenDhtBootstrap,
     )
 
     SettingsDivider()
@@ -61,9 +61,9 @@ internal fun TrackerDhtRows(
     }
     SettingsValueRow(
         title = "Tracker 订阅",
-        value = if (settings.syncedTrackers.isNotEmpty()) "已同步 ${settings.syncedTrackers.size}" else "未配置",
-        subtitle = trackerSubtitle,
+        subtitle = trackerSubtitle ?: "未配置",
         subtitleColor = trackerSubtitleColor,
+        subtitleMaxLines = 1,
         showChevron = false,
         onClick = onEditTrackerList,
         leadingTrailingContent = {
@@ -72,7 +72,7 @@ internal fun TrackerDhtRows(
                     onClick = onSyncTrackerList,
                     enabled = !isSyncingTrackerList,
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                     modifier = Modifier.height(30.dp),
                 ) {
                     if (isSyncingTrackerList) {
@@ -87,9 +87,10 @@ internal fun TrackerDhtRows(
 
     SettingsDivider()
 
+    val totalTrackers = settings.effectiveTrackers.size
     SettingsValueRow(
-        title = "手动 Tracker",
-        value = if (settings.customTrackers.isNotEmpty()) "${settings.customTrackers.size} 条" else "未添加",
-        onClick = onOpenManualTrackers,
+        title = "Tracker",
+        value = if (totalTrackers > 0) "$totalTrackers 条" else "未添加",
+        onClick = onOpenTrackersSheet,
     )
 }

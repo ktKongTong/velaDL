@@ -377,52 +377,6 @@ internal fun AddSourceDialog(
     )
 }
 
-@Composable
-internal fun DhtBootstrapDialog(
-    initialNodes: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var nodesInput by remember(initialNodes) { mutableStateOf(initialNodes) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("配置 DHT 引导节点") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = nodesInput,
-                    onValueChange = { nodesInput = it },
-                    label = { Text("引导节点（逗号或换行分隔 host:port）") },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (nodesInput.trim() != AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES) {
-                    TextButton(
-                        onClick = { nodesInput = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    ) {
-                        Text("恢复默认节点", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(nodesInput) },
-                enabled = nodesInput.isNotBlank(),
-            ) {
-                Text("保存", maxLines = 1, softWrap = false)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", maxLines = 1, softWrap = false)
-            }
-        },
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TrackerListDialog(
@@ -640,7 +594,7 @@ internal fun MaxConnectionsDialog(
                             shape = CircleShape,
                             label = {
                                 Text(
-                                    text = if (preset == AppSettings.DEFAULT_MAX_CONNECTIONS) "$preset (推荐)" else "$preset",
+                                    text = "$preset",
                                     maxLines = 1,
                                     softWrap = false,
                                 )
@@ -666,101 +620,6 @@ internal fun MaxConnectionsDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun SpeedLimitsDialog(
-    initialDownloadKbps: Int,
-    initialUploadKbps: Int,
-    onSave: (downloadKbps: Int, uploadKbps: Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var dlInput by remember(initialDownloadKbps) { mutableStateOf(initialDownloadKbps.toString()) }
-    var ulInput by remember(initialUploadKbps) { mutableStateOf(initialUploadKbps.toString()) }
-    val dlKbps = dlInput.trim().toIntOrNull()
-    val ulKbps = ulInput.trim().toIntOrNull()
-    val valid = dlKbps != null && dlKbps >= 0 && ulKbps != null && ulKbps >= 0
-    val dlPresets = listOf(0 to "不限速", 2048 to "2 MB/s", 5120 to "5 MB/s", 10240 to "10 MB/s")
-    val ulPresets = listOf(0 to "不限速", 256 to "256 KB/s", 512 to "512 KB/s", 2048 to "2 MB/s")
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("速率限制 (KB/s)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("下载限速（0 表示不限速）", style = MaterialTheme.typography.labelMedium)
-                OutlinedTextField(
-                    value = dlInput,
-                    onValueChange = { s -> dlInput = s.filter { it.isDigit() } },
-                    label = { Text("下载上限 (KB/s)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Next,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    dlPresets.forEach { (kbps, label) ->
-                        FilterChip(
-                            selected = dlKbps == kbps,
-                            onClick = { dlInput = kbps.toString() },
-                            shape = CircleShape,
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-
-                SettingsDivider()
-
-                Text("上传限速（0 表示不限速）", style = MaterialTheme.typography.labelMedium)
-                OutlinedTextField(
-                    value = ulInput,
-                    onValueChange = { s -> ulInput = s.filter { it.isDigit() } },
-                    label = { Text("上传上限 (KB/s)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ulPresets.forEach { (kbps, label) ->
-                        FilterChip(
-                            selected = ulKbps == kbps,
-                            onClick = { ulInput = kbps.toString() },
-                            shape = CircleShape,
-                            label = { Text(label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (dlKbps != null && ulKbps != null) {
-                        onSave(dlKbps, ulKbps)
-                    }
-                },
-                enabled = valid,
-            ) {
-                Text("保存", maxLines = 1, softWrap = false)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", maxLines = 1, softWrap = false)
-            }
-        },
-    )
-}
-
 @Composable
 internal fun StorageLocationDialog(
     currentMode: DownloadStorageMode,
@@ -772,24 +631,21 @@ internal fun StorageLocationDialog(
         onDismissRequest = onDismiss,
         title = { Text("保存位置") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DownloadStorageMode.entries.forEach { mode ->
                     val selected = currentMode == mode
                     val title = storageModeShortLabel(mode)
-                    val subtitle = when (mode) {
-                        DownloadStorageMode.PRIVATE -> "无需权限，读写更快"
-                        DownloadStorageMode.PUBLIC_DOWNLOAD -> if (hasAllFilesAccess) {
-                            "可在文件管理器查看"
-                        } else {
-                            "选择后需要授予文件访问权限"
-                        }
+                    val subtitle = if (mode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) {
+                        "需要文件访问权限"
+                    } else {
+                        null
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.small)
                             .clickable { onSelect(mode) }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -797,24 +653,14 @@ internal fun StorageLocationDialog(
                             onClick = { onSelect(mode) },
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(text = title, style = MaterialTheme.typography.titleSmall)
-                                if (mode == DownloadStorageMode.PRIVATE) {
-                                    SettingsStatusPill(
-                                        text = "推荐",
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
+                            Text(text = title, style = MaterialTheme.typography.titleSmall)
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
@@ -838,9 +684,9 @@ internal fun MaxConcurrentDialog(
     var input by remember(initialCount) { mutableStateOf(initialCount.toString()) }
     val parsed = input.trim().toIntOrNull()
     val min = AppSettings.MIN_CONCURRENT_DOWNLOADS
-    val max = AppSettings.MAX_CONCURRENT_DOWNLOADS
+    val max = com.mgp.app.data.prefs.SettingsDataStore.MAX_CONCURRENT_DOWNLOADS_LIMIT
     val isValid = parsed != null && parsed in min..max
-    val presets = listOf(1, 2, 3, 5, 8)
+    val presets = listOf(1, 3, 5, 8, 10)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("同时下载数") },
@@ -849,7 +695,8 @@ internal fun MaxConcurrentDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { s -> input = s.filter { it.isDigit() } },
-                    label = { Text("任务上限（$min - $max）") },
+                    label = { Text("任务上限") },
+                    supportingText = { Text("最大 $max") },
                     singleLine = true,
                     isError = input.isNotBlank() && !isValid,
                     keyboardOptions = KeyboardOptions(
@@ -1114,60 +961,6 @@ internal fun StreamingStrategyDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("关闭", maxLines = 1, softWrap = false)
-            }
-        },
-    )
-}
-
-@Composable
-internal fun CloudSeedDialog(
-    initialUrl: String,
-    onSave: (String) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var baseInput by remember(initialUrl) { mutableStateOf(initialUrl) }
-    val trimmed = baseInput.trim()
-    val valid = trimmed.isEmpty() || isValidHttpUrl(trimmed)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("云端加速根地址") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "自建 NAS / AList 等 HTTP 镜像根地址（可选）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = baseInput,
-                    onValueChange = { baseInput = it },
-                    label = { Text("根地址（http:// 或 https://）") },
-                    placeholder = { Text("https://nas.example.com/bt/") },
-                    singleLine = true,
-                    isError = !valid,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(trimmed) },
-                enabled = valid,
-            ) {
-                Text("保存", maxLines = 1, softWrap = false)
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (initialUrl.isNotBlank()) {
-                    TextButton(onClick = onClear) {
-                        Text("清空", maxLines = 1, softWrap = false)
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("取消", maxLines = 1, softWrap = false)
-                }
             }
         },
     )
