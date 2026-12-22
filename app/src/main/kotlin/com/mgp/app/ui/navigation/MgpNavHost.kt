@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,6 +36,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -51,6 +56,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -62,8 +70,12 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.mgp.app.R
+import com.mgp.app.intent.PendingExternalInput
 import com.mgp.app.ui.components.LiquidBottomTab
 import com.mgp.app.ui.components.LiquidBottomTabs
+import com.mgp.app.ui.components.LiquidMenuController
+import com.mgp.app.ui.components.LiquidMenuOverlay
+import com.mgp.app.ui.components.LocalLiquidMenuController
 import com.mgp.app.ui.components.MagnetPickerSheet
 import com.mgp.app.ui.screens.SearchScreen
 import com.mgp.app.ui.screens.SearchViewModel
@@ -85,8 +97,8 @@ enum class MgpDestination(
 
 @Composable
 fun MgpAppShell(
-    pendingMagnetUri: String? = null,
-    onConsumePendingMagnet: () -> Unit = {},
+    pendingExternalInput: PendingExternalInput? = null,
+    onConsumePendingExternalInput: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MgpDestination.Search) }
 
@@ -95,6 +107,17 @@ fun MgpAppShell(
     val tasksViewModel: TasksViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
     val sheetState by tasksViewModel.sheetState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, tasksViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                tasksViewModel.onAppForegroundResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val torrentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -104,14 +127,19 @@ fun MgpAppShell(
         }
     }
 
-    LaunchedEffect(pendingMagnetUri) {
-        if (!pendingMagnetUri.isNullOrBlank()) {
-            tasksViewModel.openMagnetPreview(pendingMagnetUri)
-            onConsumePendingMagnet()
+    LaunchedEffect(pendingExternalInput) {
+        val input = pendingExternalInput ?: return@LaunchedEffect
+        when (input) {
+            is PendingExternalInput.Magnet -> tasksViewModel.openMagnetPreview(input.uri)
+            is PendingExternalInput.TorrentContent -> tasksViewModel.openTorrentUri(input.uri)
+            is PendingExternalInput.RemoteTorrent -> tasksViewModel.openRemoteTorrentUrl(input.url)
+            is PendingExternalInput.RawLinkInput -> tasksViewModel.openAddMagnetSheet(input.text)
         }
+        onConsumePendingExternalInput()
     }
 
     val backgroundColor = MaterialTheme.colorScheme.background
+    val liquidMenuController = remember { LiquidMenuController() }
     val rootBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
@@ -121,47 +149,62 @@ fun MgpAppShell(
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenPadding = PaddingValues(
         top = statusPadding.calculateTopPadding(),
-        bottom = navBarBottomPadding + 104.dp,
+        bottom = navBarBottomPadding + 116.dp,
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor),
-    ) {
-        Crossfade(
-            targetState = selectedTab,
-            animationSpec = tween(durationMillis = 160),
-            label = "mgp_tab_crossfade",
+    CompositionLocalProvider(LocalLiquidMenuController provides liquidMenuController) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(rootBackdrop),
-        ) { destination ->
-            when (destination) {
-                MgpDestination.Search -> SearchScreen(
-                    contentPadding = screenPadding,
-                    onOpenMagnet = { link ->
-                        tasksViewModel.openLinkOrPreview(link)
-                        if (link.startsWith("http://", ignoreCase = true) ||
-                            link.startsWith("https://", ignoreCase = true)
-                        ) {
-                            selectedTab = MgpDestination.Tasks
-                        }
-                    },
-                    onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
-                    onNavigateToSettings = { selectedTab = MgpDestination.Settings },
-                    viewModel = searchViewModel,
-                )
-                MgpDestination.Tasks -> TasksScreen(
-                    contentPadding = screenPadding,
-                    viewModel = tasksViewModel,
-                )
-                MgpDestination.Settings -> SettingsScreen(
-                    contentPadding = screenPadding,
-                    viewModel = settingsViewModel,
-                )
+                .background(backgroundColor),
+        ) {
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 160),
+                label = "mgp_tab_crossfade",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(rootBackdrop),
+            ) { destination ->
+                when (destination) {
+                    MgpDestination.Search -> SearchScreen(
+                        contentPadding = screenPadding,
+                        onOpenMagnet = { link ->
+                            tasksViewModel.openLinkOrPreview(
+                                rawUrl = link,
+                                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+                            )
+                        },
+                        onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+                        onNavigateToSettings = { selectedTab = MgpDestination.Settings },
+                        viewModel = searchViewModel,
+                    )
+                    MgpDestination.Tasks -> TasksScreen(
+                        contentPadding = screenPadding,
+                        viewModel = tasksViewModel,
+                    )
+                    MgpDestination.Settings -> SettingsScreen(
+                        contentPadding = screenPadding,
+                        viewModel = settingsViewModel,
+                    )
+                }
             }
-        }
+
+        // Soft vertical gradient scrim to prevent scrolled dark text from clashing with glass labels
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(navBarBottomPadding + 102.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            backgroundColor.copy(alpha = 0.82f),
+                        ),
+                    ),
+                ),
+        )
 
         // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass 64dp FAB icon button
         Row(
@@ -179,7 +222,7 @@ fun MgpAppShell(
                 backdrop = rootBackdrop,
                 tabsCount = MgpDestination.entries.size,
                 accentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.56f),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.68f),
                 modifier = Modifier.weight(1f),
             ) {
                 MgpDestination.entries.forEach { destination ->
@@ -260,6 +303,12 @@ fun MgpAppShell(
                 )
             }
         }
+
+            LiquidMenuOverlay(
+                controller = liquidMenuController,
+                backdrop = rootBackdrop,
+            )
+        }
     }
 
     MagnetPickerSheet(
@@ -270,16 +319,22 @@ fun MgpAppShell(
             torrentPicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
         },
         onDirectDownloadMagnet = { magnet ->
-            tasksViewModel.directDownloadUrl(magnet)
-            selectedTab = MgpDestination.Tasks
+            tasksViewModel.directDownloadUrl(
+                rawUrl = magnet,
+                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+            )
         },
         onToggleFile = tasksViewModel::toggleFileSelection,
-        onSelectVideoOnly = tasksViewModel::selectVideoOnly,
-        onSelectAll = tasksViewModel::selectAllFiles,
+        onToggleVideoOnlyFilter = tasksViewModel::toggleVideoOnlyFilter,
+        onSelectIndices = tasksViewModel::selectFileIndices,
         onClearAll = tasksViewModel::clearAllFiles,
         onConfirmDownload = { meta, indices, streamMode ->
-            tasksViewModel.confirmParsedDownload(meta, indices, streamMode)
-            selectedTab = MgpDestination.Tasks
+            tasksViewModel.confirmParsedDownload(
+                metadata = meta,
+                selectedIndices = indices,
+                streamMode = streamMode,
+                onNavigateToTasks = { selectedTab = MgpDestination.Tasks },
+            )
         },
     )
 }

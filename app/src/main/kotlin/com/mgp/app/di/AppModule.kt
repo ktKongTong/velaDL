@@ -23,7 +23,9 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.download.HttpDownloadProvider
 import com.mgp.app.server.LocalStreamServer
+import com.mgp.app.torrent.AnacrolixEngineManager
 import com.mgp.app.torrent.TorrentEngineManager
+import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
@@ -67,6 +69,7 @@ val appModule = module {
         )
             .setDriver(AndroidSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
+            .addMigrations(AppDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration(true)
             .build()
     }
@@ -93,12 +96,14 @@ val appModule = module {
     single<TaskRepository> { TaskRepositoryImpl(get()) }
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
 
-    single { TorrentEngineManager(androidContext()) }
+    single { TorrentEngineManager(androidContext(), get()) }
+    single { AnacrolixEngineManager(androidContext(), get()) }
+    single { TorrentEngineRouter(get(), get()) }
     single { HttpDownloadProvider(androidContext(), get()) }
-    single { DownloadTaskManager(androidContext(), get(), get(), get()) }
-    single { LocalStreamServer(get()) }
+    single { DownloadTaskManager(androidContext(), get(), get(), get(), get()) }
+    single { LocalStreamServer(get(), get(), get()) }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get()) }
-    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
+    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
 }

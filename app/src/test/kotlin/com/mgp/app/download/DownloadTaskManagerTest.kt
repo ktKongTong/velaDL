@@ -54,9 +54,12 @@ class DownloadTaskManagerTest {
         val paused = mutableListOf<String>()
         val removed = mutableListOf<Pair<String, Boolean>>()
         val markedPaused = mutableListOf<String>()
+        val playbackPriorities = mutableListOf<Pair<String?, Boolean>>()
+        val boosted = mutableListOf<Pair<String, Int>>()
         var refreshTransform: (DownloadTask, Int?) -> DownloadTask = { task, streamingIdx ->
             task.copy(streamingFileIndex = streamingIdx)
         }
+        var mediaFileResolver: (DownloadTask, Int) -> File? = { _, _ -> null }
 
         override fun canHandle(uri: String): Boolean = when (providerType) {
             DownloadProviderType.TORRENT -> uri.trim().startsWith("magnet:", ignoreCase = true)
@@ -79,7 +82,8 @@ class DownloadTaskManagerTest {
         override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?): DownloadTask =
             refreshTransform(task, streamingFileIndex)
 
-        override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? = null
+        override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? =
+            mediaFileResolver(task, fileIndex)
 
         override fun getFileSize(task: DownloadTask, fileIndex: Int): Long = task.totalBytes
 
@@ -94,7 +98,13 @@ class DownloadTaskManagerTest {
             timeoutMs: Long,
         ): Boolean = true
 
-        override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+        override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {
+            boosted += task.infoHash to fileIndex
+        }
+
+        override fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean) {
+            playbackPriorities += taskId to yieldBackground
+        }
 
         override fun markPaused(taskId: String) {
             markedPaused += taskId
@@ -284,5 +294,139 @@ class DownloadTaskManagerTest {
 
         manager.syncTasksToDatabase()
         assertNull(repo.getTask(hash))
+    }
+
+    @Test
+    fun concurrencyQueue_limitsActiveTasksAndPromotesOnPauseOrCompletion() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+
+        val hashes = listOf(
+            "1111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222",
+            "3333333333333333333333333333333333333333",
+            "4444444444444444444444444444444444444444",
+        )
+        hashes.forEachIndexed { idx, hash ->
+            manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=Task$idx").getOrThrow()
+        }
+
+        // Default concurrency limit is 3, so the 4th task queues cleanly without starting provider
+        assertEquals(3, torrent.started.size)
+        assertEquals(setOf(hashes[3]), manager.queuedTaskIds.value)
+        assertEquals(TaskStatus.WAITING, repo.getTask(hashes[3])!!.status)
+
+        // Pausing the first task frees a slot and promotes the 4th queued task
+        manager.pauseTask(hashes[0])
+        assertTrue(manager.queuedTaskIds.value.isEmpty())
+        assertEquals(4, torrent.started.size)
+        assertEquals(hashes[3], torrent.started.last().first)
+        assertEquals(TaskStatus.PAUSED, repo.getTask(hashes[0])!!.status)
+    }
+
+    @Test
+    fun playbackPriority_keepsOtherActiveTasksRunningAndPromotesQueuedTargetWithoutPausing() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, http) = providers
+        manager.updateMaxConcurrentDownloads(2)
+
+        val activeOne = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val activeTwo = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val queuedTarget = "cccccccccccccccccccccccccccccccccccccccc"
+        val manualPaused = "dddddddddddddddddddddddddddddddddddddddd"
+
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$activeOne&dn=ActiveOne").isSuccess)
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$activeTwo&dn=ActiveTwo").isSuccess)
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$queuedTarget&dn=QueuedTarget").isSuccess)
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$manualPaused&dn=ManualPaused").isSuccess)
+        manager.pauseTask(manualPaused)
+
+        // Both activeOne and activeTwo run while queuedTarget and manualPaused wait in queue
+        assertEquals(listOf(activeOne to false, activeTwo to false), torrent.started)
+        assertTrue(queuedTarget in manager.queuedTaskIds.value)
+
+        torrent.started.clear()
+        torrent.paused.clear()
+        torrent.playbackPriorities.clear()
+        http.playbackPriorities.clear()
+
+        manager.preparePlaybackPriority(queuedTarget, fileIndex = 1, sequential = true)
+
+        // Other active tasks must NOT be paused, and queuedTarget starts immediately with top priority.
+        assertTrue(torrent.paused.isEmpty())
+        assertTrue(http.paused.isEmpty())
+        assertFalse(queuedTarget in manager.queuedTaskIds.value)
+        assertEquals(listOf(queuedTarget to true), torrent.started)
+        assertEquals(listOf(queuedTarget to 1), torrent.boosted)
+        assertEquals(listOf(queuedTarget to true), torrent.playbackPriorities)
+        assertEquals(listOf(queuedTarget to true), http.playbackPriorities)
+        assertEquals(TaskStatus.PAUSED, repo.getTask(manualPaused)!!.status)
+
+        manager.clearPlaybackPriority()
+
+        assertEquals(listOf(queuedTarget to true, null to false), torrent.playbackPriorities)
+        assertEquals(listOf(queuedTarget to true, null to false), http.playbackPriorities)
+        assertEquals(TaskStatus.PAUSED, repo.getTask(manualPaused)!!.status)
+    }
+
+    @Test
+    fun `resolveCompletedLocalFile returns file only when fully downloaded on disk`() = runTest {
+        val completeFile = tempFolder.newFile("complete.mkv").apply { writeBytes(ByteArray(1024)) }
+        val sparseFile = tempFolder.newFile("partial.mkv").apply { writeBytes(ByteArray(1024)) }
+        val hash = "3333333333333333333333333333333333333333"
+        val episodeComplete = TorrentFileEntry(
+            index = 0,
+            path = "ep01.mkv",
+            sizeBytes = 1024L,
+            downloadedBytes = 1024L,
+            selected = true,
+            isVideo = true,
+            playable = true,
+        )
+        val episodePartial = TorrentFileEntry(
+            index = 1,
+            path = "ep02.mkv",
+            sizeBytes = 2048L,
+            downloadedBytes = 512L,
+            selected = true,
+            isVideo = true,
+            playable = true,
+        )
+        val task = DownloadTask(
+            infoHash = hash,
+            title = "Series",
+            magnetUri = "magnet:?xt=urn:btih:$hash",
+            savePath = tempFolder.root.absolutePath,
+            totalBytes = 3072L,
+            downloadedBytes = 1536L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 0,
+            status = TaskStatus.PLAYABLE,
+            providerType = DownloadProviderType.TORRENT,
+            selectedFileIndices = listOf(0, 1),
+            files = listOf(episodeComplete, episodePartial),
+        )
+        val torrent = FakeProvider(DownloadProviderType.TORRENT).apply {
+            mediaFileResolver = { _, idx -> if (idx == 0) completeFile else sparseFile }
+        }
+        val (manager, repo, _) = createManager(torrent = torrent)
+        repo.upsertTask(task)
+
+        assertEquals(completeFile, manager.resolveCompletedLocalFile(task, episodeComplete))
+        assertNull(manager.resolveCompletedLocalFile(task, episodePartial))
+    }
+
+    @Test
+    fun updateTaskCloudMirror_normalizesAndPersistsMirrorUrl() = runTest {
+        val (manager, repo, _) = createManager()
+        val hash = "4444444444444444444444444444444444444444"
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=CloudTest").isSuccess)
+
+        manager.updateTaskCloudMirror(hash, "  https://cdn.example.com/movie.mp4  ")
+        assertEquals("https://cdn.example.com/movie.mp4", repo.getTask(hash)!!.cloudMirrorUrl)
+
+        manager.updateTaskCloudMirror(hash, "ftp://invalid.example.com/a.mp4")
+        assertNull(repo.getTask(hash)!!.cloudMirrorUrl)
     }
 }

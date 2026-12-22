@@ -6,6 +6,7 @@ import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadProvider
 import com.mgp.app.download.DownloadTaskManager
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -15,11 +16,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 
 class LocalStreamServerTest {
@@ -163,6 +166,225 @@ class LocalStreamServerTest {
 
             assertArrayEquals(content.copyOfRange(0, 4096), headBytes)
             assertArrayEquals(content.copyOfRange(tailStart, content.size), tailBytes)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun streamContentProvider_parsesValidAndRejectsMalformedSegments() {
+        val parsed = StreamContentProvider.parseStreamSegments(
+            listOf("stream", "tok123", "DEADBEEF", "1", "4k688.com%40SNOS-535.mp4"),
+        )
+        assertEquals(
+            StreamContentProvider.ParsedStreamUri(
+                token = "tok123",
+                infoHash = "deadbeef",
+                fileIndex = 1,
+                fileName = "4k688.com@SNOS-535.mp4",
+            ),
+            parsed,
+        )
+
+        assertNull(StreamContentProvider.parseStreamSegments(listOf("other", "tok", "abc", "0")))
+        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "", "abc", "0")))
+        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "tok", "abc", "notAnInt")))
+        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "tok", "abc")))
+    }
+
+    @Test
+    fun streamServer_usesRemoteCloudMirrorRangeWhenLocalRangeNotReady() = runBlocking {
+        val hash = "cafebabecafebabecafebabecafebabecafebabe"
+        val remotePayload = ByteArray(128 * 1024) { (it * 7 % 251).toByte() }
+        val mockMirror = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        mockMirror.createContext("/movie.mp4") { ex ->
+            val range = ex.requestHeaders.getFirst("Range")
+            val parsed = LocalStreamServer.parseRangeHeader(range, remotePayload.size.toLong())
+            val start = parsed.first.toInt()
+            val end = parsed.second.toInt()
+            val slice = remotePayload.copyOfRange(start, end + 1)
+            ex.responseHeaders.add("Content-Type", "video/mp4")
+            ex.responseHeaders.add("Accept-Ranges", "bytes")
+            ex.responseHeaders.add("Content-Range", "bytes $start-$end/${remotePayload.size}")
+            ex.sendResponseHeaders(206, slice.size.toLong())
+            ex.responseBody.use { it.write(slice) }
+        }
+        mockMirror.start()
+
+        val mirrorUrl = "http://127.0.0.1:${mockMirror.address.port}/movie.mp4"
+        val emptyLocalFile = File(tempFolder.root, "sparse.mp4")
+        val task = DownloadTask(
+            infoHash = hash,
+            title = "movie.mp4",
+            magnetUri = "magnet:?xt=urn:btih:$hash",
+            savePath = tempFolder.root.absolutePath,
+            totalBytes = remotePayload.size.toLong(),
+            downloadedBytes = 0L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 1,
+            status = TaskStatus.DOWNLOADING,
+            providerType = DownloadProviderType.TORRENT,
+            selectedFileIndices = listOf(0),
+            primaryMediaFile = "movie.mp4",
+            cloudMirrorUrl = mirrorUrl,
+        )
+
+        val repo = object : TaskRepository {
+            private val flow = MutableStateFlow(listOf(task))
+            override fun observeTasks(): Flow<List<DownloadTask>> = flow
+            override suspend fun getTask(infoHash: String): DownloadTask? = if (infoHash == hash) task else null
+            override suspend fun getAllTasks(): List<DownloadTask> = listOf(task)
+            override suspend fun upsertTask(task: DownloadTask) {}
+            override suspend fun deleteTask(infoHash: String) {}
+        }
+
+        val provider = object : DownloadProvider {
+            override val providerType = DownloadProviderType.TORRENT
+            override fun canHandle(uri: String) = true
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {}
+            override suspend fun pause(taskId: String) {}
+            override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
+            override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
+            override fun resolveMediaFile(task: DownloadTask, fileIndex: Int) = emptyLocalFile
+            override fun getFileSize(task: DownloadTask, fileIndex: Int) = remotePayload.size.toLong()
+            override fun isFilePlayable(task: DownloadTask, fileIndex: Int) = true
+            override fun isRangeLocallyReady(task: DownloadTask, fileIndex: Int, startByte: Long, length: Int) = false
+            override fun ensureRangeAvailable(
+                task: DownloadTask,
+                fileIndex: Int,
+                startByte: Long,
+                length: Int,
+                isCancelled: () -> Boolean,
+                timeoutMs: Long,
+            ) = false
+            override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+        }
+
+        val taskManager = DownloadTaskManager(
+            taskRepository = repo,
+            torrentProvider = provider,
+            httpProvider = object : DownloadProvider by provider {
+                override val providerType = DownloadProviderType.HTTP
+            },
+            downloadDirResolver = { tempFolder.root },
+        )
+
+        val client = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val server = LocalStreamServer(taskManager, client)
+        try {
+            server.ensureStarted()
+            val streamUrl = server.buildStreamUrl(hash, 0, "movie.mp4")
+            val seekOffset = 64 * 1024
+            val seekEnd = seekOffset + 8192 - 1
+            client.newCall(
+                Request.Builder().url(streamUrl).header("Range", "bytes=$seekOffset-$seekEnd").build(),
+            ).execute().use { res ->
+                assertEquals(206, res.code)
+                assertEquals("bytes $seekOffset-$seekEnd/${remotePayload.size}", res.header("Content-Range"))
+                assertArrayEquals(remotePayload.copyOfRange(seekOffset, seekEnd + 1), res.body.bytes())
+            }
+        } finally {
+            server.stop()
+            mockMirror.stop(0)
+        }
+    }
+
+    @Test
+    fun streamServer_usesDirectRangeReadWhenProviderSupportsResponsiveReader() = runBlocking {
+        val hash = "0102030405060708090a0b0c0d0e0f1011121314"
+        val fullData = ByteArray(96 * 1024) { (it * 3 % 251).toByte() }
+        val dummyFile = File(tempFolder.root, "not_on_disk.mp4")
+
+        val task = DownloadTask(
+            infoHash = hash,
+            title = "not_on_disk.mp4",
+            magnetUri = "magnet:?xt=urn:btih:$hash",
+            savePath = tempFolder.root.absolutePath,
+            totalBytes = fullData.size.toLong(),
+            downloadedBytes = 0L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 2,
+            status = TaskStatus.DOWNLOADING,
+            providerType = DownloadProviderType.TORRENT,
+            selectedFileIndices = listOf(0),
+            primaryMediaFile = "not_on_disk.mp4",
+        )
+
+        val repo = object : TaskRepository {
+            private val flow = MutableStateFlow(listOf(task))
+            override fun observeTasks(): Flow<List<DownloadTask>> = flow
+            override suspend fun getTask(infoHash: String): DownloadTask? = if (infoHash == hash) task else null
+            override suspend fun getAllTasks(): List<DownloadTask> = listOf(task)
+            override suspend fun upsertTask(task: DownloadTask) {}
+            override suspend fun deleteTask(infoHash: String) {}
+        }
+
+        val provider = object : DownloadProvider {
+            override val providerType = DownloadProviderType.TORRENT
+            override fun canHandle(uri: String) = true
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {}
+            override suspend fun pause(taskId: String) {}
+            override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
+            override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
+            override fun resolveMediaFile(task: DownloadTask, fileIndex: Int) = dummyFile
+            override fun getFileSize(task: DownloadTask, fileIndex: Int) = fullData.size.toLong()
+            override fun isFilePlayable(task: DownloadTask, fileIndex: Int) = true
+            override fun supportsDirectRangeRead() = true
+            override fun readRange(
+                task: DownloadTask,
+                fileIndex: Int,
+                startByte: Long,
+                length: Int,
+                isCancelled: () -> Boolean,
+                timeoutMs: Long,
+            ): ByteArray {
+                // Return smaller 16 KB sub-piece slice on each call to verify streaming loop
+                val s = startByte.toInt()
+                val e = minOf(fullData.size, s + minOf(length, 16 * 1024))
+                return fullData.copyOfRange(s, e)
+            }
+            override fun ensureRangeAvailable(
+                task: DownloadTask,
+                fileIndex: Int,
+                startByte: Long,
+                length: Int,
+                isCancelled: () -> Boolean,
+                timeoutMs: Long,
+            ) = false
+            override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+        }
+
+        val taskManager = DownloadTaskManager(
+            taskRepository = repo,
+            torrentProvider = provider,
+            httpProvider = object : DownloadProvider by provider {
+                override val providerType = DownloadProviderType.HTTP
+            },
+            downloadDirResolver = { tempFolder.root },
+        )
+
+        val server = LocalStreamServer(taskManager)
+        try {
+            server.ensureStarted()
+            val streamUrl = server.buildStreamUrl(hash, 0, "not_on_disk.mp4")
+            val client = OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .build()
+            val seekStart = 32 * 1024
+            val seekEnd = seekStart + 40 * 1024 - 1
+            client.newCall(
+                Request.Builder().url(streamUrl).header("Range", "bytes=$seekStart-$seekEnd").build(),
+            ).execute().use { res ->
+                assertEquals(206, res.code)
+                assertEquals("bytes $seekStart-$seekEnd/${fullData.size}", res.header("Content-Range"))
+                assertArrayEquals(fullData.copyOfRange(seekStart, seekEnd + 1), res.body.bytes())
+            }
         } finally {
             server.stop()
         }

@@ -1,12 +1,16 @@
 package com.mgp.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -14,17 +18,33 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,18 +56,26 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -312,4 +340,198 @@ fun RowScope.LiquidBottomTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content,
     )
+}
+
+data class LiquidMenuItem(
+    val label: String,
+    val icon: ImageVector? = null,
+    val selected: Boolean = false,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+data class LiquidMenuRequest(
+    val anchorBoundsInRoot: Rect,
+    val items: List<LiquidMenuItem>,
+    val alignEnd: Boolean = false,
+)
+
+@Stable
+class LiquidMenuController {
+    var activeRequest by mutableStateOf<LiquidMenuRequest?>(null)
+        private set
+
+    fun show(
+        anchorBoundsInRoot: Rect,
+        items: List<LiquidMenuItem>,
+        alignEnd: Boolean = false,
+    ) {
+        activeRequest = LiquidMenuRequest(
+            anchorBoundsInRoot = anchorBoundsInRoot,
+            items = items,
+            alignEnd = alignEnd,
+        )
+    }
+
+    fun dismiss() {
+        activeRequest = null
+    }
+}
+
+val LocalLiquidMenuController = staticCompositionLocalOf<LiquidMenuController?> { null }
+
+/**
+ * In-window Liquid Glass dropdown menu overlay powered by Kyant0/AndroidLiquidGlass (`drawBackdrop`),
+ * rendered as a sibling above the root `layerBackdrop` so it samples accurate global coordinates
+ * without separate Android `Popup` window coordinate bugs.
+ */
+@Composable
+fun LiquidMenuOverlay(
+    controller: LiquidMenuController,
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+) {
+    val request = controller.activeRequest ?: return
+    val isLightTheme = !isSystemInDarkTheme()
+    val density = LocalDensity.current
+
+    BackHandler { controller.dismiss() }
+
+    var menuSize by remember(request) { mutableStateOf(IntSize.Zero) }
+    var visible by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(request) { visible = true }
+
+    val animProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 580f),
+        label = "liquid_menu_scale",
+    )
+    val animAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "liquid_menu_alpha",
+    )
+
+    val menuShape = RoundedCornerShape(20.dp)
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (isLightTheme) 0.78f else 0.72f,
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(request) {
+                detectTapGestures { controller.dismiss() }
+            },
+    ) {
+        val maxWidthPx = constraints.maxWidth
+        val maxHeightPx = constraints.maxHeight
+        val marginPx = with(density) { 16.dp.roundToPx() }
+        val gapPx = with(density) { 6.dp.roundToPx() }
+        val bottomGuardPx = with(density) { 96.dp.roundToPx() }
+
+        val anchor = request.anchorBoundsInRoot
+        val desiredX = if (request.alignEnd) {
+            anchor.right.roundToInt() - menuSize.width
+        } else {
+            anchor.left.roundToInt()
+        }
+        val maxX = (maxWidthPx - menuSize.width - marginPx).coerceAtLeast(marginPx)
+        val clampedX = desiredX.coerceIn(marginPx, maxX)
+
+        val spaceBelow = maxHeightPx - bottomGuardPx - anchor.bottom.roundToInt() - gapPx
+        val desiredY = if (menuSize.height > 0 && spaceBelow < menuSize.height && anchor.top > menuSize.height + gapPx) {
+            anchor.top.roundToInt() - menuSize.height - gapPx
+        } else {
+            anchor.bottom.roundToInt() + gapPx
+        }
+        val maxY = (maxHeightPx - menuSize.height - marginPx).coerceAtLeast(marginPx)
+        val clampedY = desiredY.coerceIn(marginPx, maxY)
+        val maxMenuHeight = with(density) { (maxHeightPx - bottomGuardPx - marginPx).coerceAtLeast(160).toDp() }
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(clampedX, clampedY) }
+                .onSizeChanged { menuSize = it }
+                .width(IntrinsicSize.Max)
+                .widthIn(min = 148.dp, max = 232.dp)
+                .graphicsLayer {
+                    val s = lerp(0.92f, 1f, animProgress)
+                    scaleX = s
+                    scaleY = s
+                    alpha = animAlpha
+                }
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { menuShape },
+                    effects = {
+                        vibrancy()
+                        blur(14f.dp.toPx())
+                        lens(16f.dp.toPx(), 24f.dp.toPx())
+                    },
+                    highlight = { Highlight.Default.copy(alpha = if (isLightTheme) 0.72f else 0.55f) },
+                    shadow = { Shadow(alpha = if (isLightTheme) 0.16f else 0.30f) },
+                    onDrawSurface = { drawRect(surfaceColor) },
+                )
+                .clip(menuShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { /* consume taps inside menu background */ }
+                },
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = maxMenuHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+            ) {
+                request.items.forEach { item ->
+                    val fgColor = when {
+                        item.isDestructive -> MaterialTheme.colorScheme.error
+                        item.selected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .clickable {
+                                controller.dismiss()
+                                item.onClick()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.icon != null) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = fgColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = fgColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (item.selected) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -20,6 +20,8 @@ import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
+import com.mgp.app.intent.IncomingIntentParser
+import com.mgp.app.intent.PendingExternalInput
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.ui.navigation.MgpAppShell
 import com.mgp.app.ui.theme.MgpTheme
@@ -30,7 +32,7 @@ class MainActivity : ComponentActivity() {
 
     private val settingsRepository: SettingsRepository by inject()
     private val taskRepository: TaskRepository by inject()
-    private var pendingMagnetUri by mutableStateOf<String?>(null)
+    private var pendingExternalInput by mutableStateOf<PendingExternalInput?>(null)
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -39,7 +41,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureMagnetIntent(intent)
+        if (savedInstanceState == null) {
+            captureExternalIntent(intent)
+        }
         maybeRequestNotificationsPermission()
         resumeActiveTasksOnLaunch()
 
@@ -52,8 +56,8 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = settings.dynamicColorEnabled,
             ) {
                 MgpAppShell(
-                    pendingMagnetUri = pendingMagnetUri,
-                    onConsumePendingMagnet = { pendingMagnetUri = null },
+                    pendingExternalInput = pendingExternalInput,
+                    onConsumePendingExternalInput = { pendingExternalInput = null },
                 )
             }
         }
@@ -61,13 +65,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        captureMagnetIntent(intent)
+        setIntent(intent)
+        captureExternalIntent(intent)
     }
 
-    private fun captureMagnetIntent(intent: Intent?) {
-        val data = intent?.dataString?.trim()
-        if (!data.isNullOrBlank() && data.startsWith("magnet:", ignoreCase = true)) {
-            pendingMagnetUri = data
+    private fun captureExternalIntent(intent: Intent?) {
+        val parsed = IncomingIntentParser.fromIntent(intent)
+        if (parsed != null) {
+            pendingExternalInput = parsed
         }
     }
 

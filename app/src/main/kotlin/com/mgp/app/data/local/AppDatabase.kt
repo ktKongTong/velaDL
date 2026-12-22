@@ -7,6 +7,7 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
+import androidx.room3.migration.Migration
 import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -36,6 +37,7 @@ data class DownloadTaskEntity(
     val primaryMediaFile: String?,
     val filesJson: String = "[]",
     val streamingFileIndex: Int? = null,
+    val cloudMirrorUrl: String? = null,
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
 )
@@ -64,6 +66,7 @@ fun DownloadTaskEntity.toDomain(): DownloadTask {
         primaryMediaFile = primaryMediaFile,
         files = parsedFiles,
         streamingFileIndex = streamingFileIndex,
+        cloudMirrorUrl = cloudMirrorUrl,
         errorMessage = errorMessage,
         createdAtEpochMs = createdAtEpochMs,
     )
@@ -85,6 +88,7 @@ fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
     primaryMediaFile = primaryMediaFile,
     filesJson = dbJson.encodeToString(files),
     streamingFileIndex = streamingFileIndex,
+    cloudMirrorUrl = cloudMirrorUrl,
     errorMessage = errorMessage,
     createdAtEpochMs = createdAtEpochMs,
 )
@@ -109,9 +113,17 @@ interface DownloadTaskDao {
 
 @Database(
     entities = [DownloadTaskEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadTaskDao(): DownloadTaskDao
+
+    companion object {
+        val MIGRATION_3_4 = Migration(3, 4) { connection ->
+            connection.prepare("ALTER TABLE download_tasks ADD COLUMN cloudMirrorUrl TEXT").use { stmt ->
+                stmt.step()
+            }
+        }
+    }
 }

@@ -5,10 +5,16 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mgp.app.domain.model.AppSettings
+import com.mgp.app.domain.model.DownloadStorageMode
+import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.domain.model.TorrentEngineType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -21,10 +27,29 @@ class SettingsDataStore(
 ) {
     private object Keys {
         val dynamicColor = booleanPreferencesKey("dynamic_color")
+        val storageMode = stringPreferencesKey("download_storage_mode")
+        val torrentEngine = stringPreferencesKey("torrent_engine")
         val sequentialStreaming = booleanPreferencesKey("sequential_streaming")
+        val streamingStrategy = stringPreferencesKey("streaming_strategy")
+        val webSeedEnabled = booleanPreferencesKey("web_seed_enabled")
+        val cloudSeedBaseUrl = stringPreferencesKey("cloud_seed_base_url")
+        val maxConcurrentDownloads = intPreferencesKey("max_concurrent_downloads")
+        val maxConnections = intPreferencesKey("max_connections")
+        val downloadLimitKbps = intPreferencesKey("download_limit_kbps")
+        val uploadLimitKbps = intPreferencesKey("upload_limit_kbps")
+        val preferTcpSpeed = booleanPreferencesKey("prefer_tcp_speed")
+        val enableUtp = booleanPreferencesKey("enable_utp")
+        val forceEncryption = booleanPreferencesKey("force_encryption")
+        val ipv6Mode = stringPreferencesKey("ipv6_mode")
         val preferredPlayer = stringPreferencesKey("preferred_player")
         val searchHistoryJson = stringPreferencesKey("search_history_json")
         val sourcesJson = stringPreferencesKey("sources_json")
+        val dhtEnabled = booleanPreferencesKey("dht_enabled")
+        val dhtBootstrapNodes = stringPreferencesKey("dht_bootstrap_nodes")
+        val trackerListUrl = stringPreferencesKey("tracker_list_url")
+        val syncedTrackersJson = stringPreferencesKey("synced_trackers_json")
+        val trackerListUpdatedAt = longPreferencesKey("tracker_list_updated_at")
+        val customTrackersJson = stringPreferencesKey("custom_trackers_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.mgpDataStore.data.map { prefs ->
@@ -50,10 +75,54 @@ class SettingsDataStore(
             missingDefaults + migrated
         }
 
+        val syncedTrackers = prefs[Keys.syncedTrackersJson]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        }.orEmpty()
+        val customTrackers = prefs[Keys.customTrackersJson]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        }.orEmpty()
+
+        val resolvedStorageMode = prefs[Keys.storageMode]
+            ?.let { raw -> runCatching { DownloadStorageMode.valueOf(raw) }.getOrNull() }
+            ?: DownloadStorageMode.PRIVATE
+
         AppSettings(
+            downloadSubDir = if (resolvedStorageMode == DownloadStorageMode.PUBLIC_DOWNLOAD) {
+                "Download/mgp"
+            } else {
+                "files/downloads"
+            },
+            storageMode = resolvedStorageMode,
             dynamicColorEnabled = prefs[Keys.dynamicColor] ?: true,
-            sequentialStreaming = prefs[Keys.sequentialStreaming] ?: true,
+            torrentEngine = prefs[Keys.torrentEngine]
+                ?.let { raw -> runCatching { TorrentEngineType.valueOf(raw) }.getOrNull() }
+                ?: TorrentEngineType.LIBTORRENT,
+            sequentialStreaming = prefs[Keys.sequentialStreaming] ?: false,
+            streamingStrategy = prefs[Keys.streamingStrategy]
+                ?.let { raw -> runCatching { StreamingStrategy.valueOf(raw) }.getOrNull() }
+                ?: StreamingStrategy.FAST_SUBPIECE,
+            webSeedEnabled = prefs[Keys.webSeedEnabled] ?: true,
+            cloudSeedBaseUrl = prefs[Keys.cloudSeedBaseUrl] ?: "",
+            maxConcurrentDownloads = (prefs[Keys.maxConcurrentDownloads]
+                ?: AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+                .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS),
+            maxConnections = (prefs[Keys.maxConnections] ?: AppSettings.DEFAULT_MAX_CONNECTIONS)
+                .coerceIn(50, 2000),
+            downloadLimitKbps = (prefs[Keys.downloadLimitKbps] ?: 0).coerceAtLeast(0),
+            uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: 0).coerceAtLeast(0),
+            preferTcpSpeed = prefs[Keys.preferTcpSpeed] ?: true,
+            enableUtp = prefs[Keys.enableUtp] ?: false,
+            forceEncryption = prefs[Keys.forceEncryption] ?: false,
+            ipv6Mode = prefs[Keys.ipv6Mode]
+                ?.let { raw -> runCatching { Ipv6Mode.valueOf(raw) }.getOrNull() }
+                ?: Ipv6Mode.AUTO,
             preferredPlayerPackage = prefs[Keys.preferredPlayer] ?: "",
+            dhtEnabled = prefs[Keys.dhtEnabled] ?: true,
+            dhtBootstrapNodes = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
+            trackerListUrl = prefs[Keys.trackerListUrl] ?: AppSettings.DEFAULT_TRACKER_LIST_URL,
+            syncedTrackers = syncedTrackers,
+            trackerListUpdatedAtMs = prefs[Keys.trackerListUpdatedAt] ?: 0L,
+            customTrackers = customTrackers,
             searchHistory = history,
             sources = sources,
         )
@@ -63,8 +132,77 @@ class SettingsDataStore(
         context.mgpDataStore.edit { it[Keys.dynamicColor] = enabled }
     }
 
+    suspend fun setStorageMode(mode: DownloadStorageMode) {
+        context.mgpDataStore.edit { it[Keys.storageMode] = mode.name }
+    }
+
+    suspend fun setTorrentEngine(engine: TorrentEngineType) {
+        context.mgpDataStore.edit { it[Keys.torrentEngine] = engine.name }
+    }
+
     suspend fun setSequentialStreaming(enabled: Boolean) {
         context.mgpDataStore.edit { it[Keys.sequentialStreaming] = enabled }
+    }
+
+    suspend fun setStreamingStrategy(strategy: StreamingStrategy) {
+        context.mgpDataStore.edit { it[Keys.streamingStrategy] = strategy.name }
+    }
+
+    suspend fun setWebSeedEnabled(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.webSeedEnabled] = enabled }
+    }
+
+    suspend fun setCloudSeedBaseUrl(url: String) {
+        context.mgpDataStore.edit { it[Keys.cloudSeedBaseUrl] = url.trim() }
+    }
+
+    suspend fun setMaxConcurrentDownloads(count: Int) {
+        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS)
+        context.mgpDataStore.edit { it[Keys.maxConcurrentDownloads] = clamped }
+    }
+
+    suspend fun setMaxConnections(connections: Int) {
+        val clamped = connections.coerceIn(50, 2000)
+        context.mgpDataStore.edit { it[Keys.maxConnections] = clamped }
+    }
+
+    suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.downloadLimitKbps] = downloadKbps.coerceAtLeast(0)
+            prefs[Keys.uploadLimitKbps] = uploadKbps.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setPreferTcpSpeed(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.preferTcpSpeed] = enabled }
+    }
+
+    suspend fun setEnableUtp(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.enableUtp] = enabled }
+    }
+
+    suspend fun setForceEncryption(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.forceEncryption] = enabled }
+    }
+
+    suspend fun setIpv6Mode(mode: Ipv6Mode) {
+        context.mgpDataStore.edit { it[Keys.ipv6Mode] = mode.name }
+    }
+
+    suspend fun resetDownloadParameters() {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.maxConcurrentDownloads] = AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS
+            prefs[Keys.maxConnections] = AppSettings.DEFAULT_MAX_CONNECTIONS
+            prefs[Keys.downloadLimitKbps] = 0
+            prefs[Keys.uploadLimitKbps] = 0
+            prefs[Keys.sequentialStreaming] = false
+            prefs[Keys.streamingStrategy] = StreamingStrategy.FAST_SUBPIECE.name
+            prefs[Keys.webSeedEnabled] = true
+            prefs[Keys.preferTcpSpeed] = true
+            prefs[Keys.enableUtp] = false
+            prefs[Keys.forceEncryption] = false
+            prefs[Keys.ipv6Mode] = Ipv6Mode.AUTO.name
+        }
     }
 
     suspend fun setPreferredPlayerPackage(packageName: String) {
@@ -84,9 +222,47 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun removeSearchHistory(query: String) {
+        context.mgpDataStore.edit { prefs ->
+            val current = prefs[Keys.searchHistoryJson]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty()
+            val updated = current.filterNot { it.equals(query, ignoreCase = true) }
+            prefs[Keys.searchHistoryJson] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.searchHistoryJson] = "[]"
+        }
+    }
+
     suspend fun saveSources(sources: List<SearchSource>) {
         context.mgpDataStore.edit { prefs ->
             prefs[Keys.sourcesJson] = json.encodeToString(sources)
+        }
+    }
+
+    suspend fun setDhtEnabled(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.dhtEnabled] = enabled }
+    }
+
+    suspend fun setDhtBootstrapNodes(nodes: String) {
+        context.mgpDataStore.edit { it[Keys.dhtBootstrapNodes] = nodes.trim() }
+    }
+
+    suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.trackerListUrl] = url.trim()
+            prefs[Keys.syncedTrackersJson] = json.encodeToString(trackers)
+            prefs[Keys.trackerListUpdatedAt] = updatedAtMs
+        }
+    }
+
+    suspend fun saveCustomTrackers(trackers: List<String>) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.customTrackersJson] = json.encodeToString(trackers)
         }
     }
 }

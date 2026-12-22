@@ -15,12 +15,16 @@ android {
 
     defaultConfig {
         applicationId = "com.mgp.app"
-        minSdk = 31
+        minSdk = 29
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -85,11 +89,10 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
 
+    implementation(files("libs/anacrolix_torrent.aar"))
+
     implementation(libs.libtorrent4j)
     implementation(libs.libtorrent4j.android.arm64)
-    implementation(libs.libtorrent4j.android.arm)
-    implementation(libs.libtorrent4j.android.x8664)
-    implementation(libs.libtorrent4j.android.x86)
 
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)

@@ -1,5 +1,6 @@
 package com.mgp.app.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -114,9 +115,10 @@ fun MgpTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
-        dynamicColor && darkTheme -> dynamicDarkColorScheme(context)
-        dynamicColor && !darkTheme -> dynamicLightColorScheme(context)
+        useDynamic && darkTheme -> dynamicDarkColorScheme(context)
+        useDynamic && !darkTheme -> dynamicLightColorScheme(context)
         darkTheme -> FallbackDarkColorScheme
         else -> FallbackLightColorScheme
     }

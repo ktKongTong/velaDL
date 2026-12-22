@@ -91,6 +91,7 @@ data class DownloadTask(
     val primaryMediaFile: String? = null,
     val files: List<TorrentFileEntry> = emptyList(),
     val streamingFileIndex: Int? = null,
+    val cloudMirrorUrl: String? = null,
     val errorMessage: String? = null,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 ) {
@@ -104,15 +105,102 @@ data class DownloadTask(
             files.any { it.isVideo && it.playable }
 }
 
+@Serializable
+enum class DownloadStorageMode(val label: String, val description: String) {
+    PRIVATE("应用纯私有目录（推荐）", "写入 files/downloads，免 FUSE 转发提速，无需存储权限"),
+    PUBLIC_DOWNLOAD("公共 Download/mgp", "写入系统公共 Download/mgp，方便文件管理器查看（需存储权限）"),
+}
+
+@Serializable
+enum class Ipv6Mode(val label: String, val description: String) {
+    AUTO("智能双栈（推荐）", "仅在检测到可用公网 IPv6 与路由时启用，屏蔽 ULA 与纯 IPv4 VPN 假双栈"),
+    DUAL_STACK("强制双栈", "同时监听 IPv4 与 IPv6（0.0.0.0 + [::]）"),
+    IPV4_ONLY("仅 IPv4", "关闭 IPv6 监听与 DHT，跨境 IPv6 丢包严重时更稳"),
+    IPV6_ONLY("仅 IPv6", "仅使用 IPv6 监听与连接"),
+}
+
+@Serializable
+enum class TorrentEngineType(val label: String, val description: String) {
+    LIBTORRENT(
+        "libtorrent4j（默认 C++ 引擎）",
+        "支持 16 KB 块级直出与 DHT 路由缓存，综合兼容性与稳定性最佳",
+    ),
+    ANACROLIX(
+        "anacrolix/torrent（Go 流式引擎）",
+        "原生 Responsive Reader 块级拉取与请求窃取，优先响应播放 Seek 偏移（实验）",
+    ),
+}
+
+@Serializable
+enum class StreamingStrategy(val label: String, val description: String) {
+    FAST_SUBPIECE(
+        "极速块级直出（推荐）",
+        "Seek 时按 16 KB 连续落盘块即时放行，无需等待整片 SHA-1 校验完成",
+    ),
+    STRICT_PIECE(
+        "严格整片校验",
+        "等待完整 BT Piece 通过 SHA-1 校验后再读取，稳定性最高",
+    ),
+}
+
 data class AppSettings(
-    val downloadSubDir: String = "Download/mgp",
+    val downloadSubDir: String = "files/downloads",
+    val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
     val dynamicColorEnabled: Boolean = true,
     val preferredPlayerPackage: String = "",
-    val sequentialStreaming: Boolean = true,
+    val torrentEngine: TorrentEngineType = TorrentEngineType.LIBTORRENT,
+    val sequentialStreaming: Boolean = false,
+    val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
+    val webSeedEnabled: Boolean = true,
+    val cloudSeedBaseUrl: String = "",
+    val maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+    val maxConnections: Int = DEFAULT_MAX_CONNECTIONS,
+    val downloadLimitKbps: Int = 0,
+    val uploadLimitKbps: Int = 0,
+    val preferTcpSpeed: Boolean = true,
+    val enableUtp: Boolean = false,
+    val forceEncryption: Boolean = false,
+    val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
+    val dhtEnabled: Boolean = true,
+    val dhtBootstrapNodes: String = DEFAULT_DHT_BOOTSTRAP_NODES,
+    val trackerListUrl: String = DEFAULT_TRACKER_LIST_URL,
+    val syncedTrackers: List<String> = emptyList(),
+    val trackerListUpdatedAtMs: Long = 0L,
+    val customTrackers: List<String> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val sources: List<SearchSource> = defaultSources(),
 ) {
+    val effectiveTrackers: List<String>
+        get() = (customTrackers + syncedTrackers)
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+
     companion object {
+        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 3
+        const val MIN_CONCURRENT_DOWNLOADS = 1
+        const val MAX_CONCURRENT_DOWNLOADS = 8
+        const val DEFAULT_MAX_CONNECTIONS = 500
+        const val DEFAULT_IPV6_DHT_BOOTSTRAP_NODE = "router.silotis.us:6881"
+        const val DEFAULT_DHT_BOOTSTRAP_NODES =
+            "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.silotis.us:6881"
+        const val DEFAULT_TRACKER_LIST_URL = "https://cf.trackerslist.com/best.txt"
+        val DEFAULT_FALLBACK_TRACKERS: List<String> = listOf(
+            "udp://tracker.opentrackr.org:1337/announce",
+            "http://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://exodus.desync.com:6969/announce",
+            "udp://tracker.openbittorrent.com:6969/announce",
+            "http://tracker.openbittorrent.com:80/announce",
+            "udp://open.demonii.com:1337/announce",
+            "https://tr.nyacat.pw:443/announce",
+            "https://1337.abcvg.info:443/announce",
+            "https://tracker.bt4g.com:443/announce",
+            "http://nyaa.tracker.wf:7777/announce",
+        )
         fun defaultSources(): List<SearchSource> = listOf(
             SearchSource(
                 id = "knaben",
@@ -228,3 +316,25 @@ fun sha256Hex(input: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
     return digest.joinToString("") { "%02x".format(it) }.take(40)
 }
+
+fun isValidTrackerUrl(raw: String): Boolean {
+    val trimmed = raw.trim().lowercase(Locale.US)
+    return (trimmed.startsWith("udp://") ||
+        trimmed.startsWith("https://") ||
+        trimmed.startsWith("http://") ||
+        trimmed.startsWith("wss://") ||
+        trimmed.startsWith("ws://")) &&
+        trimmed.length > 8
+}
+
+fun parseTrackerLines(raw: String): List<String> =
+    raw.lineSequence()
+        .flatMap { it.split(',').asSequence() }
+        .map { it.trim() }
+        .filter { line ->
+            line.isNotEmpty() &&
+                !line.startsWith("#") &&
+                isValidTrackerUrl(line)
+        }
+        .distinct()
+        .toList()

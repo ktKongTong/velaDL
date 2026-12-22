@@ -14,25 +14,32 @@ import androidx.lifecycle.lifecycleScope
 import com.mgp.app.MainActivity
 import com.mgp.app.R
 import com.mgp.app.domain.model.TaskStatus
+import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.server.LocalStreamServer
-import com.mgp.app.torrent.TorrentEngineManager
+import com.mgp.app.torrent.TorrentEngineRouter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.koin.android.ext.android.inject
 
 class TorrentForegroundService : LifecycleService() {
 
-    private val torrentEngineManager: TorrentEngineManager by inject()
+    private val torrentEngineManager: TorrentEngineRouter by inject()
     private val downloadTaskManager: DownloadTaskManager by inject()
     private val localStreamServer: LocalStreamServer by inject()
     private val taskRepository: TaskRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
+    private val okHttpClient: OkHttpClient by inject()
 
     private var syncJob: Job? = null
     private var lastNotificationText: String? = null
@@ -63,8 +70,33 @@ class TorrentForegroundService : LifecycleService() {
 
         if (syncJob == null) {
             syncJob = lifecycleScope.launch {
-                val sequential = settingsRepository.settings.first().sequentialStreaming
-                downloadTaskManager.restoreSavedTasks(sequential)
+                val currentSettings = settingsRepository.settings.first()
+                torrentEngineManager.switchEngine(currentSettings.torrentEngine)
+                downloadTaskManager.updateStorageMode(currentSettings.storageMode)
+                torrentEngineManager.updateStorageMode(currentSettings.storageMode)
+                downloadTaskManager.updateMaxConcurrentDownloads(currentSettings.maxConcurrentDownloads)
+                torrentEngineManager.updateNetworkConfig(
+                    dhtEnabled = currentSettings.dhtEnabled,
+                    dhtBootstrapNodes = currentSettings.dhtBootstrapNodes,
+                    extraTrackers = currentSettings.effectiveTrackers,
+                    maxConnections = currentSettings.maxConnections,
+                    downloadLimitKbps = currentSettings.downloadLimitKbps,
+                    uploadLimitKbps = currentSettings.uploadLimitKbps,
+                    preferTcpSpeed = currentSettings.preferTcpSpeed,
+                    enableUtp = currentSettings.enableUtp,
+                    forceEncryption = currentSettings.forceEncryption,
+                    ipv6Mode = currentSettings.ipv6Mode,
+                    streamingStrategy = currentSettings.streamingStrategy,
+                    webSeedEnabled = currentSettings.webSeedEnabled,
+                    cloudSeedBaseUrl = currentSettings.cloudSeedBaseUrl,
+                )
+                if (currentSettings.syncedTrackers.isEmpty() &&
+                    currentSettings.trackerListUpdatedAtMs == 0L &&
+                    currentSettings.trackerListUrl.isNotBlank()
+                ) {
+                    launch { autoSyncInitialTrackerList(currentSettings.trackerListUrl) }
+                }
+                downloadTaskManager.restoreSavedTasks(currentSettings.sequentialStreaming)
                 while (isActive) {
                     downloadTaskManager.syncTasksToDatabase()
                     val isIdle = updateNotificationFromState()
@@ -82,6 +114,41 @@ class TorrentForegroundService : LifecycleService() {
             }
         }
         return START_STICKY
+    }
+
+    private suspend fun autoSyncInitialTrackerList(url: String) {
+        val parsed = withTimeoutOrNull(8_000L) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(url.trim())
+                        .header("User-Agent", "mgp/1.0")
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) emptyList() else parseTrackerLines(resp.body.string())
+                    }
+                }.getOrDefault(emptyList())
+            }
+        }.orEmpty()
+        if (parsed.isNotEmpty()) {
+            settingsRepository.saveTrackerList(url.trim(), parsed, System.currentTimeMillis())
+            val latest = settingsRepository.settings.first()
+            torrentEngineManager.updateNetworkConfig(
+                dhtEnabled = latest.dhtEnabled,
+                dhtBootstrapNodes = latest.dhtBootstrapNodes,
+                extraTrackers = latest.effectiveTrackers,
+                maxConnections = latest.maxConnections,
+                downloadLimitKbps = latest.downloadLimitKbps,
+                uploadLimitKbps = latest.uploadLimitKbps,
+                preferTcpSpeed = latest.preferTcpSpeed,
+                enableUtp = latest.enableUtp,
+                forceEncryption = latest.forceEncryption,
+                ipv6Mode = latest.ipv6Mode,
+                streamingStrategy = latest.streamingStrategy,
+                webSeedEnabled = latest.webSeedEnabled,
+                cloudSeedBaseUrl = latest.cloudSeedBaseUrl,
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -153,8 +220,8 @@ class TorrentForegroundService : LifecycleService() {
         const val CHANNEL_ID = "mgp_torrent_service"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STOP_SERVICE = "com.mgp.app.STOP_SERVICE"
-        private const val SYNC_INTERVAL_MS = 2_000L
-        private const val IDLE_STOP_TICKS = 15 // 30s grace period before stopping idle FGS
+        private const val SYNC_INTERVAL_MS = 500L
+        private const val IDLE_STOP_TICKS = 60 // 30s grace period before stopping idle FGS
 
         fun ensureRunning(context: Context) {
             val intent = Intent(context, TorrentForegroundService::class.java)

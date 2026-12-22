@@ -49,7 +49,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,21 +57,45 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mgp.app.data.remote.extractInfoHash
 import com.mgp.app.domain.model.fileKindLabel
 import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.torrent.ParsedTorrentMetadata
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface MagnetSheetState {
     data object Hidden : MagnetSheetState
     data class InputMagnet(val initialText: String = "") : MagnetSheetState
-    data class Loading(val magnetUri: String) : MagnetSheetState
+    data class Loading(val magnetUri: String, val isTorrentFile: Boolean = false) : MagnetSheetState
     data class Error(val magnetUri: String, val message: String) : MagnetSheetState
     data class Ready(
         val metadata: ParsedTorrentMetadata,
         val selectedIndices: Set<Int>,
         val freeSpaceBytes: Long,
+        val videoOnlyFilter: Boolean = false,
+        val isSubmitting: Boolean = false,
     ) : MagnetSheetState
 }
+
+internal fun isValidHttpLink(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("http://", ignoreCase = true) &&
+        !trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        return false
+    }
+    return trimmed.toHttpUrlOrNull() != null
+}
+
+internal fun isValidMagnetLink(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return trimmed.startsWith("magnet:", ignoreCase = true) && extractInfoHash(trimmed) != null
+}
+
+private fun isStillTypingSupportedPrefix(trimmed: String): Boolean =
+    "magnet:".startsWith(trimmed, ignoreCase = true) ||
+        "http://".startsWith(trimmed, ignoreCase = true) ||
+        "https://".startsWith(trimmed, ignoreCase = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,8 +106,8 @@ fun MagnetPickerSheet(
     onPickTorrentFile: () -> Unit,
     onDirectDownloadMagnet: (String) -> Unit,
     onToggleFile: (Int) -> Unit,
-    onSelectVideoOnly: () -> Unit,
-    onSelectAll: () -> Unit,
+    onToggleVideoOnlyFilter: () -> Unit,
+    onSelectIndices: (Collection<Int>) -> Unit,
     onClearAll: () -> Unit,
     onConfirmDownload: (ParsedTorrentMetadata, List<Int>, Boolean) -> Unit,
 ) {
@@ -109,12 +133,17 @@ fun MagnetPickerSheet(
             when (state) {
                 is MagnetSheetState.InputMagnet -> {
                     val context = LocalContext.current
-                    var input by remember(state.initialText) { mutableStateOf(state.initialText) }
+                    var input by rememberSaveable(state.initialText) { mutableStateOf(state.initialText) }
                     val trimmed = input.trim()
-                    val isMagnet = trimmed.startsWith("magnet:", ignoreCase = true)
-                    val isHttp = trimmed.startsWith("https://", ignoreCase = true) ||
-                        trimmed.startsWith("http://", ignoreCase = true)
-                    val hasInvalidInput = trimmed.isNotEmpty() && !isMagnet && !isHttp
+                    val isMagnet = isValidMagnetLink(trimmed)
+                    val isHttp = isValidHttpLink(trimmed)
+                    val looksLikeIncompleteMagnet = trimmed.startsWith("magnet:", ignoreCase = true) &&
+                        !isMagnet &&
+                        trimmed.length > 18
+                    val hasInvalidInput = trimmed.isNotEmpty() &&
+                        !isMagnet &&
+                        !isHttp &&
+                        (!isStillTypingSupportedPrefix(trimmed) || looksLikeIncompleteMagnet)
 
                     fun submitInput() {
                         if (isHttp) onDirectDownloadMagnet(trimmed)
@@ -140,7 +169,15 @@ fun MagnetPickerSheet(
                         maxLines = 3,
                         isError = hasInvalidInput,
                         supportingText = if (hasInvalidInput) {
-                            { Text("请输入以 magnet:、http:// 或 https:// 开头的链接") }
+                            {
+                                Text(
+                                    text = if (trimmed.startsWith("magnet:", ignoreCase = true)) {
+                                        "磁力链接缺少有效的 btih hash"
+                                    } else {
+                                        "请输入以 magnet:、http:// 或 https:// 开头的有效链接"
+                                    },
+                                )
+                            }
                         } else {
                             null
                         },
@@ -174,6 +211,7 @@ fun MagnetPickerSheet(
                         OutlinedButton(
                             onClick = onPickTorrentFile,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -187,6 +225,7 @@ fun MagnetPickerSheet(
                             onClick = ::submitInput,
                             enabled = isMagnet || isHttp,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         ) {
                             Text(if (isHttp) "下载" else "解析", maxLines = 1, softWrap = false)
                         }
@@ -195,7 +234,7 @@ fun MagnetPickerSheet(
 
                 is MagnetSheetState.Loading -> {
                     Text(
-                        text = "正在解析磁力元数据",
+                        text = if (state.isTorrentFile) "正在解析种子文件" else "正在解析磁力元数据",
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -205,7 +244,11 @@ fun MagnetPickerSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
                         Text(
-                            text = "正在从 DHT 与 Tracker 拉取文件列表...",
+                            text = if (state.isTorrentFile) {
+                                "正在读取并校验种子文件列表..."
+                            } else {
+                                "正在从 DHT 与 Tracker 拉取文件列表..."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -214,23 +257,27 @@ fun MagnetPickerSheet(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = onDismiss) {
                             Text("取消", maxLines = 1, softWrap = false)
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = { onDirectDownloadMagnet(state.magnetUri) },
-                            shape = CircleShape,
-                        ) {
-                            Text("跳过预览，直接后台下载", maxLines = 1, softWrap = false)
+                        if (!state.isTorrentFile && state.magnetUri.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            FilledTonalButton(
+                                onClick = { onDirectDownloadMagnet(state.magnetUri) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text("后台下载", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
 
                 is MagnetSheetState.Error -> {
                     Text(
-                        text = "元数据解析未完成",
+                        text = "解析未完成",
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -243,36 +290,43 @@ fun MagnetPickerSheet(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = onDismiss) {
                             Text("关闭", maxLines = 1, softWrap = false)
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = { onParseMagnet(state.magnetUri) },
-                            shape = CircleShape,
-                        ) {
-                            Text("重试解析", maxLines = 1, softWrap = false)
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = { onDirectDownloadMagnet(state.magnetUri) },
-                            shape = CircleShape,
-                        ) {
-                            Text("直接后台下载", maxLines = 1, softWrap = false)
+                        if (state.magnetUri.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { onParseMagnet(state.magnetUri) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text("重试", maxLines = 1, softWrap = false)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { onDirectDownloadMagnet(state.magnetUri) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text("后台下载", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
 
                 is MagnetSheetState.Ready -> {
-                    var videoOnlyFilter by remember { mutableStateOf(false) }
-                    val displayedFiles = remember(state.metadata.files, videoOnlyFilter) {
-                        if (videoOnlyFilter) state.metadata.files.filter { it.isVideo } else state.metadata.files
+                    val displayedFiles = if (state.videoOnlyFilter) {
+                        state.metadata.files.filter { it.isVideo }
+                    } else {
+                        state.metadata.files
                     }
                     val selectedBytes = state.metadata.files
                         .filter { it.index in state.selectedIndices }
                         .sumOf { it.sizeBytes }
-                    val videoCount = state.metadata.files.count { it.index in state.selectedIndices && it.isVideo }
+                    val allDisplayedSelected = displayedFiles.isNotEmpty() &&
+                        displayedFiles.all { it.index in state.selectedIndices }
 
                     Text(
                         text = "解析种子内容",
@@ -287,7 +341,7 @@ fun MagnetPickerSheet(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${state.metadata.files.size} 个文件 · 共 ${formatBytes(state.metadata.totalBytes)} · 已选 $videoCount 个视频",
+                        text = "${state.metadata.files.size} 个文件 · 共 ${formatBytes(state.metadata.totalBytes)} · 已选 ${state.selectedIndices.size} 个",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -296,26 +350,30 @@ fun MagnetPickerSheet(
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
-                            selected = videoOnlyFilter,
-                            onClick = {
-                                videoOnlyFilter = !videoOnlyFilter
-                                if (videoOnlyFilter) onSelectVideoOnly()
-                            },
+                            selected = state.videoOnlyFilter,
+                            onClick = onToggleVideoOnlyFilter,
+                            shape = CircleShape,
                             label = { Text("仅看视频", maxLines = 1, softWrap = false) },
                         )
-                        FilterChip(
-                            selected = state.selectedIndices.size == state.metadata.files.size,
-                            onClick = onSelectAll,
-                            label = { Text("全选", maxLines = 1, softWrap = false) },
-                        )
-                        FilterChip(
-                            selected = state.selectedIndices.isEmpty(),
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = { onSelectIndices(displayedFiles.map { it.index }) },
+                            enabled = displayedFiles.isNotEmpty() && !allDisplayedSelected,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("全选", maxLines = 1, softWrap = false)
+                        }
+                        TextButton(
                             onClick = onClearAll,
-                            label = { Text("取消全选", maxLines = 1, softWrap = false) },
-                        )
+                            enabled = state.selectedIndices.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("清空", maxLines = 1, softWrap = false)
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -337,7 +395,7 @@ fun MagnetPickerSheet(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                TextButton(onClick = { videoOnlyFilter = false }) {
+                                TextButton(onClick = onToggleVideoOnlyFilter) {
                                     Text("显示全部", maxLines = 1, softWrap = false)
                                 }
                             }
@@ -437,7 +495,10 @@ fun MagnetPickerSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onDismiss) {
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
                             Text("取消", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.weight(1f))
@@ -449,10 +510,11 @@ fun MagnetPickerSheet(
                                     true,
                                 )
                             },
-                            enabled = state.selectedIndices.isNotEmpty(),
+                            enabled = state.selectedIndices.isNotEmpty() && !state.isSubmitting,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("边下边播", maxLines = 1, softWrap = false)
                         }
@@ -464,14 +526,15 @@ fun MagnetPickerSheet(
                                     false,
                                 )
                             },
-                            enabled = state.selectedIndices.isNotEmpty(),
+                            enabled = state.selectedIndices.isNotEmpty() && !state.isSubmitting,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                         ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "下载 ${formatBytes(selectedBytes)}",

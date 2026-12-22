@@ -32,6 +32,24 @@ interface DownloadProvider {
 
     fun isFilePlayable(task: DownloadTask, fileIndex: Int): Boolean
 
+    fun isRangeLocallyReady(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+    ): Boolean = false
+
+    fun supportsDirectRangeRead(): Boolean = false
+
+    fun readRange(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+        isCancelled: () -> Boolean,
+        timeoutMs: Long = 30_000L,
+    ): ByteArray? = null
+
     fun ensureRangeAvailable(
         task: DownloadTask,
         fileIndex: Int,
@@ -42,6 +60,8 @@ interface DownloadProvider {
     ): Boolean
 
     fun boostFileForPlayback(task: DownloadTask, fileIndex: Int)
+
+    fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean = false) {}
 
     fun markPaused(taskId: String) {}
 

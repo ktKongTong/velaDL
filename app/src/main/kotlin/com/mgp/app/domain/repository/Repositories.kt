@@ -1,9 +1,13 @@
 package com.mgp.app.domain.repository
 
 import com.mgp.app.domain.model.AppSettings
+import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
+import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.domain.model.TorrentEngineType
 import kotlinx.coroutines.flow.Flow
 
 data class SearchOutcome(
@@ -26,8 +30,27 @@ interface TaskRepository {
 interface SettingsRepository {
     val settings: Flow<AppSettings>
     suspend fun setDynamicColorEnabled(enabled: Boolean)
+    suspend fun setStorageMode(mode: DownloadStorageMode)
+    suspend fun setTorrentEngine(engine: TorrentEngineType)
     suspend fun setSequentialStreaming(enabled: Boolean)
+    suspend fun setStreamingStrategy(strategy: StreamingStrategy)
+    suspend fun setWebSeedEnabled(enabled: Boolean)
+    suspend fun setCloudSeedBaseUrl(url: String)
+    suspend fun setMaxConcurrentDownloads(count: Int)
+    suspend fun setMaxConnections(connections: Int)
+    suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int)
+    suspend fun setPreferTcpSpeed(enabled: Boolean)
+    suspend fun setEnableUtp(enabled: Boolean)
+    suspend fun setForceEncryption(enabled: Boolean)
+    suspend fun setIpv6Mode(mode: Ipv6Mode)
+    suspend fun resetDownloadParameters()
     suspend fun setPreferredPlayerPackage(packageName: String)
     suspend fun addSearchHistory(query: String)
+    suspend fun removeSearchHistory(query: String)
+    suspend fun clearSearchHistory()
     suspend fun saveSources(sources: List<SearchSource>)
+    suspend fun setDhtEnabled(enabled: Boolean)
+    suspend fun setDhtBootstrapNodes(nodes: String)
+    suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long)
+    suspend fun saveCustomTrackers(trackers: List<String>)
 }

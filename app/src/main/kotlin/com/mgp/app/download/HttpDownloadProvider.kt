@@ -1,7 +1,6 @@
 package com.mgp.app.download
 
 import android.content.Context
-import android.os.Environment
 import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -49,6 +48,10 @@ class HttpDownloadProvider internal constructor(
     private val calls = ConcurrentHashMap<String, Call>()
     private val states = ConcurrentHashMap<String, HttpRuntimeState>()
     private val taskLocks = ConcurrentHashMap<String, Any>()
+    @Volatile
+    private var prioritizedTaskId: String? = null
+    @Volatile
+    private var yieldBackgroundBandwidth: Boolean = false
 
     private data class HttpRuntimeState(
         @Volatile var file: File,
@@ -274,6 +277,13 @@ class HttpDownloadProvider internal constructor(
                     } else {
                         TaskStatus.DOWNLOADING
                     }
+
+                    val activePriority = prioritizedTaskId
+                    if (activePriority != null && id != activePriority && yieldBackgroundBandwidth) {
+                        val paceMs = (read.toLong() * 1000L / BACKGROUND_YIELD_BYTES_PER_SEC)
+                            .coerceIn(5L, 250L)
+                        Thread.sleep(paceMs)
+                    }
                 }
 
                 runtime.speedBytes = 0L
@@ -418,6 +428,19 @@ class HttpDownloadProvider internal constructor(
         return len >= PLAYABLE_THRESHOLD_BYTES || (total > 0L && len >= total)
     }
 
+    override fun isRangeLocallyReady(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+    ): Boolean {
+        val file = resolveMediaFile(task, fileIndex) ?: return false
+        val total = getFileSize(task, fileIndex)
+        if (total <= 0L || startByte < 0L || startByte >= total) return false
+        val targetEnd = min(total, startByte + length.toLong().coerceAtLeast(1L))
+        return file.exists() && file.length() >= targetEnd
+    }
+
     override fun ensureRangeAvailable(
         task: DownloadTask,
         fileIndex: Int,
@@ -449,6 +472,11 @@ class HttpDownloadProvider internal constructor(
         // HTTP sequential download already streams from offset 0 forward
     }
 
+    override fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean) {
+        prioritizedTaskId = taskId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        yieldBackgroundBandwidth = yieldBackground
+    }
+
     internal data class ContentRangeSpec(
         val start: Long,
         val end: Long,
@@ -457,17 +485,10 @@ class HttpDownloadProvider internal constructor(
 
     companion object {
         private const val PLAYABLE_THRESHOLD_BYTES = 2L * 1024L * 1024L
+        private const val BACKGROUND_YIELD_BYTES_PER_SEC = 256L * 1024L
 
-        internal fun resolveAndroidDownloadDirectory(context: Context): File {
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val mgpDir = File(downloadsDir, "mgp")
-            if (!mgpDir.exists()) mgpDir.mkdirs()
-            return if (mgpDir.exists() && mgpDir.canWrite()) {
-                mgpDir
-            } else {
-                File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mgp").apply { mkdirs() }
-            }
-        }
+        internal fun resolveAndroidDownloadDirectory(context: Context): File =
+            DownloadTaskManager.resolveAndroidDownloadDirectory(context)
 
         internal fun extractFileNameFromContentDisposition(header: String?): String? {
             if (header.isNullOrBlank()) return null
