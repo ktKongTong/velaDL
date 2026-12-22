@@ -10,13 +10,28 @@ import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import kotlinx.coroutines.flow.Flow
 
+data class SearchPage(
+    val results: List<MagnetResult>,
+    val nextCursor: String? = null,
+)
+
 data class SearchOutcome(
     val results: List<MagnetResult>,
     val errors: List<String> = emptyList(),
-)
+    val nextCursors: Map<String, String> = emptyMap(),
+) {
+    val hasMore: Boolean
+        get() = nextCursors.isNotEmpty()
+}
 
 interface SearchRepository {
     suspend fun search(query: String, sources: List<SearchSource>): Result<SearchOutcome>
+
+    suspend fun searchPage(
+        query: String,
+        sources: List<SearchSource>,
+        cursors: Map<String, String>,
+    ): Result<SearchOutcome> = search(query, sources)
 }
 
 interface TaskRepository {

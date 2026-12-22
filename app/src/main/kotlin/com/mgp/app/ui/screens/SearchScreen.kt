@@ -240,6 +240,15 @@ data class SearchUiState(
     val addedResultIds: Set<String> = emptySet(),
     val existingTaskHashes: Set<String> = emptySet(),
     val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreError: String? = null,
+)
+
+private data class PaginationState(
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val error: String? = null,
 )
 
 class SearchViewModel(
@@ -259,6 +268,7 @@ class SearchViewModel(
     private val hasSearchedFlow = MutableStateFlow(false)
     private val lastQueryFlow = MutableStateFlow("")
     private val resultsFlow = MutableStateFlow<List<MagnetResult>>(emptyList())
+    private val paginationFlow = MutableStateFlow(PaginationState())
     private val parsedTitlesFlow = MutableStateFlow<Map<String, ParsedReleaseTitle>>(emptyMap())
     private val resolvedMediaFlow = MutableStateFlow<Map<String, MediaInfo>>(emptyMap())
     private val activeMediaFilterFlow = MutableStateFlow<MediaFilter?>(null)
@@ -272,9 +282,12 @@ class SearchViewModel(
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var enrichmentScope: CoroutineScope = newEnrichmentScope()
     private var toastDismissJob: Job? = null
     private var currentMikanOrigin: String? = null
+    private var currentTargetSources: List<SearchSource> = emptyList()
+    private var nextCursors: Map<String, String> = emptyMap()
     private val requestedEnrichIds = HashSet<String>()
 
     private fun newEnrichmentScope(): CoroutineScope =
@@ -294,6 +307,7 @@ class SearchViewModel(
         val lastQuery: String,
         val results: List<MagnetResult>,
         val errors: List<String>,
+        val pagination: PaginationState,
     )
 
     private data class SearchMediaState(
@@ -322,18 +336,20 @@ class SearchViewModel(
         ) { isSearching, isRefreshing, hasSearched, isMultiSourceSearch ->
             listOf(isSearching, isRefreshing, hasSearched, isMultiSourceSearch)
         },
-        combine(lastQueryFlow, resultsFlow, errorsFlow) { lastQuery, results, errors ->
-            Triple(lastQuery, results, errors)
+        combine(lastQueryFlow, resultsFlow, errorsFlow, paginationFlow) { lastQuery, results, errors, pagination ->
+            listOf<Any>(lastQuery, results, errors, pagination)
         },
-    ) { flags, (lastQuery, results, errors) ->
+    ) { flags, tail ->
+        @Suppress("UNCHECKED_CAST")
         SearchQueryState(
             isSearching = flags[0],
             isRefreshing = flags[1],
             hasSearched = flags[2],
             isMultiSourceSearch = flags[3],
-            lastQuery = lastQuery,
-            results = results,
-            errors = errors,
+            lastQuery = tail[0] as String,
+            results = tail[1] as List<MagnetResult>,
+            errors = tail[2] as List<String>,
+            pagination = tail[3] as PaginationState,
         )
     }
 
@@ -414,6 +430,9 @@ class SearchViewModel(
             addedResultIds = interactive.addedIds,
             existingTaskHashes = interactive.existingHashes,
             storageMode = settings.storageMode,
+            isLoadingMore = queryMeta.pagination.isLoadingMore,
+            hasMore = queryMeta.pagination.hasMore,
+            loadMoreError = queryMeta.pagination.error,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -559,6 +578,8 @@ class SearchViewModel(
             isSearchingFlow.value = false
             isRefreshingFlow.value = false
         }
+        loadMoreJob?.cancel()
+        paginationFlow.update { it.copy(isLoadingMore = false) }
     }
 
     fun refreshSearch() {
@@ -588,7 +609,10 @@ class SearchViewModel(
 
     private fun runSearch(query: String, fromPullToRefresh: Boolean) {
         searchJob?.cancel()
+        loadMoreJob?.cancel()
         resetEnrichmentScope()
+        nextCursors = emptyMap()
+        paginationFlow.value = PaginationState()
         searchJob = viewModelScope.launch {
             dismissToast()
             lastQueryFlow.value = query
@@ -606,6 +630,7 @@ class SearchViewModel(
             } else {
                 enabledSources
             }
+            currentTargetSources = targetSources
             currentMikanOrigin = targetSources.firstOrNull { it.type == SearchSourceType.MIKAN_RSS }?.baseUrl
             val multiSource = targetSources.size > 1
             isMultiSourceSearchFlow.value = multiSource
@@ -618,7 +643,7 @@ class SearchViewModel(
             }
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)
-            val outcome = searchRepository.search(query, targetSources)
+            val outcome = searchRepository.searchPage(query, targetSources, cursors = emptyMap())
             outcome.onSuccess {
                 val parsed = it.results.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
                 val immediateMedia = LinkedHashMap<String, MediaInfo>()
@@ -626,10 +651,16 @@ class SearchViewModel(
                     val cached = mediaEnricher.getCached(r, parsed.getValue(r.id))
                     if (cached != null) immediateMedia[r.id] = cached
                 }
+                nextCursors = it.nextCursors
                 parsedTitlesFlow.value = parsed
                 resolvedMediaFlow.value = immediateMedia
                 resultsFlow.value = it.results
                 errorsFlow.value = it.errors
+                paginationFlow.value = PaginationState(
+                    isLoadingMore = false,
+                    hasMore = it.hasMore,
+                    error = null,
+                )
                 // Warm up the first screenful right away before LazyColumn emits scroll deltas.
                 requestEnrichment(it.results.take(8))
             }.onFailure { err ->
@@ -638,11 +669,95 @@ class SearchViewModel(
                     parsedTitlesFlow.value = emptyMap()
                     resolvedMediaFlow.value = emptyMap()
                     activeMediaFilterFlow.value = null
+                    nextCursors = emptyMap()
+                    paginationFlow.value = PaginationState()
                 }
                 errorsFlow.value = listOf(err.message ?: "搜索失败")
             }
             isSearchingFlow.value = false
             isRefreshingFlow.value = false
+        }
+    }
+
+    /**
+     * Fetches the next page for every source that still has an active pagination cursor.
+     * Appends brand-new unique items to preserve scroll stability on earlier pages.
+     */
+    fun loadMoreResults() {
+        val query = lastQueryFlow.value
+        val cursors = nextCursors
+        if (query.isBlank() ||
+            cursors.isEmpty() ||
+            isSearchingFlow.value ||
+            paginationFlow.value.isLoadingMore
+        ) {
+            return
+        }
+        val targetSources = currentTargetSources.filter { it.id in cursors }
+        if (targetSources.isEmpty()) {
+            nextCursors = emptyMap()
+            paginationFlow.value = PaginationState(hasMore = false)
+            return
+        }
+        loadMoreJob?.cancel()
+        paginationFlow.value = PaginationState(isLoadingMore = true, hasMore = true, error = null)
+        loadMoreJob = viewModelScope.launch {
+            val outcome = searchRepository.searchPage(query, targetSources, cursors)
+            outcome.onSuccess { page ->
+                val existing = resultsFlow.value
+                val existingKeys = existing.mapTo(HashSet(existing.size * 2)) {
+                    if (it.infoHash.isNotBlank()) it.infoHash.lowercase() else it.id
+                }
+                val appended = page.results.filter { item ->
+                    val key = if (item.infoHash.isNotBlank()) item.infoHash.lowercase() else item.id
+                    existingKeys.add(key)
+                }
+                if (appended.isNotEmpty()) {
+                    val newParsed = appended.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
+                    val newMedia = LinkedHashMap<String, MediaInfo>()
+                    for (r in appended) {
+                        val cached = mediaEnricher.getCached(r, newParsed.getValue(r.id))
+                        if (cached != null) newMedia[r.id] = cached
+                    }
+                    parsedTitlesFlow.update { it + newParsed }
+                    if (newMedia.isNotEmpty()) {
+                        resolvedMediaFlow.update { it + newMedia }
+                    }
+                    resultsFlow.update { it + appended }
+                }
+                val allFailed = appended.isEmpty() && page.errors.isNotEmpty() && page.nextCursors.isEmpty()
+                if (allFailed) {
+                    // Keep existing cursors so tapping Retry in the footer re-requests the failed page.
+                    paginationFlow.value = PaginationState(
+                        isLoadingMore = false,
+                        hasMore = nextCursors.isNotEmpty(),
+                        error = page.errors.joinToString("；"),
+                    )
+                } else {
+                    // Advance cursors for sources we queried this round; keep any untouched sources intact.
+                    val updatedCursors = nextCursors.toMutableMap()
+                    for (src in targetSources) {
+                        val next = page.nextCursors[src.id]
+                        if (next != null) {
+                            updatedCursors[src.id] = next
+                        } else {
+                            updatedCursors.remove(src.id)
+                        }
+                    }
+                    nextCursors = updatedCursors
+                    paginationFlow.value = PaginationState(
+                        isLoadingMore = false,
+                        hasMore = updatedCursors.isNotEmpty(),
+                        error = null,
+                    )
+                }
+            }.onFailure { err ->
+                paginationFlow.value = PaginationState(
+                    isLoadingMore = false,
+                    hasMore = nextCursors.isNotEmpty(),
+                    error = err.message ?: "加载更多失败",
+                )
+            }
         }
     }
 
@@ -702,6 +817,7 @@ class SearchViewModel(
     }
     override fun onCleared() {
         searchJob?.cancel()
+        loadMoreJob?.cancel()
         enrichmentScope.cancel()
         toastDismissJob?.cancel()
         super.onCleared()
@@ -842,6 +958,14 @@ fun SearchScreen(
                     val from = (minIdx - 2).coerceAtLeast(0)
                     val to = (maxIdx + 4).coerceAtMost(sortedResults.lastIndex)
                     viewModel.requestEnrichment(sortedResults.subList(from, to + 1))
+                    if (maxIdx >= sortedResults.lastIndex - 3 &&
+                        state.hasMore &&
+                        !state.isLoadingMore &&
+                        !state.isSearching &&
+                        state.loadMoreError == null
+                    ) {
+                        viewModel.loadMoreResults()
+                    }
                 }
             }
     }
@@ -1152,6 +1276,71 @@ fun SearchScreen(
                                             }
                                         },
                                     )
+                                }
+                            }
+
+                            item(key = "pagination_footer") {
+                                val loadMoreError = state.loadMoreError
+                                when {
+                                    state.isLoadingMore -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 14.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "正在加载更多...",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    loadMoreError != null -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = loadMoreError,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            TextButton(
+                                                onClick = viewModel::loadMoreResults,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            ) {
+                                                Text("重试", maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    !state.hasMore -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "已加载全部结果",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

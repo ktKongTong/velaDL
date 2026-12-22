@@ -5,6 +5,7 @@ import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
+import com.mgp.app.domain.repository.SearchPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -45,7 +46,13 @@ import kotlin.coroutines.resumeWithException
 
 interface TorrentSourceAdapter {
     val supportedType: SearchSourceType
+    val supportsPagination: Boolean get() = false
     suspend fun search(query: String, source: SearchSource): List<MagnetResult>
+    suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage = SearchPage(results = search(query, source), nextCursor = null)
 }
 
 private val DEFAULT_TRACKERS = listOf(
@@ -179,25 +186,47 @@ class KnabenAdapter(
     private val json: Json,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.KNABEN
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val from = (cursor?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val payload = buildJsonObject {
             put("query", query)
-            put("size", 35)
+            put("size", PAGE_SIZE)
+            put("from", from)
             put("order_by", "seeders")
             put("hide_unsafe", false)
             put("hide_xxx", false)
         }.toString()
         val raw = client.postJsonText(source.baseUrl.trim(), payload)
-        return parseKnabenResponse(json, raw, source)
+        return parseKnabenPage(json, raw, source, from)
     }
 
     internal companion object {
-        fun parseKnabenResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> {
-            val root = json.parseObjectOrError(raw)
-            val hits = root["hits"].asArrayOrNull() ?: return emptyList()
+        const val PAGE_SIZE = 35
 
-            return hits.mapNotNull { elem ->
+        fun parseKnabenResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> =
+            parseKnabenPage(json, raw, source, from = 0).results
+
+        fun parseKnabenPage(
+            json: Json,
+            raw: String,
+            source: SearchSource,
+            from: Int,
+        ): SearchPage {
+            val root = json.parseObjectOrError(raw)
+            val hits = root["hits"].asArrayOrNull() ?: return SearchPage(emptyList(), null)
+            val totalObj = root["total"].asObjectOrNull()
+            val totalValue = totalObj?.get("value").asIntOrNull() ?: root["total"].asIntOrNull()
+
+            val results = hits.mapNotNull { elem ->
                 val obj = elem.asObjectOrNull() ?: return@mapNotNull null
                 val title = obj["title"].asStringOrNull()?.trim().orEmpty()
                 val rawHash = obj["hash"].asStringOrNull()?.trim().orEmpty()
@@ -235,6 +264,14 @@ class KnabenAdapter(
                     sourceType = source.type,
                 )
             }
+            val nextOffset = from + hits.size
+            val nextCursor = when {
+                hits.isEmpty() -> null
+                totalValue != null && nextOffset < totalValue -> nextOffset.toString()
+                totalValue == null && hits.size >= PAGE_SIZE -> nextOffset.toString()
+                else -> null
+            }
+            return SearchPage(results = results, nextCursor = nextCursor)
         }
     }
 }
@@ -244,20 +281,34 @@ class TorrentsCsvAdapter(
     private val json: Json,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.TORRENTS_CSV
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
         val base = source.baseUrl.trim().trimEnd('/')
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val raw = client.executeText("$base?q=$encoded&size=30")
-        return parseTorrentsCsvResponse(json, raw, source)
+        val afterPart = cursor?.takeIf { it.isNotBlank() }?.let {
+            "&after=${URLEncoder.encode(it.trim(), StandardCharsets.UTF_8.name())}"
+        }.orEmpty()
+        val raw = client.executeText("$base?q=$encoded&size=30$afterPart")
+        return parseTorrentsCsvPage(json, raw, source)
     }
 
     internal companion object {
-        fun parseTorrentsCsvResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> {
-            val root = json.parseObjectOrError(raw)
-            val torrents = root["torrents"].asArrayOrNull() ?: return emptyList()
+        fun parseTorrentsCsvResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> =
+            parseTorrentsCsvPage(json, raw, source).results
 
-            return torrents.mapNotNull { elem ->
+        fun parseTorrentsCsvPage(json: Json, raw: String, source: SearchSource): SearchPage {
+            val root = json.parseObjectOrError(raw)
+            val torrents = root["torrents"].asArrayOrNull() ?: return SearchPage(emptyList(), null)
+
+            val results = torrents.mapNotNull { elem ->
                 val obj = elem.asObjectOrNull() ?: return@mapNotNull null
                 val rawHash = obj["infohash"].asStringOrNull()?.trim().orEmpty()
                 val infoHash = normalizeHashOrExtract(rawHash, "").orEmpty()
@@ -278,6 +329,12 @@ class TorrentsCsvAdapter(
                     sourceType = source.type,
                 )
             }
+            val nextCursor = if (results.isEmpty()) {
+                null
+            } else {
+                root["next"].asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != "0" }
+            }
+            return SearchPage(results = results, nextCursor = nextCursor)
         }
     }
 }
@@ -330,24 +387,41 @@ class YtsAdapter(
     private val json: Json,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.YTS
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val page = (cursor?.toIntOrNull() ?: 1).coerceAtLeast(1)
         val base = source.baseUrl.trim().trimEnd('/')
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val raw = client.executeText("$base/list_movies.json?query_term=$encoded&limit=20&sort_by=seeds")
-        return parseYtsResponse(json, raw, source)
+        val raw = client.executeText("$base/list_movies.json?query_term=$encoded&limit=$PAGE_SIZE&page=$page&sort_by=seeds")
+        return parseYtsPage(json, raw, source, page)
     }
 
     internal companion object {
-        fun parseYtsResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> {
+        const val PAGE_SIZE = 20
+
+        fun parseYtsResponse(json: Json, raw: String, source: SearchSource): List<MagnetResult> =
+            parseYtsPage(json, raw, source, page = 1).results
+
+        fun parseYtsPage(json: Json, raw: String, source: SearchSource, page: Int): SearchPage {
             val root = json.parseObjectOrError(raw)
             val status = root["status"].asStringOrNull()
             if (status.equals("error", ignoreCase = true)) {
                 val msg = root["status_message"].asStringOrNull()?.takeIf { it.isNotBlank() } ?: "YTS 查询错误"
                 error(msg)
             }
-            val data = root["data"].asObjectOrNull() ?: return emptyList()
-            val movies = data["movies"].asArrayOrNull() ?: return emptyList()
+            val data = root["data"].asObjectOrNull() ?: return SearchPage(emptyList(), null)
+            val movies = data["movies"].asArrayOrNull() ?: return SearchPage(emptyList(), null)
+            val movieCount = data["movie_count"].asIntOrNull()
+            val limit = data["limit"].asIntOrNull() ?: PAGE_SIZE
+            val pageNumber = data["page_number"].asIntOrNull() ?: page
 
             val results = mutableListOf<MagnetResult>()
             for (movieElem in movies) {
@@ -414,7 +488,13 @@ class YtsAdapter(
                     )
                 }
             }
-            return results
+            val nextCursor = when {
+                movies.isEmpty() -> null
+                movieCount != null && pageNumber * limit < movieCount -> (pageNumber + 1).toString()
+                movieCount == null && movies.size >= limit -> (pageNumber + 1).toString()
+                else -> null
+            }
+            return SearchPage(results = results, nextCursor = nextCursor)
         }
     }
 }
@@ -423,13 +503,29 @@ class NyaaRssAdapter(
     private val client: OkHttpClient,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.NYAA_RSS
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val page = (cursor?.toIntOrNull() ?: 1).coerceAtLeast(1)
         val base = source.baseUrl.trim()
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
-        val xml = client.executeText("$base${separator}q=$encoded")
-        return parseRssFeed(xml, source.id, source.name, source.type)
+        val pagePart = if (page > 1) "&p=$page" else ""
+        val xml = client.executeText("$base${separator}q=$encoded$pagePart")
+        val results = parseRssFeed(xml, source.id, source.name, source.type)
+        val nextCursor = if (results.size >= PAGE_SIZE) (page + 1).toString() else null
+        return SearchPage(results = results, nextCursor = nextCursor)
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 75
     }
 }
 
@@ -437,6 +533,7 @@ class MikanRssAdapter(
     private val client: OkHttpClient,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.MIKAN_RSS
+    override val supportsPagination = false
 
     override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
         val base = source.baseUrl.trim()
@@ -451,13 +548,29 @@ class AcgRipRssAdapter(
     private val client: OkHttpClient,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.ACGRIP_RSS
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val page = (cursor?.toIntOrNull() ?: 1).coerceAtLeast(1)
         val base = source.baseUrl.trim()
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
-        val xml = client.executeText("$base${separator}term=$encoded")
-        return parseRssFeed(xml, source.id, source.name, source.type)
+        val pagePart = if (page > 1) "&page=$page" else ""
+        val xml = client.executeText("$base${separator}term=$encoded$pagePart")
+        val results = parseRssFeed(xml, source.id, source.name, source.type)
+        val nextCursor = if (results.size >= PAGE_SIZE) (page + 1).toString() else null
+        return SearchPage(results = results, nextCursor = nextCursor)
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 30
     }
 }
 
@@ -465,15 +578,27 @@ class TpbHtmlAdapter(
     private val client: OkHttpClient,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.TPB_HTML
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val page = (cursor?.toIntOrNull() ?: 1).coerceAtLeast(1)
         val base = source.baseUrl.trim().trimEnd('/')
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val html = client.executeText("$base/search/$encoded/1/99/0")
-        return parseTpbHtml(html, source.id, source.name, source.type)
+        val html = client.executeText("$base/search/$encoded/$page/99/0")
+        val results = parseTpbHtml(html, source.id, source.name, source.type)
+        val nextCursor = if (results.size >= PAGE_SIZE) (page + 1).toString() else null
+        return SearchPage(results = results, nextCursor = nextCursor)
     }
 
     internal companion object {
+        const val PAGE_SIZE = 25
         private val ROW_REGEX = Regex(
             """<a\s+href="(magnet:\?xt=urn:btih:[^"]+)"[^>]*>.*?</a>.*?<td\s+align="right">([^<]+)</td>\s*<td\s+align="right">(\d+)</td>\s*<td\s+align="right">(\d+)</td>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
@@ -523,8 +648,17 @@ class TorznabRssAdapter(
     private val client: OkHttpClient,
 ) : TorrentSourceAdapter {
     override val supportedType = SearchSourceType.TORZNAB_RSS
+    override val supportsPagination = true
 
-    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+    override suspend fun search(query: String, source: SearchSource): List<MagnetResult> =
+        searchPage(query, source, cursor = null).results
+
+    override suspend fun searchPage(
+        query: String,
+        source: SearchSource,
+        cursor: String?,
+    ): SearchPage {
+        val offset = (cursor?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val base = source.baseUrl.trim()
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val separator = if ('?' in base) "&" else "?"
@@ -533,8 +667,15 @@ class TorznabRssAdapter(
         } else {
             ""
         }
-        val xml = client.executeText("$base${separator}t=search$keyPart&q=$encoded")
-        return parseRssFeed(xml, source.id, source.name, source.type)
+        val offsetPart = if (offset > 0) "&offset=$offset" else ""
+        val xml = client.executeText("$base${separator}t=search$keyPart&limit=$PAGE_SIZE$offsetPart&q=$encoded")
+        val results = parseRssFeed(xml, source.id, source.name, source.type)
+        val nextCursor = if (results.size >= PAGE_SIZE) (offset + PAGE_SIZE).toString() else null
+        return SearchPage(results = results, nextCursor = nextCursor)
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 50
     }
 }
 

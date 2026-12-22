@@ -5,6 +5,7 @@ import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.SearchSourceType
+import com.mgp.app.domain.repository.SearchPage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -230,5 +231,109 @@ class SourceAdaptersTest {
         assertEquals("Fast Hit", outcome.results[0].title)
         assertEquals(1, outcome.errors.size)
         assertTrue(outcome.errors[0].contains("YTS"))
+    }
+
+    @Test
+    fun paginationContracts_coverKnabenTorrentsCsvYtsAndRepositoryCursorRouting() = runTest {
+        val knabenSource = SearchSource("knaben", "Knaben", SearchSourceType.KNABEN, "https://api.knaben.org/v1")
+        val knabenJson = """
+            {
+              "total": {"relation": "eq", "value": 100},
+              "hits": [
+                {"title": "Item 1", "hash": "0123456789ABCDEF0123456789ABCDEF01234567", "bytes": 100, "seeders": 5}
+              ]
+            }
+        """.trimIndent()
+        val kPage1 = KnabenAdapter.parseKnabenPage(json, knabenJson, knabenSource, from = 0)
+        assertEquals("1", kPage1.nextCursor)
+        val kLast = KnabenAdapter.parseKnabenPage(json, knabenJson, knabenSource, from = 99)
+        assertNull(kLast.nextCursor)
+
+        val csvSource = SearchSource("csv", "TorrentsCSV", SearchSourceType.TORRENTS_CSV, "https://torrents-csv.com/service/search")
+        val csvJson = """
+            {
+              "next": 18624,
+              "torrents": [
+                {"infohash": "0123456789abcdef0123456789abcdef01234567", "name": "Dune", "size_bytes": 1000, "seeders": 10, "leechers": 2}
+              ]
+            }
+        """.trimIndent()
+        assertEquals("18624", TorrentsCsvAdapter.parseTorrentsCsvPage(json, csvJson, csvSource).nextCursor)
+
+        val ytsSource = SearchSource("yts", "YTS", SearchSourceType.YTS, "https://movies-api.accel.li/api/v2")
+        val ytsJson = """
+            {
+              "status": "ok",
+              "data": {
+                "movie_count": 45,
+                "limit": 20,
+                "page_number": 1,
+                "movies": [
+                  {
+                    "id": 1,
+                    "title": "Movie",
+                    "title_long": "Movie (2024)",
+                    "torrents": [{"hash": "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD", "quality": "1080p", "size_bytes": 100, "seeds": 5, "peers": 1}]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        assertEquals("2", YtsAdapter.parseYtsPage(json, ytsJson, ytsSource, page = 1).nextCursor)
+        val ytsLastJson = ytsJson.replace("\"page_number\": 1", "\"page_number\": 3")
+        assertNull(YtsAdapter.parseYtsPage(json, ytsLastJson, ytsSource, page = 3).nextCursor)
+
+        // Multi-source repository routing: page 2 only queries sources with cursors & supportsPagination.
+        val pagedCalls = mutableListOf<String?>()
+        var nonPagedCalls = 0
+        val pagedAdapter = object : TorrentSourceAdapter {
+            override val supportedType = SearchSourceType.KNABEN
+            override val supportsPagination = true
+            override suspend fun search(query: String, source: SearchSource): List<MagnetResult> = emptyList()
+            override suspend fun searchPage(query: String, source: SearchSource, cursor: String?): SearchPage {
+                pagedCalls += cursor
+                val hash = if (cursor == null) "1".repeat(40) else "2".repeat(40)
+                return SearchPage(
+                    results = listOf(
+                        MagnetResult(
+                            id = "${source.id}:$hash",
+                            title = "Hit ${cursor ?: "1"}",
+                            magnetUri = "magnet:?xt=urn:btih:$hash",
+                            infoHash = hash,
+                            sizeBytes = 100L,
+                            seeders = 1,
+                            leechers = 0,
+                            sourceName = source.name,
+                            sourceType = source.type,
+                        ),
+                    ),
+                    nextCursor = if (cursor == null) "2" else null,
+                )
+            }
+        }
+        val nonPagedAdapter = object : TorrentSourceAdapter {
+            override val supportedType = SearchSourceType.MIKAN_RSS
+            override val supportsPagination = false
+            override suspend fun search(query: String, source: SearchSource): List<MagnetResult> {
+                nonPagedCalls++
+                return emptyList()
+            }
+        }
+
+        val repo = SearchRepositoryImpl(listOf(pagedAdapter, nonPagedAdapter))
+        val sources = listOf(
+            SearchSource("k", "Knaben", SearchSourceType.KNABEN, "https://example.com"),
+            SearchSource("m", "Mikan", SearchSourceType.MIKAN_RSS, "https://example.com"),
+        )
+        val p1 = repo.searchPage("dune", sources, emptyMap()).getOrThrow()
+        assertEquals(listOf(null), pagedCalls)
+        assertEquals(1, nonPagedCalls)
+        assertEquals(mapOf("k" to "2"), p1.nextCursors)
+        assertTrue(p1.hasMore)
+
+        val p2 = repo.searchPage("dune", sources, p1.nextCursors).getOrThrow()
+        assertEquals(listOf(null, "2"), pagedCalls)
+        assertEquals(1, nonPagedCalls) // Mikan was NOT re-queried on page 2
+        assertTrue(p2.nextCursors.isEmpty())
     }
 }

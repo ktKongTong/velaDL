@@ -32,24 +32,37 @@ class SearchRepositoryImpl(
     override suspend fun search(
         query: String,
         sources: List<SearchSource>,
+    ): Result<SearchOutcome> = searchPage(query, sources, cursors = emptyMap())
+
+    override suspend fun searchPage(
+        query: String,
+        sources: List<SearchSource>,
+        cursors: Map<String, String>,
     ): Result<SearchOutcome> = runCatching {
         coroutineScope {
+            val isInitialPage = cursors.isEmpty()
             val outcomes = sources
                 .filter { it.enabled }
                 .mapNotNull { source ->
                     adapters.firstOrNull { it.supportedType == source.type }?.let { adapter ->
+                        if (!isInitialPage && (!adapter.supportsPagination || source.id !in cursors)) {
+                            return@mapNotNull null
+                        }
+                        val requestedCursor = cursors[source.id]
                         async {
                             try {
-                                val list = withTimeout(perSourceTimeoutMs) {
-                                    adapter.search(query, source)
+                                val page = withTimeout(perSourceTimeoutMs) {
+                                    adapter.searchPage(query, source, requestedCursor)
                                 }
-                                list to null
+                                val validNext = page.nextCursor
+                                    ?.takeIf { it.isNotBlank() && it != requestedCursor }
+                                Triple(source.id, page.results to validNext, null)
                             } catch (_: TimeoutCancellationException) {
-                                emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: 请求超时"
+                                Triple(source.id, emptyList<com.mgp.app.domain.model.MagnetResult>() to null, "${source.name}: 请求超时")
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (t: Throwable) {
-                                emptyList<com.mgp.app.domain.model.MagnetResult>() to "${source.name}: ${t.message ?: "请求失败"}"
+                                Triple(source.id, emptyList<com.mgp.app.domain.model.MagnetResult>() to null, "${source.name}: ${t.message ?: "请求失败"}")
                             }
                         }
                     }
@@ -57,11 +70,17 @@ class SearchRepositoryImpl(
                 .awaitAll()
 
             val merged = outcomes
-                .flatMap { it.first }
+                .flatMap { it.second.first }
                 .distinctBy { if (it.infoHash.isNotBlank()) it.infoHash.lowercase() else it.id }
-                .sortedByDescending { it.seeders }
-            val errors = outcomes.mapNotNull { it.second }
-            SearchOutcome(results = merged, errors = errors)
+            val ordered = if (isInitialPage) merged.sortedByDescending { it.seeders } else merged
+            val nextCursors = LinkedHashMap<String, String>()
+            for ((sourceId, pagePair, error) in outcomes) {
+                if (error == null && pagePair.second != null) {
+                    nextCursors[sourceId] = pagePair.second!!
+                }
+            }
+            val errors = outcomes.mapNotNull { it.third }
+            SearchOutcome(results = ordered, errors = errors, nextCursors = nextCursors)
         }
     }
 }
