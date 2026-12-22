@@ -9,19 +9,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.TravelExplore
-import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,7 +52,7 @@ internal fun GeneralSectionCard(
     SettingsTonalCard {
         SettingsValueRow(
             title = "搜索源",
-            icon = Icons.Outlined.TravelExplore,
+            icon = Icons.Rounded.TravelExplore,
             value = "$enabledCount/${settings.sources.size}",
             onClick = onOpenSources,
         )
@@ -61,7 +61,7 @@ internal fun GeneralSectionCard(
 
         SettingsValueRow(
             title = "边下边播",
-            icon = Icons.Outlined.PlayCircle,
+            icon = Icons.Rounded.PlayCircle,
             value = if (supportsStreamingStrategy) {
                 streamingStrategyShortLabel(settings.streamingStrategy)
             } else {
@@ -91,7 +91,7 @@ internal fun DownloadSectionCard(
     SettingsTonalCard {
         SettingsValueRow(
             title = "下载引擎",
-            icon = Icons.Outlined.Memory,
+            icon = Icons.Rounded.Memory,
             value = activeDescriptor.displayName,
             onClick = onEditTorrentEngine,
         )
@@ -100,7 +100,7 @@ internal fun DownloadSectionCard(
 
         SettingsValueRow(
             title = "保存位置",
-            icon = Icons.Outlined.FolderOpen,
+            icon = Icons.Rounded.FolderOpen,
             value = storageModeShortLabel(settings.storageMode),
             subtitle = if (needsPermissionBanner) "未授权，暂存私有目录 · 点此授权" else null,
             subtitleColor = MaterialTheme.colorScheme.error,
@@ -111,7 +111,7 @@ internal fun DownloadSectionCard(
 
         SettingsValueRow(
             title = "同时下载数",
-            icon = Icons.Outlined.Layers,
+            icon = Icons.Rounded.Layers,
             value = "${settings.maxConcurrentDownloads}",
             onClick = onEditMaxConcurrent,
         )
@@ -120,7 +120,7 @@ internal fun DownloadSectionCard(
 
         SettingsValueRow(
             title = "下载限速",
-            icon = Icons.Outlined.Download,
+            icon = Icons.Rounded.Download,
             value = formatRateLimitLabel(settings.downloadLimitKbps),
             onClick = onEditDownloadLimit,
         )
@@ -129,7 +129,7 @@ internal fun DownloadSectionCard(
 
         SettingsValueRow(
             title = "上传限速",
-            icon = Icons.Outlined.Upload,
+            icon = Icons.Rounded.Upload,
             value = formatRateLimitLabel(settings.uploadLimitKbps),
             onClick = onEditUploadLimit,
         )
@@ -176,7 +176,7 @@ internal fun NetworkDiscoverySectionCard(
     SettingsTonalCard {
         SettingsValueRow(
             title = "最大连接数",
-            icon = Icons.Outlined.Hub,
+            icon = Icons.Rounded.Hub,
             value = "${settings.maxConnections}",
             onClick = onEditMaxConnections,
         )
@@ -185,7 +185,7 @@ internal fun NetworkDiscoverySectionCard(
 
         SettingsToggleRow(
             title = "启用 IPv6",
-            icon = Icons.Outlined.Public,
+            icon = Icons.Rounded.Public,
             subtitle = ipv6Subtitle,
             checked = ipv6Enabled,
             onCheckedChange = onToggleIpv6,
@@ -195,7 +195,7 @@ internal fun NetworkDiscoverySectionCard(
 
         SettingsToggleRow(
             title = "TCP 优先",
-            icon = Icons.Outlined.Speed,
+            icon = Icons.Rounded.Speed,
             subtitle = if (supportsTcpPriority) null else "当前引擎暂不支持",
             checked = settings.preferTcpSpeed,
             onCheckedChange = onTogglePreferTcpSpeed,
@@ -206,7 +206,7 @@ internal fun NetworkDiscoverySectionCard(
 
         SettingsToggleRow(
             title = "启用 uTP",
-            icon = Icons.Outlined.SwapHoriz,
+            icon = Icons.Rounded.SwapHoriz,
             checked = settings.enableUtp,
             onCheckedChange = onToggleEnableUtp,
         )
@@ -215,7 +215,7 @@ internal fun NetworkDiscoverySectionCard(
 
         SettingsToggleRow(
             title = "强制加密",
-            icon = Icons.Outlined.Lock,
+            icon = Icons.Rounded.Lock,
             checked = settings.forceEncryption,
             onCheckedChange = onToggleForceEncryption,
         )

@@ -1,10 +1,10 @@
 package com.mgp.app.ui.screens.settings
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeviceHub
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.RssFeed
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.DeviceHub
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import com.mgp.app.domain.model.AppSettings
 
@@ -22,7 +22,7 @@ internal fun TrackerDhtRows(
 ) {
     SettingsToggleRow(
         title = "启用 DHT",
-        icon = Icons.Outlined.DeviceHub,
+        icon = Icons.Rounded.DeviceHub,
         subtitle = when {
             !settings.dhtEnabled -> null
             dhtRunning -> "运行中 · $dhtNodes 节点"
@@ -36,7 +36,7 @@ internal fun TrackerDhtRows(
 
     SettingsValueRow(
         title = "DHT 引导节点",
-        icon = Icons.Outlined.Dns,
+        icon = Icons.Rounded.Dns,
         value = "$bootstrapCount 个",
         enabled = settings.dhtEnabled,
         onClick = onOpenDhtBootstrap,
@@ -46,7 +46,7 @@ internal fun TrackerDhtRows(
 
     SettingsValueRow(
         title = "Tracker 订阅",
-        icon = Icons.Outlined.RssFeed,
+        icon = Icons.Rounded.RssFeed,
         value = if (subscriptionCount > 0) "$subscriptionCount 个" else "未添加",
         onClick = onOpenTrackerSubscriptions,
     )
@@ -56,7 +56,7 @@ internal fun TrackerDhtRows(
     val customCount = settings.customTrackers.size
     SettingsValueRow(
         title = "自定义 Tracker",
-        icon = Icons.Outlined.Tune,
+        icon = Icons.Rounded.Tune,
         value = if (customCount > 0) "$customCount 条" else "未添加",
         onClick = onOpenCustomTrackers,
     )

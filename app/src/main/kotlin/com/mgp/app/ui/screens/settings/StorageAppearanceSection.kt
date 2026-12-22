@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -35,7 +35,7 @@ internal fun AppearanceSectionCard(
     SettingsTonalCard {
         SettingsValueRow(
             title = "深色模式",
-            icon = Icons.Outlined.DarkMode,
+            icon = Icons.Rounded.DarkMode,
             value = selectedDarkMode.label,
             onClick = onEditDarkMode,
         )
@@ -44,7 +44,7 @@ internal fun AppearanceSectionCard(
 
         SettingsValueRow(
             title = "主题配色",
-            icon = Icons.Outlined.Palette,
+            icon = Icons.Rounded.Palette,
             value = selectedPreset.label,
             onClick = onEditThemePreset,
             leadingTrailingContent = {
@@ -62,7 +62,7 @@ internal fun AppearanceSectionCard(
 
         SettingsValueRow(
             title = "自定义背景",
-            icon = Icons.Outlined.Wallpaper,
+            icon = Icons.Rounded.Wallpaper,
             value = if (hasCustomBackground) "已设置" else "默认",
             onClick = onEditBackground,
         )
