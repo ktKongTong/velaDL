@@ -585,11 +585,11 @@ class TorrentEngineManager(
     @Volatile
     private var extraTrackersConfig: List<String> = emptyList()
     @Volatile
-    private var maxConnectionsConfig: Int = AppSettings.DEFAULT_MAX_CONNECTIONS
+    private var maxConnectionsConfig: Int = 300
     @Volatile
     private var downloadLimitKbpsConfig: Int = 0
     @Volatile
-    private var uploadLimitKbpsConfig: Int = 0
+    private var uploadLimitKbpsConfig: Int = 1024
     @Volatile
     private var preferTcpSpeedConfig: Boolean = true
     @Volatile

@@ -306,21 +306,23 @@ class DownloadTaskManagerTest {
             "2222222222222222222222222222222222222222",
             "3333333333333333333333333333333333333333",
             "4444444444444444444444444444444444444444",
+            "5555555555555555555555555555555555555555",
+            "6666666666666666666666666666666666666666",
         )
         hashes.forEachIndexed { idx, hash ->
             manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=Task$idx").getOrThrow()
         }
 
-        // Default concurrency limit is 3, so the 4th task queues cleanly without starting provider
-        assertEquals(3, torrent.started.size)
-        assertEquals(setOf(hashes[3]), manager.queuedTaskIds.value)
-        assertEquals(TaskStatus.WAITING, repo.getTask(hashes[3])!!.status)
+        // Default concurrency limit is 5, so the 6th task queues cleanly without starting provider
+        assertEquals(5, torrent.started.size)
+        assertEquals(setOf(hashes[5]), manager.queuedTaskIds.value)
+        assertEquals(TaskStatus.WAITING, repo.getTask(hashes[5])!!.status)
 
-        // Pausing the first task frees a slot and promotes the 4th queued task
+        // Pausing the first task frees a slot and promotes the 6th queued task
         manager.pauseTask(hashes[0])
         assertTrue(manager.queuedTaskIds.value.isEmpty())
-        assertEquals(4, torrent.started.size)
-        assertEquals(hashes[3], torrent.started.last().first)
+        assertEquals(6, torrent.started.size)
+        assertEquals(hashes[5], torrent.started.last().first)
         assertEquals(TaskStatus.PAUSED, repo.getTask(hashes[0])!!.status)
     }
 

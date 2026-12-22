@@ -104,12 +104,12 @@ class SettingsDataStore(
             webSeedEnabled = prefs[Keys.webSeedEnabled] ?: true,
             cloudSeedBaseUrl = prefs[Keys.cloudSeedBaseUrl] ?: "",
             maxConcurrentDownloads = (prefs[Keys.maxConcurrentDownloads]
-                ?: AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+                ?: DEFAULT_MAX_CONCURRENT_DOWNLOADS)
                 .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_LIMIT),
-            maxConnections = (prefs[Keys.maxConnections] ?: AppSettings.DEFAULT_MAX_CONNECTIONS)
+            maxConnections = (prefs[Keys.maxConnections] ?: DEFAULT_MAX_CONNECTIONS)
                 .coerceIn(50, 2000),
             downloadLimitKbps = (prefs[Keys.downloadLimitKbps] ?: 0).coerceAtLeast(0),
-            uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: 0).coerceAtLeast(0),
+            uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: DEFAULT_UPLOAD_LIMIT_KBPS).coerceAtLeast(0),
             preferTcpSpeed = prefs[Keys.preferTcpSpeed] ?: true,
             enableUtp = prefs[Keys.enableUtp] ?: false,
             forceEncryption = prefs[Keys.forceEncryption] ?: false,
@@ -191,10 +191,10 @@ class SettingsDataStore(
 
     suspend fun resetDownloadParameters() {
         context.mgpDataStore.edit { prefs ->
-            prefs[Keys.maxConcurrentDownloads] = AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS
-            prefs[Keys.maxConnections] = AppSettings.DEFAULT_MAX_CONNECTIONS
+            prefs[Keys.maxConcurrentDownloads] = DEFAULT_MAX_CONCURRENT_DOWNLOADS
+            prefs[Keys.maxConnections] = DEFAULT_MAX_CONNECTIONS
             prefs[Keys.downloadLimitKbps] = 0
-            prefs[Keys.uploadLimitKbps] = 0
+            prefs[Keys.uploadLimitKbps] = DEFAULT_UPLOAD_LIMIT_KBPS
             prefs[Keys.sequentialStreaming] = false
             prefs[Keys.streamingStrategy] = StreamingStrategy.FAST_SUBPIECE.name
             prefs[Keys.webSeedEnabled] = true
@@ -267,6 +267,9 @@ class SettingsDataStore(
     }
 
     companion object {
+        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 5
+        const val DEFAULT_MAX_CONNECTIONS = 300
+        const val DEFAULT_UPLOAD_LIMIT_KBPS = 1024
         const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
     }
 }

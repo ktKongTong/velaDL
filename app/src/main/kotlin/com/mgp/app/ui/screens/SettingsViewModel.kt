@@ -2,6 +2,7 @@ package com.mgp.app.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.data.remote.TorrentSourceAdapter
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
@@ -41,7 +42,11 @@ sealed interface SourceProbeState {
 }
 
 data class SettingsUiState(
-    val settings: AppSettings = AppSettings(),
+    val settings: AppSettings = AppSettings(
+        maxConcurrentDownloads = SettingsDataStore.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+        maxConnections = SettingsDataStore.DEFAULT_MAX_CONNECTIONS,
+        uploadLimitKbps = SettingsDataStore.DEFAULT_UPLOAD_LIMIT_KBPS,
+    ),
     val probeStates: Map<String, SourceProbeState> = emptyMap(),
     val isBatchProbing: Boolean = false,
     val isSyncingTrackerList: Boolean = false,
@@ -261,7 +266,7 @@ class SettingsViewModel(
 
     fun resetNetworkDiscoveryDefaults() {
         viewModelScope.launch {
-            settingsRepository.setMaxConnections(AppSettings.DEFAULT_MAX_CONNECTIONS)
+            settingsRepository.setMaxConnections(SettingsDataStore.DEFAULT_MAX_CONNECTIONS)
             settingsRepository.setIpv6Mode(Ipv6Mode.AUTO)
             settingsRepository.setPreferTcpSpeed(true)
             settingsRepository.setEnableUtp(false)
@@ -271,7 +276,7 @@ class SettingsViewModel(
             pushEngineConfig(
                 dhtEnabled = true,
                 dhtBootstrapNodes = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
-                maxConnections = AppSettings.DEFAULT_MAX_CONNECTIONS,
+                maxConnections = SettingsDataStore.DEFAULT_MAX_CONNECTIONS,
                 preferTcpSpeed = true,
                 enableUtp = false,
                 forceEncryption = false,

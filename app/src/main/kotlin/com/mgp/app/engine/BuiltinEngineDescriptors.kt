@@ -74,7 +74,7 @@ object BuiltinEngineDescriptors {
                 key = EngineSettingKeys.MAX_CONNECTIONS,
                 title = "最大连接数",
                 description = "最多同时建立的连接数",
-                defaultValue = AppSettings.DEFAULT_MAX_CONNECTIONS.toString(),
+                defaultValue = "300",
                 min = 50,
                 max = 2000,
                 step = 50,

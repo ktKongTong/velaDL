@@ -922,7 +922,7 @@ class DownloadTaskManager internal constructor(
     }
 
     companion object {
-        const val DEFAULT_MAX_CONCURRENT = 3
+        const val DEFAULT_MAX_CONCURRENT = 5
         private const val PLAYBACK_BURST_GRACE_MS = 3_000L
 
         fun hasPublicStorageAccess(context: Context): Boolean =

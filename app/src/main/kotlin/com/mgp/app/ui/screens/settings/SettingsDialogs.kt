@@ -480,7 +480,7 @@ internal fun MaxConnectionsDialog(
     var input by remember(initialConnections) { mutableStateOf(initialConnections.toString()) }
     val parsed = input.trim().toIntOrNull()
     val isValid = parsed != null && parsed in 50..2000
-    val presets = listOf(200, 350, 500, 800, 1200)
+    val presets = listOf(100, 300, 500, 800)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("全局最大连接数") },
