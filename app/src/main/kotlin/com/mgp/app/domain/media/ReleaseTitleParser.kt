@@ -26,8 +26,10 @@ object ReleaseTitleParser {
 
     private val LEADING_BRACKET_REGEX = Regex("""^\s*[\[【(（]([^\]】)）]{1,40})[\]】)）]\s*""")
 
+    private val ZERO_WIDTH_REGEX = Regex("""[\u200B-\u200D\uFEFF]""")
+
     private val SEASON_PROMO_REGEX = Regex(
-        """^[★☆♪]*\s*(?:\d{1,2}\s*月新番|\d{4}\s*年?\s*\d{1,2}\s*月新番)\s*[★☆♪]*\s*""",
+        """^[★☆♪]*\s*(?:\d{1,2}\s*月新番|\d{4}\s*年?\s*\d{1,2}\s*月新番|剧场版|劇場版|特别篇|特別篇|电影|電影|OVA|OAD)\s*[★☆♪]*\s*""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -58,7 +60,7 @@ object ReleaseTitleParser {
     )
 
     private val SEASON_ONLY_REGEX = Regex(
-        """\b(?:S(\d{1,2})|Season\s*(\d{1,2}))\b(?!\s*E\d)""",
+        """\b(?:S(\d{1,2})(?:v\d+)?|Season\s*(\d{1,2}))\b(?!\s*E\d)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -94,24 +96,24 @@ object ReleaseTitleParser {
     )
 
     private val SUB_CHS_REGEX = Regex(
-        """(?:简繁|繁简|简日|简体|简中|中字|简内|简外|简双|(?:^|[\s\[\(【（_+\-/&])(?:CHS|SC|GB)(?:$|[\s\]\)】）_+\-/&]))""",
+        """(?:简繁|繁简|簡繁|繁簡|简日|簡日|简体|簡體|简中|簡中|中字|(?<!繁[体體])中文字幕|简内|簡內|简外|簡外|简双|簡雙|(?:^|[\s\[\(【（_+\-/&.])(?:CHS|SC|GB)(?:$|[\s\]\)】）_+\-/&.]))""",
         RegexOption.IGNORE_CASE,
     )
     private val SUB_CHT_REGEX = Regex(
-        """(?:简繁|繁简|繁日|繁体|繁中|繁體|繁内|繁外|繁双|(?:^|[\s\[\(【（_+\-/&])(?:CHT|TC|BIG5)(?:$|[\s\]\)】）_+\-/&]))""",
+        """(?:简繁|繁简|簡繁|繁簡|繁日|繁体|繁體|繁中|繁内|繁內|繁外|繁双|繁雙|(?:^|[\s\[\(【（_+\-/&.])(?:CHT|TC|BIG5)(?:$|[\s\]\)】）_+\-/&.]))""",
         RegexOption.IGNORE_CASE,
     )
     private val SUB_JPN_REGEX = Regex(
-        """(?:简日|繁日|简繁日|繁简日|粤日|中日|日中|日英|日语|日本語|(?:^|[\s\[\(【（_+\-/&])(?:JPN|JP)(?:$|[\s\]\)】）_+\-/&]))""",
+        """(?:简日|簡日|繁日|简繁日|繁简日|簡繁日|繁簡日|粤日|粵日|中日|日中|日英|日语|日本語|(?:^|[\s\[\(【（_+\-/&.])(?:JPN|JP)(?:$|[\s\]\)】）_+\-/&.]))""",
         RegexOption.IGNORE_CASE,
     )
     private val SUB_ENG_REGEX = Regex(
-        """(?:日英|中英|英字|英语|Multi[\s\-]?Sub|(?:^|[\s\[\(【（_+\-/&])(?:ENG|EN)(?:$|[\s\]\)】）_+\-/&]))""",
+        """(?:日英|中英|英字|英语|Multi[\s\-]?Sub|(?:^|[\s\[\(【（_+\-/&.])(?:ENG|EN)(?:$|[\s\]\)】）_+\-/&.]))""",
         RegexOption.IGNORE_CASE,
     )
 
     private val TECHNICAL_CUTOFF_REGEX = Regex(
-        """(?:^|[\s._\-\[\(【（])(?:2160p|1080p|720p|576p|480p|4k|uhd|web[\s\-]?dl|web[\s\-]?rip|webrip|webdl|bluray|blu[\s\-]?ray|bdrip|bd[\s\-]?rip|remux|hdtv|dvdrip|hdrip|hevc|x265|h\.?265|avc|x264|h\.?264|av1|10bit|8bit|hi10p|aac|flac|opus|ddp\d(?:\.\d)?|ac3|dts|atmos|hdr10\+?|hdr|dv|dolby[\s._]?vision|truehd|baha|cr|crunchyroll|netflix|nf|amzn|dsnp|max|atvp|hmax)(?:$|[\s._\-\]\)】）])""",
+        """(?:^|[\s._\-\[\(【（])(?:2160p|1080p|720p|576p|480p|4k|uhd|web[\s\-]?dl|web[\s\-]?rip|webrip|webdl|bluray|blu[\s\-]?ray|bdrip|bd[\s\-]?rip|bd|remux|hdtv|dvdrip|hdrip|hevc|x265|h\.?265|avc|x264|h\.?264|av1|10bit|8bit|hi10p|aac|flac|opus|ddp\d(?:\.\d)?|ac3|dts|atmos|hdr10\+?|hdr|dv|dolby[\s._]?vision|truehd|baha|bilibili|bili|cr|crunchyroll|netflix|nf|amzn|dsnp|max|atvp|hmax)(?:$|[\s._\-\]\)】）])""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -128,7 +130,7 @@ object ReleaseTitleParser {
     )
 
     private val PURE_TECHNICAL_BRACKET_REGEX = Regex(
-        """^(?:[0-9A-Fa-f]{8}|(?:\d{3,4}p|4k|uhd|web[\s\-]?dl|web[\s\-]?rip|webrip|bdrip|bd[\s\-]?rip|bluray|hevc|x265|h\.?265|avc|x264|h\.?264|av1|10[\s\-]?bit|8[\s\-]?bit|ma10p|hi10p|aac|flac|opus|ddp[\d.]*|ac3|dts|atmos|hdr10\+?|hdr|dv|chs|cht|gb|big5|jpn|eng|jp|cn|tc|sc|baha|cr|nf|v\d+|end|fin|batch|complete|collection|raws?|mp4|mkv|avi|内封|内嵌|外挂|简繁|繁简|简日|繁日|简体|繁体|中字|双语|字幕|合集|全集|搬运|更新|新番|招募|压制|校对|整理|修正|无修|未删减|国语|粤语|日语|英语|多音轨|国日|日粤|[\s&+\-_/×,.:\d]|(?:月新番))*)$""",
+        """^(?:[0-9A-Fa-f]{8}|(?:\d{3,4}p|4k|uhd|web[\s\-]?dl|web[\s\-]?rip|webrip|bdrip|bd[\s\-]?rip|bluray|hevc|x265|h\.?265|avc|x264|h\.?264|av1|10[\s\-]?bit|8[\s\-]?bit|ma10p|hi10p|aac|flac|opus|ddp[\d.]*|ac3|dts|atmos|hdr10\+?|hdr|dv|chs|cht|gb|big5|jpn|eng|jp|cn|tc|sc|baha|cr|nf|v\d+|end|fin|batch|complete|collection|raws?|mp4|mkv|avi|内封|內封|内嵌|內嵌|外挂|外掛|简繁|簡繁|繁简|繁簡|简日|簡日|繁日|简体|簡體|繁体|繁體|中字|双语|雙語|字幕|合集|全集|搬运|搬運|更新|新番|招募|压制|壓制|校对|校對|整理|修正|无修|無修|未删减|未刪減|国语|國語|粤语|粵語|日语|日語|英语|英語|多音轨|多音軌|国日|國日|日粤|日粵|代理商|[\s&+\-_/×,.:\d]|(?:月新番))*)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -141,7 +143,7 @@ object ReleaseTitleParser {
     private val PROMO_BRACKET_REGEX = Regex("""(?:招募|招新|翻译|校对|时轴|压制|月新番|字幕组|搬运|地址|发布页|备用)""")
 
     fun parse(rawTitle: String): ParsedReleaseTitle {
-        val original = rawTitle.trim()
+        val original = rawTitle.replace(ZERO_WIDTH_REGEX, "").trim()
         if (original.isEmpty()) {
             return ParsedReleaseTitle(rawTitle = rawTitle, cleanTitle = null, mediaKey = null)
         }
@@ -355,6 +357,18 @@ object ReleaseTitleParser {
 
         val cleanTitle = sanitizeCleanTitle(titleCandidate)
 
+        // Guard English prose keywords like "A complete guide to Ubuntu" from showing a bogus "合集" tag
+        // when the title has no media/video signals at all.
+        val hasStructuredMediaSignal = season != null || episode != null || year != null ||
+            resolution != null || codec != null || subtitleLanguages.isNotEmpty()
+        val finalIsBatch = if (isBatch && !hasStructuredMediaSignal &&
+            !Regex("""(?:合集|全集|全\s*\d+\s*[话集話]|完整版|完结|\bbatch\b|\bseason\s*pack\b)""", RegexOption.IGNORE_CASE).containsMatchIn(withoutExt)
+        ) {
+            false
+        } else {
+            isBatch
+        }
+
         return ParsedReleaseTitle(
             rawTitle = original,
             cleanTitle = cleanTitle,
@@ -362,7 +376,7 @@ object ReleaseTitleParser {
             releaseGroup = releaseGroup,
             season = season,
             episode = episode,
-            isBatch = isBatch,
+            isBatch = finalIsBatch,
             year = year,
             resolution = resolution,
             codec = codec,

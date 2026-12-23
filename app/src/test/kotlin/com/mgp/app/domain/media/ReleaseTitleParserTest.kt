@@ -192,4 +192,66 @@ class ReleaseTitleParserTest {
         val fate = ReleaseTitleParser.parse("[SubsPlease] Fate/stay night - 01 (1080p).mkv")
         assertEquals("Fate/stay night", fate.cleanTitle)
     }
+
+    @Test
+    fun parsesRealNyaaAndAcgripEdgeCases() {
+        // Zero-width space inside group tag
+        val zwsp = ReleaseTitleParser.parse(
+            "[7³ACG\u200B] Sousou no Frieren 葬送のフリーレン 2nd Season [BDRip 1080p x265 OPUS]",
+        )
+        assertEquals("7³ACG", zwsp.releaseGroup)
+        assertEquals(2, zwsp.season)
+        assertEquals("1080p", zwsp.resolution)
+        assertEquals("HEVC", zwsp.codec)
+
+        // Movie promo marker before bracketed title
+        val moviePromo = ReleaseTitleParser.parse(
+            "【喵萌奶茶屋】★剧场版★[超时空辉夜姬！ / Chou Kaguya-hime!][1080p][简体][v2]",
+        )
+        assertEquals("喵萌奶茶屋", moviePromo.releaseGroup)
+        assertEquals("超时空辉夜姬！", moviePromo.cleanTitle)
+        assertEquals("1080p", moviePromo.resolution)
+        assertEquals(setOf(SubtitleLanguage.CHS), moviePromo.subtitleLanguages)
+
+        // Season pack with version suffix (S01v2)
+        val s01v2 = ReleaseTitleParser.parse(
+            "[AUTISM] Sousou no Frieren - S01v2 (BD Remux 1080p AVC FLAC)",
+        )
+        assertEquals("Sousou no Frieren", s01v2.cleanTitle)
+        assertEquals(1, s01v2.season)
+        assertTrue(s01v2.isBatch)
+
+        // Dot-separated language tags
+        val dotLangs = ReleaseTitleParser.parse(
+            "Frieren - Oltre la Fine del Viaggio (2023) [BluRay.1080p.x265.FLAC.ITA.JPN.Subs.Ita.Eng.Jpn]",
+        )
+        assertEquals("1080p", dotLangs.resolution)
+        assertEquals("HEVC", dotLangs.codec)
+        assertTrue(SubtitleLanguage.JPN in dotLangs.subtitleLanguages)
+        assertTrue(SubtitleLanguage.ENG in dotLangs.subtitleLanguages)
+
+        // Traditional Chinese + Cantonese/Japanese dual audio tag
+        val tradDual = ReleaseTitleParser.parse(
+            "[jibaketa合成][代理商粵語]葬送的芙莉蓮 第二季 / Sousou no Frieren 2nd Season - 10 END [粵日雙語+內封繁體中文字幕]",
+        )
+        assertEquals("葬送的芙莉蓮", tradDual.cleanTitle)
+        assertEquals(2, tradDual.season)
+        assertEquals("10", tradDual.episode)
+        assertEquals(setOf(SubtitleLanguage.CHT, SubtitleLanguage.JPN), tradDual.subtitleLanguages)
+
+        // Bilibili technical cutoff
+        val bili = ReleaseTitleParser.parse(
+            "[Prejudice-Studio] 超辉夜姬 Bilibili WEB-DL 1080P AVC 8bit AAC MP4 [简日内嵌]",
+        )
+        assertEquals("超辉夜姬", bili.cleanTitle)
+        assertEquals("1080p", bili.resolution)
+        assertEquals("AVC", bili.codec)
+        assertEquals(setOf(SubtitleLanguage.CHS, SubtitleLanguage.JPN), bili.subtitleLanguages)
+
+        // Non-video ebook title with English word "complete" should not be tagged as batch ("合集")
+        val book = ReleaseTitleParser.parse(
+            "VanDine K. The Ultimate Ubuntu Handbook. A complete guide to Ubuntu Linux",
+        )
+        assertFalse(book.isBatch)
+    }
 }
