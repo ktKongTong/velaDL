@@ -1,6 +1,19 @@
 package com.mgp.app.data.remote
 
+import com.mgp.app.data.media.DefaultMediaMetadataResolver
+import com.mgp.app.data.media.MetadataLookupContext
+import com.mgp.app.data.media.MetadataLookupResult
+import com.mgp.app.data.media.MetadataProvider
+import com.mgp.app.data.remote.metadata.BangumiApiClient
+import com.mgp.app.data.remote.metadata.ImdbMetadataClient
+import com.mgp.app.data.remote.metadata.MetaTubeApiClient
+import com.mgp.app.data.remote.metadata.MikanMetadataClient
+import com.mgp.app.domain.media.AdultReleaseCodeExtractor
+import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.MediaSource
+import com.mgp.app.domain.model.ParsedReleaseTitle
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -185,5 +198,208 @@ class MediaMetadataProvidersTest {
 
         val unspecified = BangumiApiClient.parseLegacySearchResponse(json, legacyJson, "葬送的芙莉莲", season = null)
         assertEquals("bgm:400602", unspecified?.mediaId)
+    }
+
+    @Test
+    fun imdbSuggestionAndCinemetaParsing_handlesMoviesSeriesPostersAndSkipsNonVideo() {
+        assertEquals("d", ImdbMetadataClient.resolveSuggestionBucket("Dune 2021"))
+        assertEquals("x", ImdbMetadataClient.resolveSuggestionBucket("沙丘"))
+        assertEquals(
+            "https://m.media-amazon.com/images/M/abc._V1_SX400_.jpg",
+            ImdbMetadataClient.optimizePosterUrl("https://m.media-amazon.com/images/M/abc._V1_.jpg"),
+        )
+
+        val duneJson = """
+            {
+              "d": [
+                {
+                  "id": "in0000274",
+                  "l": "Dune",
+                  "s": "Franchise"
+                },
+                {
+                  "id": "tt0087182",
+                  "l": "Dune",
+                  "qid": "movie",
+                  "y": 1984,
+                  "rank": 1200,
+                  "i": { "imageUrl": "https://m.media-amazon.com/images/M/dune1984._V1_.jpg" }
+                },
+                {
+                  "id": "tt1160419",
+                  "l": "Dune",
+                  "qid": "movie",
+                  "y": 2021,
+                  "rank": 4,
+                  "i": { "imageUrl": "https://m.media-amazon.com/images/M/dune2021._V1_.jpg" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val matched2021 = ImdbMetadataClient.parseSuggestionResponse(json, duneJson, "Dune", year = 2021, season = null)
+        assertEquals("tt1160419", matched2021?.imdbId)
+        assertEquals(2021, matched2021?.year)
+        assertEquals("https://m.media-amazon.com/images/M/dune2021._V1_SX400_.jpg", matched2021?.coverUrl)
+
+        val cinemetaJson = """
+            {
+              "meta": {
+                "id": "tt1160419",
+                "type": "movie",
+                "name": "Dune",
+                "year": "2021",
+                "imdbRating": "8.0",
+                "description": "A noble family becomes embroiled in a war for control.",
+                "poster": "https://images.metahub.space/poster/small/tt1160419/img"
+              }
+            }
+        """.trimIndent()
+        val enriched = ImdbMetadataClient.parseCinemetaMetaResponse(json, cinemetaJson, matched2021)
+        assertNotNull(enriched)
+        assertEquals("imdb:tt1160419", enriched?.mediaId)
+        assertEquals(MediaSource.IMDB, enriched?.source)
+        assertEquals(8.0, enriched?.rating ?: 0.0, 0.001)
+        assertEquals("https://www.imdb.com/title/tt1160419/", enriched?.subjectUrl)
+        assertEquals(matched2021?.coverUrl, enriched?.coverUrl)
+        assertEquals("A noble family becomes embroiled in a war for control.", enriched?.summary)
+
+        val tvJson = """
+            {
+              "d": [
+                { "id": "in0000274", "l": "Breaking Bad", "s": "Franchise" },
+                { "id": "tt0903747", "l": "Breaking Bad", "qid": "tvSeries", "y": 2008, "rank": 74 }
+              ]
+            }
+        """.trimIndent()
+        val tvMatch = ImdbMetadataClient.parseSuggestionResponse(json, tvJson, "Breaking Bad", season = 1)
+        assertEquals("tt0903747", tvMatch?.imdbId)
+        assertEquals(true, tvMatch?.isSeries)
+
+        val unrelated = ImdbMetadataClient.parseSuggestionResponse(json, tvJson, "Interstellar", year = 2014)
+        assertNull(unrelated)
+    }
+
+    @Test
+    fun metaTubeApiClient_extractsCodesAndParsesSearchAndProviders() {
+        assertEquals("SSIS-001", MetaTubeApiClient.extractAdultCode("[FHD] SSIS-001 1080p.mp4"))
+        assertEquals("FC2-PPV-1234567", MetaTubeApiClient.extractAdultCode("FC2 PPV 1234567 uncensored"))
+        assertEquals("010123-001", MetaTubeApiClient.extractAdultCode("1Pondo 010123_001 1080p"))
+        assertEquals("IPX-416", MetaTubeApiClient.extractAdultCode("IPX-416-U"))
+        assertEquals("ABP-893", MetaTubeApiClient.extractAdultCode("hhd800.com@ABP-893_UNCENSORED_LEAKED.mp4"))
+        assertEquals("SSNI-643", MetaTubeApiClient.extractAdultCode("xxfhd.com_原版首发_SSNI-643.mp4"))
+        assertEquals("SMBD-44", MetaTubeApiClient.extractAdultCode("SMBD-44 無碼 S Model 44"))
+        assertEquals("DSVR-2028", MetaTubeApiClient.extractAdultCode("DSVR-2028.8K"))
+        assertEquals("T28-464", MetaTubeApiClient.extractAdultCode("T28-464 Uncensored Leaked"))
+        assertEquals("010123-612", MetaTubeApiClient.extractAdultCode("98491_3xplanet_1pondo_010123_612.mp4"))
+        assertEquals("SMBD-44", AdultReleaseCodeExtractor.extract("SMBD-44.mp4"))
+        assertEquals("SMBD-44", AdultReleaseCodeExtractor.extract("SMBD-44.8K.mkv"))
+        assertEquals("FC2-PPV-1234567", AdultReleaseCodeExtractor.extract("FC2-PPV-1234567_UNCENSORED"))
+        assertEquals("FC2-PPV-1234567", AdultReleaseCodeExtractor.extract("hhd800.com_FC2-PPV-1234567"))
+        assertEquals("FC2-PPV-1234", AdultReleaseCodeExtractor.extract("FC2-PPV-1234.mp4"))
+        assertNull(AdultReleaseCodeExtractor.extract("SMBD-44.1"))
+        assertNull(AdultReleaseCodeExtractor.extract("S01-001.1080p.mkv"))
+        assertNull(AdultReleaseCodeExtractor.extract("EURO-2024.1080p.HDTV.x264"))
+        assertNull(AdultReleaseCodeExtractor.extract("LIVE-2025.1080p.WEB-DL.mkv"))
+        assertNull(AdultReleaseCodeExtractor.extract("FIFA-2024.mp4"))
+        assertNull(AdultReleaseCodeExtractor.extract("NEWS-2024.1080p.HDTV.x264"))
+        assertNull(AdultReleaseCodeExtractor.extract("RFC-2616 HTTP Specification"))
+        assertNull(AdultReleaseCodeExtractor.extract("ISO-27001 Documentation"))
+        assertNull(MetaTubeApiClient.extractAdultCode("Ubuntu 24.04.1 LTS Desktop amd64.iso"))
+        assertNull(MetaTubeApiClient.extractAdultCode("KMS-2038 & Digital & Online Activation Suite"))
+        assertNull(MetaTubeApiClient.extractAdultCode("Xbox-DEV-2026-10-Microsoft-GDKX-10.0.26100.9661"))
+        assertNull(MetaTubeApiClient.extractAdultCode("Red Dead Redemption - [XBOX-360] [RF]"))
+        assertNull(MetaTubeApiClient.extractAdultCode("Captain Marleau - S02E01 - HDTV-720p.mkv"))
+        assertEquals(
+            "https://example.com",
+            MetaTubeApiClient.normalizeBaseUrl("example.com/"),
+        )
+        assertEquals(
+            "http://192.168.1.50:8080",
+            MetaTubeApiClient.normalizeBaseUrl("http://192.168.1.50:8080/"),
+        )
+
+        val providersJson = """
+            {"data":{"movie_providers":{"JavBus":"https://www.javbus.com","JAV321":"https://www.jav321.com"}}}
+        """.trimIndent()
+        assertEquals(2, MetaTubeApiClient.parseProvidersCount(json, providersJson))
+
+        val searchJson = """
+            {
+              "data": [
+                {
+                  "id": "SSIS-001",
+                  "number": "SSIS-001",
+                  "title": "Sample Title A",
+                  "provider": "JavBus",
+                  "homepage": "https://www.javbus.com/ja/SSIS-001",
+                  "score": 0,
+                  "release_date": "2021-02-18T00:00:00Z"
+                },
+                {
+                  "id": "ssis00001",
+                  "number": "SSIS-001",
+                  "title": "Sample Title B",
+                  "provider": "JAV321",
+                  "homepage": "https://www.jav321.com/video/ssis00001",
+                  "score": 4.5,
+                  "actors": ["葵つかさ"],
+                  "release_date": "2021-02-18T00:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+        val match = MetaTubeApiClient.parseSearchResponse(
+            json = json,
+            raw = searchJson,
+            queryCode = "SSIS-001",
+            origin = "https://mt.example.com",
+        )
+        assertNotNull(match)
+        assertEquals("metatube:JAV321:ssis00001", match?.mediaId)
+        assertEquals(MediaSource.METATUBE, match?.source)
+        assertEquals(9.0, match?.rating ?: 0.0, 0.001)
+        assertEquals(2021, match?.year)
+        assertEquals("https://mt.example.com/v1/images/primary/JAV321/ssis00001", match?.coverUrl)
+        assertEquals("演员：葵つかさ", match?.summary)
+    }
+
+    @Test
+    fun defaultMediaMetadataResolver_dispatchesRegisteredProvidersByStrategy() = runBlocking {
+        val fakeBookMedia = MediaInfo(
+            mediaId = "book:9780134685991",
+            title = "Effective Java",
+            source = MediaSource.IMDB,
+        )
+        val bookProvider = object : MetadataProvider {
+            override val supportedStrategies: Set<String> = setOf("book")
+            override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? =
+                "book:${result.infoHash}"
+            override suspend fun resolve(
+                result: MagnetResult,
+                parsed: ParsedReleaseTitle,
+                context: MetadataLookupContext,
+            ): MetadataLookupResult = MetadataLookupResult.Found(fakeBookMedia)
+        }
+        val resolver = DefaultMediaMetadataResolver(listOf(bookProvider))
+        val bookResult = MagnetResult(
+            id = "b1",
+            title = "Effective Java 3rd Edition.pdf",
+            magnetUri = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            infoHash = "0123456789abcdef0123456789abcdef01234567",
+            sizeBytes = 1024L,
+            seeders = 1,
+            leechers = 0,
+            sourceId = "knaben",
+            sourceName = "Knaben",
+            enrichStrategy = "book",
+        )
+        val otherResult = bookResult.copy(id = "o1", enrichStrategy = "other")
+        val parsed = ParsedReleaseTitle(rawTitle = bookResult.title, cleanTitle = null, mediaKey = null)
+
+        assertEquals(true, resolver.supports(bookResult, parsed))
+        assertEquals("book:${bookResult.infoHash}", resolver.cacheKey(bookResult, parsed))
+        assertEquals(MetadataLookupResult.Found(fakeBookMedia), resolver.resolve(bookResult, parsed))
+        assertEquals(false, resolver.supports(otherResult, parsed))
+        assertEquals(MetadataLookupResult.NotFound, resolver.resolve(otherResult, parsed))
     }
 }

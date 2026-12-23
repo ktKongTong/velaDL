@@ -7,6 +7,8 @@ enum class MediaSource {
     MIKAN,
     BANGUMI,
     YTS,
+    IMDB,
+    METATUBE,
 }
 
 enum class SubtitleLanguage(val label: String) {

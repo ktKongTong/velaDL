@@ -907,3 +907,128 @@ internal fun StreamingStrategyDialog(
         },
     )
 }
+
+@Composable
+internal fun MetaTubeDialog(
+    initialBaseUrl: String,
+    initialToken: String,
+    onProbe: suspend (String, String) -> Result<Int>,
+    onSave: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var baseUrl by remember(initialBaseUrl) { mutableStateOf(initialBaseUrl) }
+    var token by remember(initialToken) { mutableStateOf(initialToken) }
+    var showToken by remember { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
+    var probeMessage by remember { mutableStateOf<String?>(null) }
+    var probeOk by remember { mutableStateOf<Boolean?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("MetaTube 元数据") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "配置自建 metatube-server 地址，用于刮削成人资源（番号识别、封面代理、评分与演员）。留空则跳过刮削。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = {
+                        baseUrl = it
+                        probeMessage = null
+                        probeOk = null
+                    },
+                    label = { Text("服务地址") },
+                    placeholder = { Text("https://example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = {
+                        token = it
+                        probeMessage = null
+                        probeOk = null
+                    },
+                    label = { Text("Bearer Token（可选）") },
+                    singleLine = true,
+                    visualTransformation = if (showToken) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        TextButton(onClick = { showToken = !showToken }) {
+                            Text(if (showToken) "隐藏" else "显示", style = MaterialTheme.typography.labelSmall)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        enabled = !probing && baseUrl.isNotBlank(),
+                        onClick = {
+                            probing = true
+                            probeMessage = null
+                            probeOk = null
+                            scope.launch {
+                                val res = onProbe(baseUrl.trim(), token.trim())
+                                probing = false
+                                res.onSuccess { count ->
+                                    probeOk = true
+                                    probeMessage = "连接成功（$count 个电影 Provider）"
+                                }.onFailure { err ->
+                                    probeOk = false
+                                    probeMessage = err.message?.takeIf { it.isNotBlank() } ?: "连接失败"
+                                }
+                            }
+                        },
+                    ) {
+                        if (probing) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text("测试连接", maxLines = 1, softWrap = false)
+                    }
+                    if (!probeMessage.isNullOrBlank()) {
+                        Text(
+                            text = probeMessage.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (probeOk == true) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(baseUrl.trim(), token.trim()) },
+            ) {
+                Text("保存", maxLines = 1, softWrap = false)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (initialBaseUrl.isNotBlank() || initialToken.isNotBlank()) {
+                    TextButton(onClick = { onSave("", "") }) {
+                        Text("清除", maxLines = 1, softWrap = false)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消", maxLines = 1, softWrap = false)
+                }
+            }
+        },
+    )
+}

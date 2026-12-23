@@ -14,7 +14,6 @@ import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
@@ -116,11 +115,6 @@ class SearchRepositoryImpl(
                                         )
                                     },
                                     publishedAtEpochMs = item.sortMetrics.publishedAtEpochMs,
-                                    sourceType = when (resolvedStrategy) {
-                                        "mikan" -> SearchSourceType.MIKAN_RSS
-                                        "anime" -> SearchSourceType.NYAA_RSS
-                                        else -> null
-                                    },
                                     enrichStrategy = resolvedStrategy,
                                     pluginItem = item,
                                 )
@@ -255,6 +249,9 @@ class SettingsRepositoryImpl(
 
     override suspend fun clearPluginSourceOverrides() =
         dataStore.clearPluginSourceOverrides()
+
+    override suspend fun setMetaTubeConfig(baseUrl: String, token: String) =
+        dataStore.setMetaTubeConfig(baseUrl, token)
 
     override suspend fun setDhtEnabled(enabled: Boolean) =
         dataStore.setDhtEnabled(enabled)

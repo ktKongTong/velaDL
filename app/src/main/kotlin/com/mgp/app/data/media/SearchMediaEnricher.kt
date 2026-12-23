@@ -1,14 +1,12 @@
 package com.mgp.app.data.media
 
-import com.mgp.app.data.remote.BangumiApiClient
-import com.mgp.app.data.remote.MikanMetadataClient
+import com.mgp.app.domain.media.AdultReleaseCodeExtractor
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.ParsedReleaseTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -41,10 +39,19 @@ interface MediaMetadataResolver {
 
     /** Scoped cache key for [result], or `null` if it cannot be cached by key. */
     fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
+        if (result.enrichStrategy == "adult") {
+            val code = AdultReleaseCodeExtractor.extract(result.title) ?: return null
+            return "adult:${code.lowercase()}"
+        }
         val mediaKey = parsed.mediaKey ?: return null
         val seasonKey = parsed.season ?: 0
         return when (result.enrichStrategy) {
             "mikan", "anime" -> "anime:$mediaKey:s$seasonKey"
+            "video" -> if (hasDefaultVideoSignal(parsed)) {
+                "video:$mediaKey:y${parsed.year ?: 0}:s$seasonKey"
+            } else {
+                null
+            }
             else -> null
         }
     }
@@ -52,132 +59,55 @@ interface MediaMetadataResolver {
     /** Whether [result] is eligible for enrichment by this resolver. */
     fun supports(result: MagnetResult, parsed: ParsedReleaseTitle): Boolean = when (result.enrichStrategy) {
         "mikan" -> cacheKey(result, parsed) != null || result.infoHash.trim().length == 40
-        "anime" -> cacheKey(result, parsed) != null
+        "anime", "video", "adult" -> cacheKey(result, parsed) != null
         else -> false
     }
+
+    private fun hasDefaultVideoSignal(parsed: ParsedReleaseTitle): Boolean =
+        parsed.resolution != null ||
+            parsed.codec != null ||
+            parsed.season != null ||
+            parsed.episode != null ||
+            parsed.year != null
 }
 
+/**
+ * Strategy-dispatching [MediaMetadataResolver] backed by an extensible list of [MetadataProvider]s.
+ */
 class DefaultMediaMetadataResolver(
-    private val mikanClient: MikanMetadataClient,
-    private val bangumiClient: BangumiApiClient,
+    providers: List<MetadataProvider>,
 ) : MediaMetadataResolver {
-    private val mikanThrottleMutex = Mutex()
-    private var lastMikanRequestMs = 0L
+    private val providersByStrategy: Map<String, MetadataProvider> = buildMap {
+        for (provider in providers) {
+            for (strategy in provider.supportedStrategies) {
+                put(strategy, provider)
+            }
+        }
+    }
 
-    private val bangumiIdCacheMutex = Mutex()
-    private val mikanBangumiToMediaCache = LinkedHashMap<String, MediaInfo>(64, 0.75f, true)
+    private fun providerFor(result: MagnetResult): MetadataProvider? =
+        result.enrichStrategy?.let(providersByStrategy::get)
+
+    override fun usesHashCache(result: MagnetResult): Boolean =
+        providerFor(result)?.supportsHashCache == true
+
+    override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? =
+        providerFor(result)?.cacheKey(result, parsed)
+
+    override fun supports(result: MagnetResult, parsed: ParsedReleaseTitle): Boolean =
+        providerFor(result)?.supports(result, parsed) == true
 
     override suspend fun resolve(
         result: MagnetResult,
         parsed: ParsedReleaseTitle,
         mikanOrigin: String?,
     ): MetadataLookupResult {
-        return when (result.enrichStrategy) {
-            "mikan" -> resolveMikan(result, parsed, mikanOrigin)
-            "anime" -> resolveBangumiByTitle(parsed)
-            else -> MetadataLookupResult.NotFound
-        }
-    }
-
-    private suspend fun resolveMikan(
-        result: MagnetResult,
-        parsed: ParsedReleaseTitle,
-        mikanOrigin: String?,
-    ): MetadataLookupResult {
-        var sawTransientError = false
-
-        // Fast path: Bangumi GET search (~0.7s) avoids slow Mikan HTML fetches (4-6s) and
-        // removed/unlinked Mikan bangumi pages (e.g. 404 on /Home/Bangumi/3141).
-        if (!parsed.cleanTitle.isNullOrBlank()) {
-            when (val bgm = resolveBangumiByTitle(parsed)) {
-                is MetadataLookupResult.Found -> return bgm
-                MetadataLookupResult.TransientError -> sawTransientError = true
-                MetadataLookupResult.NotFound -> Unit
-            }
-        }
-
-        // Fallback: Mikan Episode -> Mikan Bangumi -> Bangumi subject by exact ID (or Mikan HTML fallback).
-        val origin = mikanOrigin?.takeIf { it.isNotBlank() }?.let(MikanMetadataClient::normalizeOrigin)
-            ?: "https://mikanani.me"
-        val hash = result.infoHash.trim().lowercase()
-        if (hash.length == 40) {
-            val bangumiId = try {
-                throttleMikan()
-                mikanClient.fetchBangumiIdByEpisodeHash(hash, origin)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                sawTransientError = true
-                null
-            }
-            if (!bangumiId.isNullOrBlank()) {
-                bangumiIdCacheMutex.withLock { mikanBangumiToMediaCache[bangumiId] }?.let {
-                    return MetadataLookupResult.Found(it)
-                }
-
-                val page = try {
-                    throttleMikan()
-                    mikanClient.fetchBangumiPage(bangumiId, origin)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    sawTransientError = true
-                    null
-                }
-                if (page != null) {
-                    val bgmMedia = page.bgmSubjectId?.let { subjectId ->
-                        try {
-                            bangumiClient.fetchSubjectById(subjectId)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Throwable) {
-                            sawTransientError = true
-                            null
-                        }
-                    }
-                    val resolved = bgmMedia ?: page.fallbackMedia
-                    if (resolved != null) {
-                        bangumiIdCacheMutex.withLock {
-                            mikanBangumiToMediaCache[bangumiId] = resolved
-                            if (mikanBangumiToMediaCache.size > 128) {
-                                val firstKey = mikanBangumiToMediaCache.keys.firstOrNull()
-                                if (firstKey != null) mikanBangumiToMediaCache.remove(firstKey)
-                            }
-                        }
-                        return MetadataLookupResult.Found(resolved)
-                    }
-                }
-            }
-        }
-
-        return if (sawTransientError) MetadataLookupResult.TransientError else MetadataLookupResult.NotFound
-    }
-
-    private suspend fun resolveBangumiByTitle(parsed: ParsedReleaseTitle): MetadataLookupResult {
-        val title = parsed.cleanTitle ?: return MetadataLookupResult.NotFound
-        return try {
-            val media = bangumiClient.searchAnimeSubject(title, season = parsed.season)
-            if (media != null) MetadataLookupResult.Found(media) else MetadataLookupResult.NotFound
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            MetadataLookupResult.TransientError
-        }
-    }
-
-    private suspend fun throttleMikan() {
-        val waitMs = mikanThrottleMutex.withLock {
-            val now = System.currentTimeMillis()
-            val elapsed = now - lastMikanRequestMs
-            val wait = (MIN_MIKAN_INTERVAL_MS - elapsed).coerceAtLeast(0L)
-            lastMikanRequestMs = now + wait
-            wait
-        }
-        if (waitMs > 0L) delay(waitMs)
-    }
-
-    companion object {
-        private const val MIN_MIKAN_INTERVAL_MS = 350L
+        val provider = providerFor(result) ?: return MetadataLookupResult.NotFound
+        return provider.resolve(
+            result = result,
+            parsed = parsed,
+            context = MetadataLookupContext(mikanOrigin = mikanOrigin),
+        )
     }
 }
 

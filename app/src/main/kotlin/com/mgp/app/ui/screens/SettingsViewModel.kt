@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
@@ -61,6 +62,7 @@ class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
+    private val metaTubeClient: MetaTubeApiClient,
     private val okHttpClient: OkHttpClient,
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
@@ -605,6 +607,25 @@ class SettingsViewModel(
             settingsRepository.clearPluginSourceOverrides()
         }
     }
+
+    fun setMetaTubeConfig(baseUrl: String, token: String) {
+        viewModelScope.launch {
+            settingsRepository.setMetaTubeConfig(baseUrl, token)
+        }
+    }
+
+    suspend fun probeMetaTube(baseUrl: String, token: String): Result<Int> =
+        try {
+            Result.success(
+                withTimeout(12_000L) {
+                    metaTubeClient.probeProviders(baseUrl, token)
+                },
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
 
     suspend fun probeMirror(source: SearchSource): SourceProbeState {
         val plugin = pluginRegistry.resolveForSource(source)

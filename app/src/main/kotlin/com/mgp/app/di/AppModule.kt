@@ -5,13 +5,20 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.mgp.app.data.local.AppDatabase
 import com.mgp.app.data.media.DefaultMediaMetadataResolver
 import com.mgp.app.data.media.MediaMetadataResolver
+import com.mgp.app.data.media.MetadataProvider
 import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.plugin.ImageRequestPolicy
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
-import com.mgp.app.data.remote.BangumiApiClient
-import com.mgp.app.data.remote.MikanMetadataClient
+import com.mgp.app.data.remote.metadata.BangumiApiClient
+import com.mgp.app.data.remote.metadata.BangumiMetadataProvider
+import com.mgp.app.data.remote.metadata.ImdbMetadataClient
+import com.mgp.app.data.remote.metadata.ImdbMetadataProvider
+import com.mgp.app.data.remote.metadata.MetaTubeApiClient
+import com.mgp.app.data.remote.metadata.MetaTubeMetadataProvider
+import com.mgp.app.data.remote.metadata.MikanMetadataClient
+import com.mgp.app.data.remote.metadata.MikanMetadataProvider
 import com.mgp.app.data.repository.SearchRepositoryImpl
 import com.mgp.app.data.repository.SettingsRepositoryImpl
 import com.mgp.app.data.repository.TaskRepositoryImpl
@@ -28,6 +35,7 @@ import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
@@ -86,7 +94,24 @@ val appModule = module {
 
     single { MikanMetadataClient(get()) }
     single { BangumiApiClient(get(), get()) }
-    single<MediaMetadataResolver> { DefaultMediaMetadataResolver(get(), get()) }
+    single { ImdbMetadataClient(get(), get()) }
+    single { MetaTubeApiClient(get(), get()) }
+    single<MediaMetadataResolver> {
+        val settingsRepo: SettingsRepository = get()
+        val providers: List<MetadataProvider> = listOf(
+            MikanMetadataProvider(get(), get()),
+            BangumiMetadataProvider(get()),
+            ImdbMetadataProvider(get()),
+            MetaTubeMetadataProvider(
+                metaTubeClient = get(),
+                configProvider = {
+                    val s = settingsRepo.settings.first()
+                    s.metaTubeBaseUrl to s.metaTubeToken
+                },
+            ),
+        )
+        DefaultMediaMetadataResolver(providers)
+    }
     single { SearchMediaEnricher(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
@@ -98,5 +123,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get()) }
 }

@@ -100,4 +100,6 @@ fun mediaSourceLabel(source: MediaSource): String = when (source) {
     MediaSource.BANGUMI -> "Bangumi"
     MediaSource.MIKAN -> "蜜柑"
     MediaSource.YTS -> "YTS"
+    MediaSource.IMDB -> "IMDb"
+    MediaSource.METATUBE -> "MetaTube"
 }

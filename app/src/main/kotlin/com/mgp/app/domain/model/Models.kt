@@ -11,19 +11,6 @@ import java.util.Locale
  * [id] is always identical to the owning plugin's `manifest.id`.
  */
 @Serializable
-enum class SearchSourceType {
-    KNABEN,
-    TORRENTS_CSV,
-    YTS,
-    NYAA_RSS,
-    MIKAN_RSS,
-    ACGRIP_RSS,
-    APIBAY,
-    TPB_HTML,
-    TORZNAB_RSS,
-}
-
-@Serializable
 data class SearchSource(
     val id: String,
     val name: String,
@@ -51,7 +38,6 @@ data class MagnetResult(
     val category: String = "",
     val qualityTag: String = "",
     val torrentUrl: String? = null,
-    val sourceType: SearchSourceType? = null,
     val inlineMedia: MediaInfo? = null,
     val publishedAtEpochMs: Long? = null,
     val enrichStrategy: String? = null,
@@ -185,6 +171,8 @@ data class AppSettings(
     val customTrackers: List<String> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val sources: List<SearchSource> = emptyList(),
+    val metaTubeBaseUrl: String = "",
+    val metaTubeToken: String = "",
 ) {
     val effectiveTrackers: List<String>
         get() = (customTrackers + syncedTrackers)

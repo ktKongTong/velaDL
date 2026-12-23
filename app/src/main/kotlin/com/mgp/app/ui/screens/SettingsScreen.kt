@@ -56,6 +56,7 @@ import com.mgp.app.ui.screens.settings.EditSourceDialog
 import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.MaxConcurrentDialog
 import com.mgp.app.ui.screens.settings.MaxConnectionsDialog
+import com.mgp.app.ui.screens.settings.MetaTubeDialog
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
 import com.mgp.app.ui.screens.settings.RateLimitDialog
 import com.mgp.app.ui.screens.settings.ResetSourcesDialog
@@ -140,6 +141,7 @@ fun SettingsScreen(
     }
 
     var showSourcesSheet by remember { mutableStateOf(false) }
+    var showMetaTubeDialog by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SearchSource?>(null) }
     var showResetSourcesDialog by remember { mutableStateOf(false) }
     var showTorrentEngineDialog by remember { mutableStateOf(false) }
@@ -198,6 +200,7 @@ fun SettingsScreen(
                 GeneralSectionCard(
                     settings = settings,
                     onOpenSources = { showSourcesSheet = true },
+                    onOpenMetaTube = { showMetaTubeDialog = true },
                     onEditStreamingStrategy = { showStreamingStrategyDialog = true },
                 )
             }
@@ -290,6 +293,19 @@ fun SettingsScreen(
             onSetAllEnabled = viewModel::setAllSourcesEnabled,
             onResetSources = { showResetSourcesDialog = true },
             onDismiss = { showSourcesSheet = false },
+        )
+    }
+
+    if (showMetaTubeDialog) {
+        MetaTubeDialog(
+            initialBaseUrl = settings.metaTubeBaseUrl,
+            initialToken = settings.metaTubeToken,
+            onProbe = viewModel::probeMetaTube,
+            onSave = { url, token ->
+                viewModel.setMetaTubeConfig(url, token)
+                showMetaTubeDialog = false
+            },
+            onDismiss = { showMetaTubeDialog = false },
         )
     }
 

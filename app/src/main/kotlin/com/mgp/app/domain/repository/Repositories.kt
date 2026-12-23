@@ -66,6 +66,7 @@ interface SettingsRepository {
     suspend fun clearSearchHistory()
     suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?)
     suspend fun clearPluginSourceOverrides()
+    suspend fun setMetaTubeConfig(baseUrl: String, token: String)
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)
     suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long)

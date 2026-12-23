@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
@@ -41,6 +42,7 @@ import com.mgp.app.torrent.EngineNetworkDiagnostics
 internal fun GeneralSectionCard(
     settings: AppSettings,
     onOpenSources: () -> Unit,
+    onOpenMetaTube: () -> Unit,
     onEditStreamingStrategy: () -> Unit,
 ) {
     val enabledCount = settings.sources.count { it.enabled }
@@ -55,6 +57,15 @@ internal fun GeneralSectionCard(
             icon = Icons.Rounded.TravelExplore,
             value = "$enabledCount/${settings.sources.size}",
             onClick = onOpenSources,
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "MetaTube 元数据",
+            icon = Icons.Rounded.AutoAwesome,
+            value = if (settings.metaTubeBaseUrl.isNotBlank()) "已配置" else "未配置",
+            onClick = onOpenMetaTube,
         )
 
         SettingsDivider(insetStartDp = 52)

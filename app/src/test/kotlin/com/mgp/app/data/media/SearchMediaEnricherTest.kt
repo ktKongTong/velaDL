@@ -114,6 +114,35 @@ class SearchMediaEnricherTest {
         assertNull(enricher.enrich(knabenItem, parsedUnknown))
         assertEquals(1, calls.get())
 
+        // Video strategy skips items without video signals (e.g. OS ISOs / software).
+        val osItem = MagnetResult(
+            id = "knaben:ubuntu",
+            title = "Ubuntu 24.04.1 LTS Desktop amd64.iso",
+            magnetUri = "",
+            infoHash = "c".repeat(40),
+            sizeBytes = 5_000_000_000L,
+            seeders = 100,
+            leechers = 5,
+            sourceName = "Knaben 聚合",
+            enrichStrategy = "video",
+        )
+        assertNull(enricher.enrich(osItem, ReleaseTitleParser.parse(osItem.title)))
+        assertEquals(1, calls.get())
+
+        val movieItem = MagnetResult(
+            id = "knaben:dune",
+            title = "Dune.2021.1080p.WEB-DL.x265",
+            magnetUri = "",
+            infoHash = "d".repeat(40),
+            sizeBytes = 2_000_000_000L,
+            seeders = 200,
+            leechers = 20,
+            sourceName = "Knaben 聚合",
+            enrichStrategy = "video",
+        )
+        assertNull(enricher.enrich(movieItem, ReleaseTitleParser.parse(movieItem.title)))
+        assertEquals(2, calls.get())
+
         val ytsMedia = MediaInfo(
             mediaId = "yts:tt1375666",
             title = "Inception",
@@ -127,7 +156,7 @@ class SearchMediaEnricherTest {
             inlineMedia = ytsMedia,
         )
         assertEquals(ytsMedia, enricher.enrich(ytsItem, parsedUnknown))
-        assertEquals(1, calls.get())
+        assertEquals(2, calls.get())
     }
 
     @Test

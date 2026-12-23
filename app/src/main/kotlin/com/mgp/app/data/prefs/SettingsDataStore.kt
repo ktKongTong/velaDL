@@ -53,6 +53,8 @@ class SettingsDataStore(
         val syncedTrackersJson = stringPreferencesKey("synced_trackers_json")
         val trackerListUpdatedAt = longPreferencesKey("tracker_list_updated_at")
         val customTrackersJson = stringPreferencesKey("custom_trackers_json")
+        val metaTubeBaseUrl = stringPreferencesKey("metatube_base_url")
+        val metaTubeToken = stringPreferencesKey("metatube_token")
     }
 
     val settingsFlow: Flow<AppSettings> = context.mgpDataStore.data.map { prefs ->
@@ -115,6 +117,8 @@ class SettingsDataStore(
             customTrackers = customTrackers,
             searchHistory = history,
             sources = sources,
+            metaTubeBaseUrl = prefs[Keys.metaTubeBaseUrl] ?: "",
+            metaTubeToken = prefs[Keys.metaTubeToken] ?: "",
         )
     }
 
@@ -245,6 +249,13 @@ class SettingsDataStore(
     suspend fun clearPluginSourceOverrides() {
         context.mgpDataStore.edit { prefs ->
             prefs.remove(Keys.pluginSourceOverridesJson)
+        }
+    }
+
+    suspend fun setMetaTubeConfig(baseUrl: String, token: String) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.metaTubeBaseUrl] = baseUrl.trim().trimEnd('/')
+            prefs[Keys.metaTubeToken] = token.trim()
         }
     }
 
