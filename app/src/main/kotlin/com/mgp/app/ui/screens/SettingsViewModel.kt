@@ -2,16 +2,18 @@ package com.mgp.app.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mgp.app.data.plugin.PluginRegistry
+import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
-import com.mgp.app.data.remote.TorrentSourceAdapter
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.parseTrackerLines
+import com.mgp.app.domain.plugin.PluginManifest
+import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.torrent.EngineNetworkDiagnostics
@@ -33,7 +35,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.UUID
 
 sealed interface SourceProbeState {
     data object Probing : SourceProbeState
@@ -58,11 +59,14 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    private val adapters: List<TorrentSourceAdapter>,
+    val pluginRegistry: PluginRegistry,
+    private val pluginRuntime: QuickJsPluginRuntime,
     private val okHttpClient: OkHttpClient,
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
 ) : ViewModel() {
+    val manifestsById: Map<String, PluginManifest> =
+        pluginRegistry.all().associate { it.id to it.manifest }
     private val probeStatesFlow = MutableStateFlow<Map<String, SourceProbeState>>(emptyMap())
     private val isBatchProbingFlow = MutableStateFlow(false)
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
@@ -549,60 +553,46 @@ class SettingsViewModel(
 
     fun toggleSource(sourceId: String, enabled: Boolean) {
         viewModelScope.launch {
-            val next = uiState.value.settings.sources.map { s ->
-                if (s.id == sourceId) s.copy(enabled = enabled) else s
-            }
-            settingsRepository.saveSources(next)
+            val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId } ?: return@launch
+            val manifest = manifestsById[sourceId]
+            val override = PluginSourceOverride(
+                enabled = enabled,
+                name = current.name.takeIf { manifest != null && it != manifest.name },
+                config = current.config.filter { (k, v) -> manifest?.defaultConfig()?.get(k) != v },
+            )
+            settingsRepository.updatePluginSourceOverride(sourceId, override)
         }
     }
 
     fun setAllSourcesEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            val next = uiState.value.settings.sources.map { it.copy(enabled = enabled) }
-            settingsRepository.saveSources(next)
-        }
-    }
-
-    fun updateSource(sourceId: String, name: String, baseUrl: String, apiKey: String) {
-        val trimmedUrl = baseUrl.trim()
-        val trimmedName = name.trim()
-        if (trimmedUrl.isBlank()) return
-        viewModelScope.launch {
-            val next = uiState.value.settings.sources.map { s ->
-                if (s.id == sourceId) {
-                    s.copy(
-                        name = trimmedName.ifBlank { s.name },
-                        baseUrl = trimmedUrl,
-                        apiKey = apiKey.trim(),
-                    )
-                } else {
-                    s
-                }
+            val currentSources = uiState.value.settings.sources
+            for (s in currentSources) {
+                val manifest = manifestsById[s.id]
+                val override = PluginSourceOverride(
+                    enabled = enabled,
+                    name = s.name.takeIf { manifest != null && it != manifest.name },
+                    config = s.config.filter { (k, v) -> manifest?.defaultConfig()?.get(k) != v },
+                )
+                settingsRepository.updatePluginSourceOverride(s.id, override)
             }
-            settingsRepository.saveSources(next)
-            probeStatesFlow.update { it - sourceId }
         }
     }
 
-    fun addCustomSource(name: String, type: SearchSourceType, baseUrl: String, apiKey: String) {
-        if (name.isBlank() || baseUrl.isBlank()) return
+    fun updateSourceConfig(sourceId: String, name: String, config: Map<String, String>) {
+        val manifest = manifestsById[sourceId] ?: return
+        val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId }
+        val trimmedConfig = config.mapValues { it.value.trim() }
+        val defaults = manifest.defaultConfig()
+        val diffConfig = trimmedConfig.filter { (k, v) -> defaults[k] != v }
+        val trimmedName = name.trim().ifBlank { manifest.name }
         viewModelScope.launch {
-            val next = uiState.value.settings.sources + SearchSource(
-                id = "custom_${UUID.randomUUID().toString().take(8)}",
-                name = name.trim(),
-                type = type,
-                baseUrl = baseUrl.trim(),
-                apiKey = apiKey.trim(),
-                enabled = true,
+            val override = PluginSourceOverride(
+                enabled = current?.enabled,
+                name = trimmedName.takeIf { it != manifest.name },
+                config = diffConfig,
             )
-            settingsRepository.saveSources(next)
-        }
-    }
-
-    fun removeSource(sourceId: String) {
-        viewModelScope.launch {
-            val next = uiState.value.settings.sources.filterNot { it.id == sourceId }
-            settingsRepository.saveSources(next)
+            settingsRepository.updatePluginSourceOverride(sourceId, override)
             probeStatesFlow.update { it - sourceId }
         }
     }
@@ -612,20 +602,20 @@ class SettingsViewModel(
         isBatchProbingFlow.value = false
         probeStatesFlow.value = emptyMap()
         viewModelScope.launch {
-            settingsRepository.saveSources(AppSettings.defaultSources())
+            settingsRepository.clearPluginSourceOverrides()
         }
     }
 
     suspend fun probeMirror(source: SearchSource): SourceProbeState {
-        val adapter = adapters.firstOrNull { it.supportedType == source.type }
-            ?: return SourceProbeState.Failed("暂不支持的协议类型")
+        val plugin = pluginRegistry.resolveForSource(source)
+            ?: return SourceProbeState.Failed("未找到对应插件")
         val startedNs = System.nanoTime()
         return try {
-            val results = withTimeout(8_000L) {
-                adapter.search("ubuntu", source)
+            val page = withTimeout(10_000L) {
+                pluginRuntime.search(plugin, source, query = "ubuntu", cursor = null)
             }
             val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-            SourceProbeState.Ok(latencyMs = elapsedMs, hitCount = results.size)
+            SourceProbeState.Ok(latencyMs = elapsedMs, hitCount = page.items.size)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -665,63 +655,9 @@ internal fun isValidHttpUrl(raw: String): Boolean {
         trimmed.length > 8
 }
 
-internal val MIRROR_PRESETS: Map<String, List<Pair<String, String>>> = mapOf(
-    "knaben" to listOf(
-        "官方 API" to "https://api.knaben.org/v1",
-    ),
-    "torrentscsv" to listOf(
-        "官方站" to "https://torrents-csv.com/service/search",
-    ),
-    "yts" to listOf(
-        "Accel 镜像" to "https://movies-api.accel.li/api/v2",
-        "YTS.MX" to "https://yts.mx/api/v2",
-        "YTS.LT" to "https://yts.lt/api/v2",
-    ),
-    "nyaa" to listOf(
-        "Nyaa.si" to "https://nyaa.si/?page=rss",
-        "Nyaa.land 镜像" to "https://nyaa.land/?page=rss",
-    ),
-    "sukebei" to listOf(
-        "Sukebei.nyaa.si" to "https://sukebei.nyaa.si/?page=rss",
-        "Sukebei.land 镜像" to "https://sukebei.nyaa.land/?page=rss",
-    ),
-    "tpb10" to listOf(
-        "TPB10" to "https://thepiratebay10.org",
-        "ThePirateBay" to "https://thepiratebay.org",
-    ),
-    "mikan" to listOf(
-        "Mikanani.me" to "https://mikanani.me/RSS/Search",
-        "Mikanime.tv 镜像" to "https://mikanime.tv/RSS/Search",
-    ),
-    "acgrip" to listOf(
-        "ACG.RIP" to "https://acg.rip/.xml",
-    ),
-    "apibay" to listOf(
-        "APIBay" to "https://apibay.org",
-    ),
-)
-
-internal data class SourceTypeOption(
-    val type: SearchSourceType,
-    val label: String,
-    val urlHint: String,
-)
-
 internal val TRACKER_LIST_PRESETS: List<Pair<String, String>> = listOf(
     "TrackersList Best" to "https://cf.trackerslist.com/best.txt",
     "TrackersList All" to "https://cf.trackerslist.com/all.txt",
     "ngosang Best" to "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
     "XIU2 Best" to "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt",
-)
-
-internal val ADDABLE_SOURCE_TYPES = listOf(
-    SourceTypeOption(SearchSourceType.TORZNAB_RSS, "Torznab", "https://jackett.example/api/v2.0/indexers/all/results/torznab/api"),
-    SourceTypeOption(SearchSourceType.NYAA_RSS, "Nyaa RSS", "https://nyaa.si/?page=rss"),
-    SourceTypeOption(SearchSourceType.MIKAN_RSS, "蜜柑 RSS", "https://mikanani.me/RSS/Search"),
-    SourceTypeOption(SearchSourceType.ACGRIP_RSS, "ACG.RIP", "https://acg.rip/.xml"),
-    SourceTypeOption(SearchSourceType.YTS, "YTS API", "https://yts.mx/api/v2"),
-    SourceTypeOption(SearchSourceType.APIBAY, "APIBay API", "https://apibay.org"),
-    SourceTypeOption(SearchSourceType.KNABEN, "Knaben API", "https://api.knaben.org/v1"),
-    SourceTypeOption(SearchSourceType.TORRENTS_CSV, "TorrentsCSV", "https://torrents-csv.com/service/search"),
-    SourceTypeOption(SearchSourceType.TPB_HTML, "TPB 镜像", "https://thepiratebay10.org"),
 )

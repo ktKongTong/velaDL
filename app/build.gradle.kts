@@ -113,6 +113,7 @@ dependencies {
 
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)
+    implementation(libs.quickjs.kt)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

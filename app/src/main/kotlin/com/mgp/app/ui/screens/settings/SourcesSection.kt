@@ -16,15 +16,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -40,19 +36,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.ui.screens.SourceProbeState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SourcesManagerSheet(
     sources: List<SearchSource>,
-    defaultSourcesById: Map<String, SearchSource>,
+    manifestsById: Map<String, PluginManifest>,
     probeStates: Map<String, SourceProbeState>,
     isBatchProbing: Boolean,
     onTestAll: () -> Unit,
-    onAddSource: () -> Unit,
     onEditSource: (SearchSource) -> Unit,
-    onRemoveSource: (String) -> Unit,
     onToggleSource: (String, Boolean) -> Unit,
     onSetAllEnabled: (Boolean) -> Unit,
     onResetSources: () -> Unit,
@@ -87,7 +82,7 @@ internal fun SourcesManagerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "搜索源",
+                        text = "搜索源插件",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -99,38 +94,23 @@ internal fun SourcesManagerSheet(
                         verticalPadding = 2,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                OutlinedButton(
+                    onClick = onTestAll,
+                    enabled = enabledCount > 0 && !isBatchProbing,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onTestAll,
-                        enabled = enabledCount > 0 && !isBatchProbing,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp),
-                    ) {
-                        if (isBatchProbing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("测速", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    if (isBatchProbing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
                     }
-                    FilledTonalButton(
-                        onClick = onAddSource,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("添加", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("测速", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -145,9 +125,12 @@ internal fun SourcesManagerSheet(
                         .heightIn(max = 420.dp),
                 ) {
                     itemsIndexed(sources, key = { _, src -> src.id }) { index, source ->
-                        val defaultSource = defaultSourcesById[source.id]
-                        val isBuiltin = defaultSource != null
-                        val isCustomMirror = defaultSource != null && source.baseUrl != defaultSource.baseUrl
+                        val manifest = manifestsById[source.id]
+                        val defaultBaseUrl = manifest?.defaultBaseUrl.orEmpty()
+                        val isCustomMirror = defaultBaseUrl.isNotEmpty() && source.baseUrl != defaultBaseUrl
+                        val needsConfig = manifest?.configSchema
+                            ?.filter { it.required }
+                            ?.any { source.config[it.key].isNullOrBlank() } == true
                         val probe = probeStates[source.id]
 
                         Row(
@@ -169,9 +152,9 @@ internal fun SourcesManagerSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (!isBuiltin) {
+                                    if (needsConfig) {
                                         SettingsStatusPill(
-                                            text = "自定义",
+                                            text = "待配置",
                                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
@@ -202,24 +185,12 @@ internal fun SourcesManagerSheet(
                                     }
                                 }
                                 Text(
-                                    text = source.baseUrl,
+                                    text = source.baseUrl.ifBlank { manifest?.description ?: source.id },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-                            if (!isBuiltin) {
-                                IconButton(
-                                    onClick = { onRemoveSource(source.id) },
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "删除",
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
                             }
                             Switch(
                                 checked = source.enabled,

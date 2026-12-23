@@ -70,13 +70,4 @@ data class ParsedReleaseTitle(
 }
 
 fun MagnetResult.isEligibleForMediaScraping(): Boolean =
-    inlineMedia != null ||
-        sourceType == SearchSourceType.MIKAN_RSS ||
-        sourceType == SearchSourceType.NYAA_RSS ||
-        sourceType == SearchSourceType.ACGRIP_RSS
-
-fun resolveMediaFilterKey(parsed: ParsedReleaseTitle, media: MediaInfo?): String? =
-    media?.mediaId ?: parsed.mediaKey
-
-fun resolveMediaFilterLabel(parsed: ParsedReleaseTitle, media: MediaInfo?): String? =
-    media?.title?.takeIf { it.isNotBlank() } ?: parsed.cleanTitle
+    inlineMedia != null || !enrichStrategy.isNullOrBlank()

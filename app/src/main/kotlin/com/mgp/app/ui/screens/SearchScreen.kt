@@ -152,21 +152,23 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.media.SearchMediaEnricher
+import com.mgp.app.data.plugin.PluginRegistry
+import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.remote.downloadTorrentBytes
 import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
-import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.ParsedReleaseTitle
 import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.SearchSourceType
-import com.mgp.app.domain.model.SubtitleLanguage
 import com.mgp.app.domain.model.formatBytes
-import com.mgp.app.domain.model.isEligibleForMediaScraping
-import com.mgp.app.domain.model.resolveMediaFilterKey
-import com.mgp.app.domain.model.resolveMediaFilterLabel
+import com.mgp.app.domain.plugin.PluginCardModel
+import com.mgp.app.domain.plugin.PluginFilterState
+import com.mgp.app.domain.plugin.PluginManifest
+import com.mgp.app.domain.plugin.PluginResourceItem
+import com.mgp.app.domain.plugin.PluginSearchItem
+import com.mgp.app.domain.plugin.matchesPluginFilters
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
@@ -178,15 +180,13 @@ import com.mgp.app.ui.components.LocalLiquidMenuController
 import com.mgp.app.ui.components.PosterThumbnail
 import com.mgp.app.ui.components.translucentGlassPill
 import com.mgp.app.ui.screens.search.DetailStatPill
-import com.mgp.app.ui.screens.search.GenericSearchResultCard
-import com.mgp.app.ui.screens.search.MediaFilter
-import com.mgp.app.ui.screens.search.MikanFilterSheetContent
-import com.mgp.app.ui.screens.search.MikanFilterState
-import com.mgp.app.ui.screens.search.MikanQuality
-import com.mgp.app.ui.screens.search.MikanResultCard
-import com.mgp.app.ui.screens.search.buildMikanFacets
+import com.mgp.app.ui.screens.search.PluginDetailSheetContent
+import com.mgp.app.ui.screens.search.PluginDetailUiState
+import com.mgp.app.ui.screens.search.PluginFilterSheetContent
+import com.mgp.app.ui.screens.search.PluginResultCard
 import com.mgp.app.ui.screens.search.formatPublishedDateTime
 import com.mgp.app.ui.screens.search.mediaSourceLabel
+import com.mgp.app.ui.screens.search.pluginIconVector
 import com.mgp.app.ui.screens.search.seederHealthColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -216,6 +216,7 @@ enum class SearchSortOrder(val label: String) {
 data class SearchToast(
     val message: String,
     val showViewTasksAction: Boolean = false,
+    val onViewTasks: (() -> Unit)? = null,
 )
 
 data class SearchUiState(
@@ -227,14 +228,12 @@ data class SearchUiState(
     val results: List<MagnetResult> = emptyList(),
     val parsedTitles: Map<String, ParsedReleaseTitle> = emptyMap(),
     val resolvedMedia: Map<String, MediaInfo> = emptyMap(),
-    val activeMediaFilter: MediaFilter? = null,
-    val mikanFilter: MikanFilterState = MikanFilterState(),
+    val pluginFilterState: PluginFilterState = PluginFilterState(),
+    val pluginDetail: PluginDetailUiState = PluginDetailUiState(),
     val history: List<String> = emptyList(),
     val sourceErrors: List<String> = emptyList(),
     val sortOrder: SearchSortOrder = SearchSortOrder.DEFAULT,
     val selectedSearchSourceId: String? = null,
-    val isMultiSourceSearch: Boolean = true,
-    val selectedSource: String? = null,
     val toast: SearchToast? = null,
     val enqueuingResultIds: Set<String> = emptySet(),
     val addedResultIds: Set<String> = emptySet(),
@@ -260,6 +259,8 @@ class SearchViewModel(
     private val downloadTaskManager: DownloadTaskManager,
     private val okHttpClient: OkHttpClient,
     private val mediaEnricher: SearchMediaEnricher,
+    val pluginRegistry: PluginRegistry,
+    private val pluginRuntime: QuickJsPluginRuntime,
 ) : ViewModel() {
     val queryState = TextFieldState()
 
@@ -271,21 +272,20 @@ class SearchViewModel(
     private val paginationFlow = MutableStateFlow(PaginationState())
     private val parsedTitlesFlow = MutableStateFlow<Map<String, ParsedReleaseTitle>>(emptyMap())
     private val resolvedMediaFlow = MutableStateFlow<Map<String, MediaInfo>>(emptyMap())
-    private val activeMediaFilterFlow = MutableStateFlow<MediaFilter?>(null)
-    private val mikanFilterFlow = MutableStateFlow(MikanFilterState())
+    private val pluginFilterFlow = MutableStateFlow(PluginFilterState())
+    private val pluginDetailFlow = MutableStateFlow(PluginDetailUiState())
+    private var pluginDetailJob: Job? = null
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
     private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
-    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>(null)
-    private val isMultiSourceSearchFlow = MutableStateFlow(true)
-    private val selectedSourceFlow = MutableStateFlow<String?>(null)
+    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("knaben")
     private val toastFlow = MutableStateFlow<SearchToast?>(null)
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
-    private var enrichmentScope: CoroutineScope = newEnrichmentScope()
     private var toastDismissJob: Job? = null
-    private var currentMikanOrigin: String? = null
+    private var enrichmentScope: CoroutineScope = newEnrichmentScope()
+    private var currentEnrichOrigin: String? = null
     private var currentTargetSources: List<SearchSource> = emptyList()
     private var nextCursors: Map<String, String> = emptyMap()
     private val requestedEnrichIds = HashSet<String>()
@@ -303,7 +303,6 @@ class SearchViewModel(
         val isSearching: Boolean,
         val isRefreshing: Boolean,
         val hasSearched: Boolean,
-        val isMultiSourceSearch: Boolean,
         val lastQuery: String,
         val results: List<MagnetResult>,
         val errors: List<String>,
@@ -313,14 +312,12 @@ class SearchViewModel(
     private data class SearchMediaState(
         val parsedTitles: Map<String, ParsedReleaseTitle>,
         val resolvedMedia: Map<String, MediaInfo>,
-        val activeMediaFilter: MediaFilter?,
-        val mikanFilter: MikanFilterState,
+        val pluginFilter: PluginFilterState,
     )
 
     private data class SearchInteractiveState(
         val sortOrder: SearchSortOrder,
         val selectedSearchSourceId: String?,
-        val selectedSource: String?,
         val toast: SearchToast?,
         val enqueuingIds: Set<String>,
         val addedIds: Set<String>,
@@ -332,20 +329,18 @@ class SearchViewModel(
             isSearchingFlow,
             isRefreshingFlow,
             hasSearchedFlow,
-            isMultiSourceSearchFlow,
-        ) { isSearching, isRefreshing, hasSearched, isMultiSourceSearch ->
-            listOf(isSearching, isRefreshing, hasSearched, isMultiSourceSearch)
+        ) { isSearching, isRefreshing, hasSearched ->
+            Triple(isSearching, isRefreshing, hasSearched)
         },
         combine(lastQueryFlow, resultsFlow, errorsFlow, paginationFlow) { lastQuery, results, errors, pagination ->
             listOf<Any>(lastQuery, results, errors, pagination)
         },
-    ) { flags, tail ->
+    ) { (isSearching, isRefreshing, hasSearched), tail ->
         @Suppress("UNCHECKED_CAST")
         SearchQueryState(
-            isSearching = flags[0],
-            isRefreshing = flags[1],
-            hasSearched = flags[2],
-            isMultiSourceSearch = flags[3],
+            isSearching = isSearching,
+            isRefreshing = isRefreshing,
+            hasSearched = hasSearched,
             lastQuery = tail[0] as String,
             results = tail[1] as List<MagnetResult>,
             errors = tail[2] as List<String>,
@@ -356,58 +351,45 @@ class SearchViewModel(
     private val mediaStateFlow = combine(
         parsedTitlesFlow,
         resolvedMediaFlow,
-        activeMediaFilterFlow,
-        mikanFilterFlow,
-    ) { parsed, media, filter, mikanFilter ->
+        pluginFilterFlow,
+    ) { parsed, media, pluginFilter ->
         SearchMediaState(
             parsedTitles = parsed,
             resolvedMedia = media,
-            activeMediaFilter = filter,
-            mikanFilter = mikanFilter,
+            pluginFilter = pluginFilter,
         )
     }
 
     private val interactiveStateFlow = combine(
-        combine(
-            sortOrderFlow,
-            selectedSearchSourceIdFlow,
-            selectedSourceFlow,
-            toastFlow,
-        ) { sortOrder, selectedSearchSourceId, selectedSource, toast ->
-            SearchInteractiveHeader(sortOrder, selectedSearchSourceId, selectedSource, toast)
+        combine(sortOrderFlow, selectedSearchSourceIdFlow, toastFlow) { sortOrder, selectedSearchSourceId, toast ->
+            Triple(sortOrder, selectedSearchSourceId, toast)
         },
         combine(enqueuingIdsFlow, addedIdsFlow, taskRepository.observeTasks()) { enqueuingIds, addedIds, tasks ->
             Triple(enqueuingIds, addedIds, tasks.map { it.infoHash.lowercase() }.toSet())
         },
-    ) { header, (enqueuingIds, addedIds, existingHashes) ->
+    ) { (sortOrder, selectedSearchSourceId, toast), (enqueuingIds, addedIds, existingHashes) ->
         SearchInteractiveState(
-            sortOrder = header.sortOrder,
-            selectedSearchSourceId = header.selectedSearchSourceId,
-            selectedSource = header.selectedSource,
-            toast = header.toast,
+            sortOrder = sortOrder,
+            selectedSearchSourceId = selectedSearchSourceId,
+            toast = toast,
             enqueuingIds = enqueuingIds,
             addedIds = addedIds,
             existingHashes = existingHashes,
         )
     }
 
-    private data class SearchInteractiveHeader(
-        val sortOrder: SearchSortOrder,
-        val selectedSearchSourceId: String?,
-        val selectedSource: String?,
-        val toast: SearchToast?,
-    )
-
     val uiState: StateFlow<SearchUiState> = combine(
         queryMetaFlow,
         mediaStateFlow,
         interactiveStateFlow,
+        pluginDetailFlow,
         settingsRepository.settings,
-    ) { queryMeta, mediaState, interactive, settings: AppSettings ->
-        val enabledIds = settings.sources.asSequence().filter { it.enabled }.map { it.id }.toSet()
-        val effectiveSearchSourceId = interactive.selectedSearchSourceId?.takeIf {
-            settings.sources.isEmpty() || it in enabledIds
-        }
+    ) { queryMeta, mediaState, interactive, pluginDetail, settings: AppSettings ->
+        val enabledSources = settings.sources.filter { it.enabled }
+        val effectiveSearchSourceId = enabledSources
+            .firstOrNull { it.id == interactive.selectedSearchSourceId }?.id
+            ?: enabledSources.firstOrNull { it.id == "knaben" }?.id
+            ?: enabledSources.firstOrNull()?.id
         SearchUiState(
             isSearching = queryMeta.isSearching,
             isRefreshing = queryMeta.isRefreshing,
@@ -417,14 +399,12 @@ class SearchViewModel(
             results = queryMeta.results,
             parsedTitles = mediaState.parsedTitles,
             resolvedMedia = mediaState.resolvedMedia,
-            activeMediaFilter = mediaState.activeMediaFilter,
-            mikanFilter = mediaState.mikanFilter,
+            pluginFilterState = mediaState.pluginFilter,
+            pluginDetail = pluginDetail,
             history = settings.searchHistory,
             sourceErrors = queryMeta.errors,
             sortOrder = interactive.sortOrder,
             selectedSearchSourceId = effectiveSearchSourceId,
-            isMultiSourceSearch = queryMeta.isMultiSourceSearch,
-            selectedSource = interactive.selectedSource,
             toast = interactive.toast,
             enqueuingResultIds = interactive.enqueuingIds,
             addedResultIds = interactive.addedIds,
@@ -440,9 +420,18 @@ class SearchViewModel(
         initialValue = SearchUiState(),
     )
 
-    private fun showToast(message: String, showViewTasksAction: Boolean = false, autoDismissMs: Long = 3_000L) {
+    private fun showToast(
+        message: String,
+        showViewTasksAction: Boolean = false,
+        autoDismissMs: Long = 3_000L,
+        onViewTasks: (() -> Unit)? = null,
+    ) {
         toastDismissJob?.cancel()
-        val next = SearchToast(message = message, showViewTasksAction = showViewTasksAction)
+        val next = SearchToast(
+            message = message,
+            showViewTasksAction = showViewTasksAction,
+            onViewTasks = onViewTasks,
+        )
         toastFlow.value = next
         toastDismissJob = viewModelScope.launch {
             delay(autoDismissMs)
@@ -457,24 +446,27 @@ class SearchViewModel(
         toastFlow.value = null
     }
 
-    fun notifyLinkCopied() {
-        showToast("已复制磁力链接", showViewTasksAction = false, autoDismissMs = 2_000L)
+    fun notifyCopied(message: String = "已复制磁力链接") {
+        showToast(message, showViewTasksAction = false, autoDismissMs = 2_000L)
     }
 
     fun setSortOrder(order: SearchSortOrder) {
         sortOrderFlow.value = order
     }
 
-    fun setSearchSource(sourceId: String?) {
+    fun setSearchSource(sourceId: String) {
         if (selectedSearchSourceIdFlow.value == sourceId) return
         selectedSearchSourceIdFlow.value = sourceId
-        selectedSourceFlow.value = null
-        mikanFilterFlow.value = MikanFilterState()
-        activeMediaFilterFlow.value = null
-        val targetType = uiState.value.sources.firstOrNull { it.id == sourceId }?.type
-        if (targetType == SearchSourceType.MIKAN_RSS && sortOrderFlow.value == SearchSortOrder.SEEDERS) {
-            sortOrderFlow.value = SearchSortOrder.DEFAULT
-        } else if (targetType != SearchSourceType.MIKAN_RSS && sortOrderFlow.value == SearchSortOrder.PUBLISHED_DESC) {
+        pluginFilterFlow.value = PluginFilterState()
+        val targetSource = uiState.value.sources.firstOrNull { it.id == sourceId }
+        val manifest = targetSource?.let { pluginRegistry.resolveForSource(it)?.manifest }
+        if (manifest != null) {
+            val supportedMetrics = manifest.sortOptions.map { it.metric.lowercase() }.toSet()
+            val currentMetric = sortOrderFlow.value.name.lowercase()
+            if (currentMetric != "default" && currentMetric !in supportedMetrics) {
+                sortOrderFlow.value = SearchSortOrder.DEFAULT
+            }
+        } else if (sortOrderFlow.value == SearchSortOrder.PUBLISHED_DESC) {
             sortOrderFlow.value = SearchSortOrder.DEFAULT
         }
         val currentText = queryState.text.toString().trim()
@@ -489,47 +481,70 @@ class SearchViewModel(
         }
     }
 
-    fun setSourceFilter(sourceName: String?) {
-        selectedSourceFlow.value = sourceName
+    fun setPluginSingleFilter(fieldId: String, value: String?) {
+        pluginFilterFlow.update { it.withSingle(fieldId, value) }
     }
 
-    fun setMediaFilter(filter: MediaFilter?) {
-        activeMediaFilterFlow.value = if (activeMediaFilterFlow.value?.key == filter?.key) null else filter
+    fun togglePluginMultiFilter(fieldId: String, value: String) {
+        pluginFilterFlow.update { it.toggleMulti(fieldId, value) }
     }
 
-    fun clearMediaFilter() {
-        activeMediaFilterFlow.value = null
+    fun togglePluginSwitchFilter(fieldId: String) {
+        pluginFilterFlow.update { it.toggleSwitch(fieldId) }
     }
 
-    fun setMikanReleaseGroup(group: String?) {
-        mikanFilterFlow.update { current ->
-            current.copy(releaseGroup = if (current.releaseGroup == group) null else group)
-        }
+    fun clearPluginFilters() {
+        pluginFilterFlow.value = PluginFilterState()
     }
 
-    fun setMikanQuality(quality: MikanQuality?) {
-        mikanFilterFlow.update { current ->
-            current.copy(quality = quality)
-        }
-    }
+    fun loadPluginDetail(result: MagnetResult, forceRefresh: Boolean = false) {
+        val pluginItem = result.pluginItem ?: return
+        val source = currentTargetSources.firstOrNull { it.name == result.sourceName }
+            ?: uiState.value.sources.firstOrNull { it.name == result.sourceName }
+            ?: return
+        val plugin = pluginRegistry.resolveForSource(source) ?: return
+        if (!plugin.manifest.capabilities.detail) return
 
-    fun toggleMikanSubtitleLanguage(language: SubtitleLanguage) {
-        mikanFilterFlow.update { current ->
-            val next = if (language in current.subtitleLanguages) {
-                current.subtitleLanguages - language
-            } else {
-                current.subtitleLanguages + language
+        pluginDetailJob?.cancel()
+        pluginDetailFlow.value = PluginDetailUiState(isLoading = true)
+        pluginDetailJob = viewModelScope.launch {
+            try {
+                val detail = pluginRuntime.loadDetail(plugin, source, pluginItem, forceRefresh)
+                pluginDetailFlow.value = PluginDetailUiState(isLoading = false, detail = detail)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                pluginDetailFlow.value = PluginDetailUiState(
+                    isLoading = false,
+                    error = t.message ?: "请求失败",
+                )
             }
-            current.copy(subtitleLanguages = next)
         }
     }
 
-    fun toggleMikanBatchOnly() {
-        mikanFilterFlow.update { it.copy(batchOnly = !it.batchOnly) }
+    fun clearPluginDetail() {
+        pluginDetailJob?.cancel()
+        pluginDetailFlow.value = PluginDetailUiState()
     }
 
-    fun clearMikanFilters() {
-        mikanFilterFlow.value = MikanFilterState()
+    fun startPluginResourceDownload(
+        resource: PluginResourceItem,
+        sourceName: String,
+        onViewTasks: (() -> Unit)? = null,
+    ) {
+        val action = resource.downloadAction
+        val synthetic = MagnetResult(
+            id = resource.id,
+            title = action?.title?.takeIf { it.isNotBlank() } ?: resource.title,
+            magnetUri = action?.uri ?: resource.magnetUri,
+            infoHash = action?.infoHash ?: resource.infoHash,
+            sizeBytes = if (resource.sizeBytes > 0L) resource.sizeBytes else (action?.sizeBytes ?: 0L),
+            seeders = 0,
+            leechers = 0,
+            sourceName = sourceName,
+            torrentUrl = action?.torrentUrl ?: resource.torrentUrl,
+        )
+        startResultDownload(synthetic, onViewTasks)
     }
 
     /**
@@ -539,11 +554,11 @@ class SearchViewModel(
     fun requestEnrichment(items: List<MagnetResult>) {
         if (items.isEmpty()) return
         val scope = enrichmentScope
-        val mikanOrigin = currentMikanOrigin
+        val enrichOrigin = currentEnrichOrigin
         val parsedMap = parsedTitlesFlow.value
         val toFetch = items.filter { item ->
             item.inlineMedia == null &&
-                item.isEligibleForMediaScraping() &&
+                !item.enrichStrategy.isNullOrBlank() &&
                 item.id !in resolvedMediaFlow.value &&
                 requestedEnrichIds.add(item.id)
         }
@@ -551,7 +566,7 @@ class SearchViewModel(
         for (item in toFetch) {
             val parsed = parsedMap[item.id] ?: ReleaseTitleParser.parse(item.title)
             scope.launch {
-                val info = mediaEnricher.enrich(item, parsed, mikanOrigin)
+                val info = mediaEnricher.enrich(item, parsed, enrichOrigin)
                 if (info != null) {
                     resolvedMediaFlow.update { current ->
                         if (current[item.id] == info) current else current + (item.id to info)
@@ -621,25 +636,26 @@ class SearchViewModel(
             hasSearchedFlow.value = true
             val enabledSources = settingsRepository.settings.first().sources.filter { it.enabled }
             val requestedSourceId = selectedSearchSourceIdFlow.value
-            val selectedSingle = requestedSourceId?.let { id -> enabledSources.firstOrNull { it.id == id } }
-            if (requestedSourceId != null && selectedSingle == null) {
-                selectedSearchSourceIdFlow.value = null
+            val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }
+                ?: enabledSources.firstOrNull { it.id == "knaben" }
+                ?: enabledSources.firstOrNull()
+            if (targetSource == null) {
+                isSearchingFlow.value = false
+                isRefreshingFlow.value = false
+                resultsFlow.value = emptyList()
+                errorsFlow.value = listOf("请先在设置中启用至少一个搜索源")
+                return@launch
             }
-            val targetSources = if (selectedSingle != null) {
-                listOf(selectedSingle)
-            } else {
-                enabledSources
+            if (selectedSearchSourceIdFlow.value != targetSource.id) {
+                selectedSearchSourceIdFlow.value = targetSource.id
             }
+            val targetSources = listOf(targetSource)
             currentTargetSources = targetSources
-            currentMikanOrigin = targetSources.firstOrNull { it.type == SearchSourceType.MIKAN_RSS }?.baseUrl
-            val multiSource = targetSources.size > 1
-            isMultiSourceSearchFlow.value = multiSource
-            if (!fromPullToRefresh || !multiSource) {
-                selectedSourceFlow.value = null
-            }
+            currentEnrichOrigin = targetSources.firstOrNull {
+                pluginRegistry.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
+            }?.baseUrl
             if (!fromPullToRefresh) {
-                activeMediaFilterFlow.value = null
-                mikanFilterFlow.value = MikanFilterState()
+                pluginFilterFlow.value = PluginFilterState()
             }
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)
@@ -668,7 +684,6 @@ class SearchViewModel(
                     resultsFlow.value = emptyList()
                     parsedTitlesFlow.value = emptyMap()
                     resolvedMediaFlow.value = emptyMap()
-                    activeMediaFilterFlow.value = null
                     nextCursors = emptyMap()
                     paginationFlow.value = PaginationState()
                 }
@@ -761,7 +776,10 @@ class SearchViewModel(
         }
     }
 
-    fun startResultDownload(result: MagnetResult) {
+    fun startResultDownload(
+        result: MagnetResult,
+        onViewTasks: (() -> Unit)? = null,
+    ) {
         if (result.id in enqueuingIdsFlow.value) return
         viewModelScope.launch {
             enqueuingIdsFlow.update { it + result.id }
@@ -786,6 +804,7 @@ class SearchViewModel(
                                 "已添加到任务：${res.task.title}"
                             },
                             showViewTasksAction = true,
+                            onViewTasks = onViewTasks,
                         )
                     }.onFailure { err ->
                         showToast(err.message ?: "下载种子文件失败")
@@ -806,6 +825,7 @@ class SearchViewModel(
                             "已添加到任务：${res.task.title}"
                         },
                         showViewTasksAction = true,
+                        onViewTasks = onViewTasks,
                     )
                 }.onFailure { err ->
                     showToast(err.message ?: "添加任务失败")
@@ -818,6 +838,7 @@ class SearchViewModel(
     override fun onCleared() {
         searchJob?.cancel()
         loadMoreJob?.cancel()
+        pluginDetailJob?.cancel()
         enrichmentScope.cancel()
         toastDismissJob?.cancel()
         super.onCleared()
@@ -843,7 +864,7 @@ fun SearchScreen(
 
     var isSearchFocused by remember { mutableStateOf(false) }
     var detailResult by remember { mutableStateOf<MagnetResult?>(null) }
-    var showMikanFilterSheet by remember { mutableStateOf(false) }
+    var showPluginFilterSheet by remember { mutableStateOf(false) }
 
     fun triggerSearch(text: String) {
         keyboard?.hide()
@@ -857,7 +878,7 @@ fun SearchScreen(
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_magnet", link))
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        viewModel.notifyLinkCopied()
+        viewModel.notifyCopied()
     }
 
     fun isResultInTasks(item: MagnetResult): Boolean {
@@ -869,64 +890,55 @@ fun SearchScreen(
         }
     }
 
-    val availableSources = remember(state.results) {
-        state.results.map { it.sourceName }.distinct()
+    val activePluginManifest: PluginManifest? = remember(
+        state.selectedSearchSourceId,
+        state.sources,
+    ) {
+        state.sources.firstOrNull { it.id == state.selectedSearchSourceId }
+            ?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
     }
 
-    val isMikanMode = remember(state.selectedSearchSourceId, state.sources, state.results) {
-        val selectedType = state.sources.firstOrNull { it.id == state.selectedSearchSourceId }?.type
-        selectedType == SearchSourceType.MIKAN_RSS ||
-            (state.results.isNotEmpty() && state.results.all { it.sourceType == SearchSourceType.MIKAN_RSS })
-    }
-
-    val availableSortOrders = remember(isMikanMode) {
-        if (isMikanMode) {
-            listOf(SearchSortOrder.DEFAULT, SearchSortOrder.PUBLISHED_DESC, SearchSortOrder.SIZE)
+    val availableSortOrders = remember(activePluginManifest) {
+        val sortOptions = activePluginManifest?.sortOptions
+        if (!sortOptions.isNullOrEmpty()) {
+            sortOptions.mapNotNull { opt ->
+                when (opt.metric.lowercase()) {
+                    "default" -> SearchSortOrder.DEFAULT
+                    "published_desc" -> SearchSortOrder.PUBLISHED_DESC
+                    "seeders" -> SearchSortOrder.SEEDERS
+                    "size" -> SearchSortOrder.SIZE
+                    else -> null
+                }
+            }.ifEmpty { listOf(SearchSortOrder.DEFAULT) }
         } else {
             listOf(SearchSortOrder.DEFAULT, SearchSortOrder.SEEDERS, SearchSortOrder.SIZE)
         }
     }
 
-    val mikanFacets = remember(isMikanMode, state.results, state.parsedTitles) {
-        if (!isMikanMode) {
-            null
+    val activePluginItems = remember(activePluginManifest, state.results) {
+        if (activePluginManifest == null) {
+            emptyList()
         } else {
-            val parsedList = state.results.mapNotNull { state.parsedTitles[it.id] }
-            buildMikanFacets(parsedList)
+            state.results.mapNotNull { it.pluginItem }
         }
     }
 
     val sortedResults = remember(
         state.results,
         state.sortOrder,
-        state.selectedSource,
-        state.activeMediaFilter,
-        state.mikanFilter,
-        isMikanMode,
-        state.parsedTitles,
-        state.resolvedMedia,
+        state.pluginFilterState,
+        activePluginManifest,
     ) {
-        val bySource = if (state.selectedSource == null) {
-            state.results
-        } else {
-            state.results.filter { it.sourceName == state.selectedSource }
-        }
-        val mediaFilter = state.activeMediaFilter
-        val byMedia = if (mediaFilter == null) {
-            bySource
-        } else {
-            bySource.filter { item ->
-                val media = state.resolvedMedia[item.id] ?: item.inlineMedia
-                val parsed = state.parsedTitles[item.id]
-                val effectiveKey = parsed?.let { resolveMediaFilterKey(it, media) } ?: media?.mediaId
-                effectiveKey == mediaFilter.key ||
-                    (mediaFilter.fallbackMediaKey != null && parsed?.mediaKey == mediaFilter.fallbackMediaKey)
+        val filtered = if (activePluginManifest != null &&
+            activePluginManifest.filters.isNotEmpty() &&
+            state.pluginFilterState.hasActiveFilter
+        ) {
+            state.results.filter { item ->
+                val pItem = item.pluginItem ?: return@filter false
+                matchesPluginFilters(pItem, activePluginManifest.filters, state.pluginFilterState)
             }
-        }
-        val filtered = if (isMikanMode && state.mikanFilter.hasActiveFilter) {
-            byMedia.filter { item -> state.mikanFilter.matches(state.parsedTitles[item.id]) }
         } else {
-            byMedia
+            state.results
         }
         when (state.sortOrder) {
             SearchSortOrder.DEFAULT -> filtered
@@ -1005,7 +1017,6 @@ fun SearchScreen(
     }
     var searchSourceAnchor by remember { mutableStateOf<Rect?>(null) }
     var sortAnchor by remember { mutableStateOf<Rect?>(null) }
-    var sourceFilterAnchor by remember { mutableStateOf<Rect?>(null) }
     val showInlineHistory = state.history.isNotEmpty() && (!state.hasSearched || state.results.isEmpty())
     val currentQueryText = viewModel.queryState.text.toString().trim()
     val filteredHistory = remember(state.history, currentQueryText) {
@@ -1062,7 +1073,7 @@ fun SearchScreen(
                                 text = if (activeSearchSource != null) {
                                     "正在搜索 ${activeSearchSource.name}..."
                                 } else {
-                                    "正在聚合搜索多个资源站..."
+                                    "请先启用搜索源..."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1159,9 +1170,7 @@ fun SearchScreen(
                                 ResultSummaryStrip(
                                     resultCount = sortedResults.size,
                                     totalCount = state.results.size,
-                                    isFiltered = state.activeMediaFilter != null ||
-                                        (isMikanMode && state.mikanFilter.hasActiveFilter) ||
-                                        state.selectedSource != null,
+                                    isFiltered = activePluginManifest != null && state.pluginFilterState.hasActiveFilter,
                                 )
                             }
                         }
@@ -1188,7 +1197,7 @@ fun SearchScreen(
                                             } else if (state.hasSearched) {
                                                 "可尝试更换关键词，或点击右下角 + 直接粘贴磁力链接。"
                                             } else {
-                                                "输入关键词聚合搜索资源，或点击右下角 + 添加磁力链接 / 导入 .torrent 文件。"
+                                                "输入关键词搜索当前数据源，或点击右下角 + 添加磁力链接 / 导入 .torrent 文件。"
                                             },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1211,72 +1220,55 @@ fun SearchScreen(
                         } else {
                             items(sortedResults, key = { it.id }) { item ->
                                 val isAdded = isResultInTasks(item)
-                                val parsed = state.parsedTitles[item.id]
                                 val media = state.resolvedMedia[item.id] ?: item.inlineMedia
-                                val mediaFilter = parsed?.let { p ->
-                                    val key = resolveMediaFilterKey(p, media)
-                                    val label = resolveMediaFilterLabel(p, media)
-                                    if (key != null && label != null) {
-                                        MediaFilter(
-                                            key = key,
-                                            label = label,
-                                            fallbackMediaKey = if (media == null) p.mediaKey else null,
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                } ?: media?.let { m ->
-                                    MediaFilter(key = m.mediaId, label = m.title)
-                                }
-                                if (item.sourceType == SearchSourceType.MIKAN_RSS) {
-                                    MikanResultCard(
-                                        item = item,
-                                        parsed = parsed,
-                                        media = media,
-                                        isEnqueuing = item.id in state.enqueuingResultIds,
-                                        isAdded = isAdded,
-                                        onClick = {
-                                            keyboard?.hide()
-                                            focusManager.clearFocus()
-                                            detailResult = item
-                                        },
-                                        onLongClick = { copyResultLink(item) },
-                                        onActionClick = {
-                                            keyboard?.hide()
-                                            focusManager.clearFocus()
-                                            if (isAdded) {
+                                val pluginItem = item.pluginItem ?: PluginSearchItem(
+                                    id = item.id,
+                                    title = item.title,
+                                    card = PluginCardModel(title = item.title),
+                                    torrentUrl = item.torrentUrl,
+                                    magnetUri = item.magnetUri,
+                                    infoHash = item.infoHash,
+                                )
+                                PluginResultCard(
+                                    pluginItem = pluginItem,
+                                    media = media,
+                                    isAdded = isAdded,
+                                    isEnqueuing = item.id in state.enqueuingResultIds,
+                                    onCardClick = {
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
+                                        detailResult = item
+                                        if (pluginItem.primaryAction.type == "open_detail") {
+                                            viewModel.loadPluginDetail(item)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        val longPress = pluginItem.longPressAction
+                                        val copyText = longPress?.text
+                                            ?: item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
+                                        if (copyText.isNotBlank()) {
+                                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                            clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_copy", copyText))
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.notifyCopied(longPress?.toast ?: "已复制磁力链接")
+                                        }
+                                    },
+                                    onCtaClick = {
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
+                                        when (pluginItem.card.ctaAction?.type) {
+                                            "open_detail" -> {
+                                                detailResult = item
+                                                viewModel.loadPluginDetail(item)
+                                            }
+                                            else -> if (isAdded) {
                                                 onNavigateToTasks()
                                             } else {
-                                                viewModel.startResultDownload(item)
+                                                viewModel.startResultDownload(item, onNavigateToTasks)
                                             }
-                                        },
-                                    )
-                                } else {
-                                    GenericSearchResultCard(
-                                        item = item,
-                                        parsed = parsed,
-                                        media = media,
-                                        isActiveMediaFilter = mediaFilter != null && state.activeMediaFilter?.key == mediaFilter.key,
-                                        isEnqueuing = item.id in state.enqueuingResultIds,
-                                        isAdded = isAdded,
-                                        onClick = {
-                                            keyboard?.hide()
-                                            focusManager.clearFocus()
-                                            detailResult = item
-                                        },
-                                        onLongClick = { copyResultLink(item) },
-                                        onMediaChipClick = null,
-                                        onActionClick = {
-                                            keyboard?.hide()
-                                            focusManager.clearFocus()
-                                            if (isAdded) {
-                                                onNavigateToTasks()
-                                            } else {
-                                                viewModel.startResultDownload(item)
-                                            }
-                                        },
-                                    )
-                                }
+                                        }
+                                    },
+                                )
                             }
 
                             item(key = "pagination_footer") {
@@ -1387,7 +1379,6 @@ fun SearchScreen(
 
         // Floating Liquid Glass search bar + filter icons capsule refracting scrolling results underneath
         val searchBarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
-        val showSourceFilter = state.isMultiSourceSearch && availableSources.size > 1
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1426,25 +1417,13 @@ fun SearchScreen(
                                 liquidMenu?.show(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = false,
-                                    items = buildList {
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "全部",
-                                                icon = searchSourceIcon(null),
-                                                selected = state.selectedSearchSourceId == null,
-                                                onClick = { viewModel.setSearchSource(null) },
-                                            ),
+                                    items = enabledSources.map { source ->
+                                        LiquidMenuItem(
+                                            label = source.name,
+                                            icon = searchSourceIcon(source, viewModel.pluginRegistry),
+                                            selected = state.selectedSearchSourceId == source.id,
+                                            onClick = { viewModel.setSearchSource(source.id) },
                                         )
-                                        enabledSources.forEach { source ->
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = source.name,
-                                                    icon = searchSourceIcon(source),
-                                                    selected = state.selectedSearchSourceId == source.id,
-                                                    onClick = { viewModel.setSearchSource(source.id) },
-                                                ),
-                                            )
-                                        }
                                     },
                                 )
                             }
@@ -1454,7 +1433,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Icon(
-                        imageVector = searchSourceIcon(activeSearchSource),
+                        imageVector = searchSourceIcon(activeSearchSource, viewModel.pluginRegistry),
                         contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
                         tint = if (activeSearchSource != null) {
                             MaterialTheme.colorScheme.primary
@@ -1617,54 +1596,22 @@ fun SearchScreen(
                         )
                     }
 
-                    val activeFilterCount = if (isMikanMode) {
-                        state.mikanFilter.activeFilterCount + if (state.activeMediaFilter != null) 1 else 0
-                    } else {
-                        (if (state.selectedSource != null) 1 else 0) + if (state.activeMediaFilter != null) 1 else 0
-                    }
-                    if (showSourceFilter || isMikanMode) {
+                    val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
+                    val activeFilterCount = if (hasPluginFilters) state.pluginFilterState.activeCount else 0
+                    if (hasPluginFilters) {
                         val isFilterActive = activeFilterCount > 0
                         IconButton(
                             onClick = {
                                 keyboard?.hide()
                                 focusManager.clearFocus()
-                                if (isMikanMode) {
-                                    showMikanFilterSheet = true
-                                } else {
-                                    sourceFilterAnchor?.let { anchor ->
-                                        liquidMenu?.show(
-                                            anchorBoundsInRoot = anchor,
-                                            alignEnd = true,
-                                            items = buildList {
-                                                add(
-                                                    LiquidMenuItem(
-                                                        label = "全部源",
-                                                        selected = state.selectedSource == null,
-                                                        onClick = { viewModel.setSourceFilter(null) },
-                                                    ),
-                                                )
-                                                availableSources.forEach { source ->
-                                                    add(
-                                                        LiquidMenuItem(
-                                                            label = source,
-                                                            selected = state.selectedSource == source,
-                                                            onClick = { viewModel.setSourceFilter(source) },
-                                                        ),
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
+                                showPluginFilterSheet = true
                             },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .onGloballyPositioned { sourceFilterAnchor = it.boundsInRoot() },
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.FilterAlt,
-                                    contentDescription = if (isMikanMode) "筛选蜜柑资源" else state.selectedSource?.let { "筛选源：$it" } ?: "筛选源：全部源",
+                                    contentDescription = "筛选 ${activePluginManifest.name}",
                                     tint = if (isFilterActive) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -1859,7 +1806,11 @@ fun SearchScreen(
                             TextButton(
                                 onClick = {
                                     viewModel.dismissToast()
-                                    onNavigateToTasks()
+                                    if (toast.onViewTasks != null) {
+                                        toast.onViewTasks.invoke()
+                                    } else {
+                                        onNavigateToTasks()
+                                    }
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp),
@@ -1889,34 +1840,80 @@ fun SearchScreen(
         }
     }
 
-    if (showMikanFilterSheet && mikanFacets != null) {
+    val filterManifest = activePluginManifest
+    if (showPluginFilterSheet && filterManifest != null && filterManifest.filters.isNotEmpty()) {
         val filterSheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         )
         ModalBottomSheet(
-            onDismissRequest = { showMikanFilterSheet = false },
+            onDismissRequest = { showPluginFilterSheet = false },
             sheetState = filterSheetState,
         ) {
-            MikanFilterSheetContent(
+            PluginFilterSheetContent(
+                manifest = filterManifest,
+                allPluginItems = activePluginItems,
                 resultCount = sortedResults.size,
-                facets = mikanFacets,
-                filter = state.mikanFilter,
-                hasActiveMediaFilter = state.activeMediaFilter != null,
-                onSelectReleaseGroup = viewModel::setMikanReleaseGroup,
-                onSelectQuality = viewModel::setMikanQuality,
-                onToggleSubtitleLanguage = viewModel::toggleMikanSubtitleLanguage,
-                onToggleBatchOnly = viewModel::toggleMikanBatchOnly,
-                onClearAll = {
-                    viewModel.clearMikanFilters()
-                    viewModel.clearMediaFilter()
-                },
-                onDismiss = { showMikanFilterSheet = false },
+                filterState = state.pluginFilterState,
+                onSelectSingle = viewModel::setPluginSingleFilter,
+                onToggleMulti = viewModel::togglePluginMultiFilter,
+                onToggleSwitch = viewModel::togglePluginSwitchFilter,
+                onClearAll = viewModel::clearPluginFilters,
+                onDismiss = { showPluginFilterSheet = false },
             )
         }
     }
 
     detailResult?.let { item ->
+        val itemSource = state.sources.firstOrNull { it.name == item.sourceName }
+        val itemManifest = itemSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
+        val itemPluginData = item.pluginItem
+        if (itemPluginData != null && itemManifest?.capabilities?.detail == true) {
+            val sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+            )
+            val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ModalBottomSheet(
+                onDismissRequest = {
+                    detailResult = null
+                    viewModel.clearPluginDetail()
+                },
+                sheetState = sheetState,
+                containerColor = sheetContainerColor,
+                dragHandle = null,
+            ) {
+                PluginDetailSheetContent(
+                    item = itemPluginData,
+                    detailState = state.pluginDetail,
+                    sheetContainerColor = sheetContainerColor,
+                    existingTaskHashes = state.existingTaskHashes,
+                    enqueuingResultIds = state.enqueuingResultIds,
+                    onRetry = { viewModel.loadPluginDetail(item, forceRefresh = true) },
+                    onCopyText = { text, toast ->
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_copy", text))
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.notifyCopied(toast ?: "已复制磁力链接")
+                    },
+                    onOpenMagnet = { uri ->
+                        detailResult = null
+                        viewModel.clearPluginDetail()
+                        onOpenMagnet(uri)
+                    },
+                    onDownloadResource = { res ->
+                        viewModel.startPluginResourceDownload(res, item.sourceName, onNavigateToTasks)
+                    },
+                    onNavigateToTasks = {
+                        detailResult = null
+                        viewModel.clearPluginDetail()
+                        onNavigateToTasks()
+                    },
+                )
+            }
+            return@let
+        }
+
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -1936,10 +1933,11 @@ fun SearchScreen(
             dragHandle = null,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (hasBackdropCover && detailMedia != null) {
+                if (hasBackdropCover) {
+                    val coverMedia = detailMedia
                     PosterThumbnail(
-                        coverUrl = detailMedia.coverUrl,
-                        contentDescription = detailMedia.title,
+                        coverUrl = coverMedia.coverUrl,
+                        contentDescription = coverMedia.title,
                         shape = RectangleShape,
                         showPlaceholder = false,
                         modifier = Modifier
@@ -2069,11 +2067,11 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val isMikanItem = item.sourceType == SearchSourceType.MIKAN_RSS
+                            val supportsSeeders = itemManifest?.capabilities?.supportsSeeders ?: true
                             if (item.sizeBytes > 0L) {
                                 DetailStatPill(text = formatBytes(item.sizeBytes))
                             }
-                            if (!isMikanItem) {
+                            if (supportsSeeders) {
                                 DetailStatPill(
                                     text = "${item.seeders} 做种",
                                     contentColor = seederHealthColor(item.seeders),
@@ -2151,7 +2149,7 @@ fun SearchScreen(
                                     if (isAdded) {
                                         onNavigateToTasks()
                                     } else {
-                                        viewModel.startResultDownload(item)
+                                        viewModel.startResultDownload(item, onNavigateToTasks)
                                     }
                                 },
                                 enabled = !isEnqueuing,
@@ -2203,19 +2201,12 @@ private fun ResultSummaryStrip(
     }
 }
 
-private fun searchSourceIcon(source: SearchSource?): ImageVector {
+private fun searchSourceIcon(source: SearchSource?, registry: PluginRegistry? = null): ImageVector {
     if (source == null) return Icons.Rounded.TravelExplore
-    return when {
-        source.id == "nyaa" -> Icons.Rounded.Pets
-        source.id == "sukebei" -> Icons.Rounded.LocalFireDepartment
-        source.type == SearchSourceType.KNABEN -> Icons.Rounded.Hub
-        source.type == SearchSourceType.TORRENTS_CSV -> Icons.Rounded.Dataset
-        source.type == SearchSourceType.YTS -> Icons.Rounded.Movie
-        source.type == SearchSourceType.NYAA_RSS -> Icons.Rounded.Pets
-        source.type == SearchSourceType.MIKAN_RSS -> Icons.Rounded.LiveTv
-        source.type == SearchSourceType.ACGRIP_RSS -> Icons.Rounded.Subtitles
-        source.type == SearchSourceType.APIBAY -> Icons.Rounded.Anchor
-        source.type == SearchSourceType.TPB_HTML -> Icons.Rounded.Sailing
-        else -> Icons.Rounded.RssFeed
+    val manifest = registry?.get(source.id)?.manifest
+    return if (manifest != null) {
+        pluginIconVector(manifest.icon)
+    } else {
+        Icons.Rounded.RssFeed
     }
 }

@@ -5,7 +5,6 @@ import com.mgp.app.data.remote.MikanMetadataClient
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.ParsedReleaseTitle
-import com.mgp.app.domain.model.SearchSourceType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -35,6 +34,27 @@ interface MediaMetadataResolver {
         parsed: ParsedReleaseTitle,
         mikanOrigin: String? = null,
     ): MetadataLookupResult
+
+    /** Whether this resolver handles hash-keyed cache lookups for [result]. */
+    fun usesHashCache(result: MagnetResult): Boolean =
+        result.enrichStrategy == "mikan"
+
+    /** Scoped cache key for [result], or `null` if it cannot be cached by key. */
+    fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
+        val mediaKey = parsed.mediaKey ?: return null
+        val seasonKey = parsed.season ?: 0
+        return when (result.enrichStrategy) {
+            "mikan", "anime" -> "anime:$mediaKey:s$seasonKey"
+            else -> null
+        }
+    }
+
+    /** Whether [result] is eligible for enrichment by this resolver. */
+    fun supports(result: MagnetResult, parsed: ParsedReleaseTitle): Boolean = when (result.enrichStrategy) {
+        "mikan" -> cacheKey(result, parsed) != null || result.infoHash.trim().length == 40
+        "anime" -> cacheKey(result, parsed) != null
+        else -> false
+    }
 }
 
 class DefaultMediaMetadataResolver(
@@ -52,11 +72,9 @@ class DefaultMediaMetadataResolver(
         parsed: ParsedReleaseTitle,
         mikanOrigin: String?,
     ): MetadataLookupResult {
-        return when (result.sourceType) {
-            SearchSourceType.MIKAN_RSS -> resolveMikan(result, parsed, mikanOrigin)
-            SearchSourceType.NYAA_RSS,
-            SearchSourceType.ACGRIP_RSS,
-            -> resolveBangumiByTitle(parsed)
+        return when (result.enrichStrategy) {
+            "mikan" -> resolveMikan(result, parsed, mikanOrigin)
+            "anime" -> resolveBangumiByTitle(parsed)
             else -> MetadataLookupResult.NotFound
         }
     }
@@ -196,9 +214,10 @@ class SearchMediaEnricher(
     ): MediaInfo? {
         result.inlineMedia?.let { return it }
         val normalizedHash = result.infoHash.trim().lowercase()
-        val cacheKey = buildCacheKey(result, parsed)
+        val usesHashCache = resolver.usesHashCache(result)
+        val cacheKey = resolver.cacheKey(result, parsed)
         return mutex.withLock {
-            if (result.sourceType == SearchSourceType.MIKAN_RSS && normalizedHash.length == 40) {
+            if (usesHashCache && normalizedHash.length == 40) {
                 (cacheByHash[normalizedHash] as? CacheEntry.Hit)?.info?.let { return@withLock it }
             }
             if (cacheKey != null) {
@@ -212,9 +231,9 @@ class SearchMediaEnricher(
     /**
      * Resolves metadata for [result] via singleflight + LRU cache.
      *
-     * Notice we coalesce on [mediaKey] across the same source group so 15 episodes of the same
-     * anime from Mikan/Nyaa/ACG.RIP only fire a single upstream lookup; if a Mikan item has an
-     * unparseable title (`mediaKey == null`), we still coalesce by `infoHash`.
+     * Notice we coalesce on the provider-scoped cache key so 15 episodes of the same
+     * title only fire a single upstream lookup; if a hash-cacheable item has no title key,
+     * we still coalesce by `infoHash`.
      */
     suspend fun enrich(
         result: MagnetResult,
@@ -223,26 +242,21 @@ class SearchMediaEnricher(
     ): MediaInfo? {
         result.inlineMedia?.let { return it }
 
-        val isMikan = result.sourceType == SearchSourceType.MIKAN_RSS
-        val isAnimeSource = isMikan ||
-            result.sourceType == SearchSourceType.NYAA_RSS ||
-            result.sourceType == SearchSourceType.ACGRIP_RSS
-        if (!isAnimeSource) return null
+        if (!resolver.supports(result, parsed)) return null
 
         val normalizedHash = result.infoHash.trim().lowercase()
-        val mediaKey = parsed.mediaKey
-        val cacheKey = buildCacheKey(result, parsed)
+        val usesHashCache = resolver.usesHashCache(result)
+        val cacheKey = resolver.cacheKey(result, parsed)
 
-        // If we have neither a usable mediaKey nor a Mikan 40-hex hash, skip scraping safely.
-        if (cacheKey == null && !(isMikan && normalizedHash.length == 40)) {
+        // If we have neither a usable cache key nor a hash-cacheable 40-hex hash, skip safely.
+        if (cacheKey == null && !(usesHashCache && normalizedHash.length == 40)) {
             return null
         }
 
         val flightKey = cacheKey ?: "hash:$normalizedHash"
 
         val (deferred, isOwner) = mutex.withLock {
-            // Check hash cache first for Mikan items.
-            if (isMikan && normalizedHash.length == 40) {
+            if (usesHashCache && normalizedHash.length == 40) {
                 when (val h = cacheByHash[normalizedHash]) {
                     is CacheEntry.Hit -> return h.info
                     CacheEntry.Miss -> return null
@@ -290,7 +304,7 @@ class SearchMediaEnricher(
                     if (cacheKey != null) {
                         putLru(cacheByKey, cacheKey, entry, maxKeyCacheSize)
                     }
-                    if (isMikan && normalizedHash.length == 40) {
+                    if (usesHashCache && normalizedHash.length == 40) {
                         putLru(cacheByHash, normalizedHash, entry, maxHashCacheSize)
                     }
                 }
@@ -311,18 +325,6 @@ class SearchMediaEnricher(
                     }
                 }
             }
-        }
-    }
-
-    private fun buildCacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
-        val mediaKey = parsed.mediaKey ?: return null
-        val seasonKey = parsed.season ?: 0
-        return when (result.sourceType) {
-            SearchSourceType.MIKAN_RSS,
-            SearchSourceType.NYAA_RSS,
-            SearchSourceType.ACGRIP_RSS,
-            -> "anime:$mediaKey:s$seasonKey"
-            else -> null
         }
     }
 

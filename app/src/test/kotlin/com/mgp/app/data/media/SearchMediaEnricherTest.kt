@@ -5,7 +5,6 @@ import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.ParsedReleaseTitle
-import com.mgp.app.domain.model.SearchSourceType
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -50,7 +49,7 @@ class SearchMediaEnricherTest {
                 seeders = 100,
                 leechers = 10,
                 sourceName = "蜜柑计划",
-                sourceType = SearchSourceType.MIKAN_RSS,
+                enrichStrategy = "mikan",
             )
         }
 
@@ -71,7 +70,7 @@ class SearchMediaEnricherTest {
             seeders = 50,
             leechers = 2,
             sourceName = "Nyaa",
-            sourceType = SearchSourceType.NYAA_RSS,
+            enrichStrategy = "anime",
         )
         assertEquals(frierenMedia, enricher.enrich(page2Item, ReleaseTitleParser.parse(page2Item.title)))
         assertEquals(1, calls.get())
@@ -101,7 +100,7 @@ class SearchMediaEnricherTest {
             seeders = 1,
             leechers = 0,
             sourceName = "Nyaa",
-            sourceType = SearchSourceType.NYAA_RSS,
+            enrichStrategy = "anime",
         )
         val parsedUnknown = ReleaseTitleParser.parse(unknownAnime.title)
         assertNull(enricher.enrich(unknownAnime, parsedUnknown))
@@ -110,7 +109,7 @@ class SearchMediaEnricherTest {
 
         val knabenItem = unknownAnime.copy(
             id = "knaben:1",
-            sourceType = SearchSourceType.KNABEN,
+            enrichStrategy = null,
         )
         assertNull(enricher.enrich(knabenItem, parsedUnknown))
         assertEquals(1, calls.get())
@@ -124,7 +123,7 @@ class SearchMediaEnricherTest {
         )
         val ytsItem = unknownAnime.copy(
             id = "yts:1",
-            sourceType = SearchSourceType.YTS,
+            enrichStrategy = null,
             inlineMedia = ytsMedia,
         )
         assertEquals(ytsMedia, enricher.enrich(ytsItem, parsedUnknown))
@@ -155,7 +154,7 @@ class SearchMediaEnricherTest {
             seeders = 5,
             leechers = 1,
             sourceName = "蜜柑计划",
-            sourceType = SearchSourceType.MIKAN_RSS,
+            enrichStrategy = "mikan",
         )
         val parsedNoisy = ReleaseTitleParser.parse(noisyMikan.title)
         assertNull(parsedNoisy.mediaKey)
@@ -193,7 +192,7 @@ class SearchMediaEnricherTest {
                 seeders = 1,
                 leechers = 0,
                 sourceName = "Nyaa",
-                sourceType = SearchSourceType.NYAA_RSS,
+                enrichStrategy = "anime",
             )
             async { enricher.enrich(item, ReleaseTitleParser.parse(item.title)) }
         }.awaitAll()
@@ -227,7 +226,7 @@ class SearchMediaEnricherTest {
             seeders = 0,
             leechers = 0,
             sourceName = "蜜柑计划",
-            sourceType = SearchSourceType.MIKAN_RSS,
+            enrichStrategy = "mikan",
         )
         val parsed = ReleaseTitleParser.parse(item.title)
 
@@ -269,7 +268,7 @@ class SearchMediaEnricherTest {
             seeders = 0,
             leechers = 0,
             sourceName = "蜜柑计划",
-            sourceType = SearchSourceType.MIKAN_RSS,
+            enrichStrategy = "mikan",
         )
         val s1Item = MagnetResult(
             id = "mikan:s1",
@@ -280,7 +279,7 @@ class SearchMediaEnricherTest {
             seeders = 0,
             leechers = 0,
             sourceName = "蜜柑计划",
-            sourceType = SearchSourceType.MIKAN_RSS,
+            enrichStrategy = "mikan",
         )
 
         val parsedS2 = ReleaseTitleParser.parse(s2Item.title)

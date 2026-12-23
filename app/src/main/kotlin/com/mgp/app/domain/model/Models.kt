@@ -1,9 +1,15 @@
 package com.mgp.app.domain.model
 
+import com.mgp.app.domain.plugin.PluginSearchItem
 import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.util.Locale
 
+/**
+ * Effective 1:1 search source resolved from a plugin's `manifest.json` defaults
+ * overlaid with the user's persisted [com.mgp.app.domain.plugin.PluginSourceOverride].
+ * [id] is always identical to the owning plugin's `manifest.id`.
+ */
 @Serializable
 enum class SearchSourceType {
     KNABEN,
@@ -21,11 +27,15 @@ enum class SearchSourceType {
 data class SearchSource(
     val id: String,
     val name: String,
-    val type: SearchSourceType,
-    val baseUrl: String,
-    val apiKey: String = "",
     val enabled: Boolean = true,
-)
+    val config: Map<String, String> = emptyMap(),
+) {
+    val baseUrl: String
+        get() = config["baseUrl"].orEmpty()
+
+    val apiKey: String
+        get() = config["apiKey"].orEmpty()
+}
 
 @Serializable
 data class MagnetResult(
@@ -37,12 +47,15 @@ data class MagnetResult(
     val seeders: Int,
     val leechers: Int,
     val sourceName: String,
+    val sourceId: String = "",
     val category: String = "",
     val qualityTag: String = "",
     val torrentUrl: String? = null,
     val sourceType: SearchSourceType? = null,
     val inlineMedia: MediaInfo? = null,
     val publishedAtEpochMs: Long? = null,
+    val enrichStrategy: String? = null,
+    val pluginItem: PluginSearchItem? = null,
 )
 
 @Serializable
@@ -171,7 +184,7 @@ data class AppSettings(
     val trackerListUpdatedAtMs: Long = 0L,
     val customTrackers: List<String> = emptyList(),
     val searchHistory: List<String> = emptyList(),
-    val sources: List<SearchSource> = defaultSources(),
+    val sources: List<SearchSource> = emptyList(),
 ) {
     val effectiveTrackers: List<String>
         get() = (customTrackers + syncedTrackers)
@@ -203,62 +216,6 @@ data class AppSettings(
             "https://1337.abcvg.info:443/announce",
             "https://tracker.bt4g.com:443/announce",
             "http://nyaa.tracker.wf:7777/announce",
-        )
-        fun defaultSources(): List<SearchSource> = listOf(
-            SearchSource(
-                id = "knaben",
-                name = "Knaben 聚合",
-                type = SearchSourceType.KNABEN,
-                baseUrl = "https://api.knaben.org/v1",
-            ),
-            SearchSource(
-                id = "torrentscsv",
-                name = "TorrentsCSV",
-                type = SearchSourceType.TORRENTS_CSV,
-                baseUrl = "https://torrents-csv.com/service/search",
-            ),
-            SearchSource(
-                id = "yts",
-                name = "YTS",
-                type = SearchSourceType.YTS,
-                baseUrl = "https://movies-api.accel.li/api/v2",
-            ),
-            SearchSource(
-                id = "nyaa",
-                name = "Nyaa",
-                type = SearchSourceType.NYAA_RSS,
-                baseUrl = "https://nyaa.si/?page=rss",
-            ),
-            SearchSource(
-                id = "sukebei",
-                name = "Sukebei",
-                type = SearchSourceType.NYAA_RSS,
-                baseUrl = "https://sukebei.nyaa.si/?page=rss",
-            ),
-            SearchSource(
-                id = "tpb10",
-                name = "TPB10",
-                type = SearchSourceType.TPB_HTML,
-                baseUrl = "https://thepiratebay10.org",
-            ),
-            SearchSource(
-                id = "mikan",
-                name = "蜜柑计划",
-                type = SearchSourceType.MIKAN_RSS,
-                baseUrl = "https://mikanani.me/RSS/Search",
-            ),
-            SearchSource(
-                id = "acgrip",
-                name = "ACG.RIP",
-                type = SearchSourceType.ACGRIP_RSS,
-                baseUrl = "https://acg.rip/.xml",
-            ),
-            SearchSource(
-                id = "apibay",
-                name = "APIBay",
-                type = SearchSourceType.APIBAY,
-                baseUrl = "https://apibay.org",
-            ),
         )
     }
 }

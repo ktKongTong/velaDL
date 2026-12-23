@@ -45,7 +45,6 @@ import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.ui.screens.settings.AddManualTrackerDialog
-import com.mgp.app.ui.screens.settings.AddSourceDialog
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
 import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
 import com.mgp.app.ui.screens.settings.CustomBackgroundDialog
@@ -85,7 +84,7 @@ fun SettingsScreen(
     val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
     val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
-    val defaultSourcesById = remember { AppSettings.defaultSources().associateBy { it.id } }
+    val manifestsById = viewModel.manifestsById
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(context, settings.trackerListUrl, settings.syncedTrackers.size) {
@@ -142,7 +141,6 @@ fun SettingsScreen(
 
     var showSourcesSheet by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SearchSource?>(null) }
-    var showAddSourceDialog by remember { mutableStateOf(false) }
     var showResetSourcesDialog by remember { mutableStateOf(false) }
     var showTorrentEngineDialog by remember { mutableStateOf(false) }
     var showStorageLocationDialog by remember { mutableStateOf(false) }
@@ -283,13 +281,11 @@ fun SettingsScreen(
     if (showSourcesSheet) {
         SourcesManagerSheet(
             sources = settings.sources,
-            defaultSourcesById = defaultSourcesById,
+            manifestsById = manifestsById,
             probeStates = uiState.probeStates,
             isBatchProbing = uiState.isBatchProbing,
             onTestAll = viewModel::testAllEnabledSources,
-            onAddSource = { showAddSourceDialog = true },
             onEditSource = { editingSource = it },
-            onRemoveSource = viewModel::removeSource,
             onToggleSource = viewModel::toggleSource,
             onSetAllEnabled = viewModel::setAllSourcesEnabled,
             onResetSources = { showResetSourcesDialog = true },
@@ -298,16 +294,21 @@ fun SettingsScreen(
     }
 
     editingSource?.let { src ->
-        EditSourceDialog(
-            source = src,
-            defaultSource = defaultSourcesById[src.id],
-            onProbeMirror = viewModel::probeMirror,
-            onSave = { name, url, key ->
-                viewModel.updateSource(src.id, name, url, key)
-                editingSource = null
-            },
-            onDismiss = { editingSource = null },
-        )
+        val manifest = manifestsById[src.id]
+        if (manifest != null) {
+            EditSourceDialog(
+                source = src,
+                manifest = manifest,
+                onProbeMirror = viewModel::probeMirror,
+                onSave = { name, config ->
+                    viewModel.updateSourceConfig(src.id, name, config)
+                    editingSource = null
+                },
+                onDismiss = { editingSource = null },
+            )
+        } else {
+            editingSource = null
+        }
     }
     if (showResetSourcesDialog) {
         ResetSourcesDialog(
@@ -316,15 +317,6 @@ fun SettingsScreen(
                 showResetSourcesDialog = false
             },
             onDismiss = { showResetSourcesDialog = false },
-        )
-    }
-    if (showAddSourceDialog) {
-        AddSourceDialog(
-            onAdd = { name, type, url, key ->
-                viewModel.addCustomSource(name, type, url, key)
-                showAddSourceDialog = false
-            },
-            onDismiss = { showAddSourceDialog = false },
         )
     }
     if (showTorrentEngineDialog) {

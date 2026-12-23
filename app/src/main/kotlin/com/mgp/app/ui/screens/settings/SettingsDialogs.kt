@@ -57,14 +57,12 @@ import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.parseTrackerLines
+import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.engine.BuiltinEngineDescriptors
 import com.mgp.app.engine.EngineCapability
-import com.mgp.app.ui.screens.ADDABLE_SOURCE_TYPES
-import com.mgp.app.ui.screens.MIRROR_PRESETS
 import com.mgp.app.ui.screens.SourceProbeState
 import com.mgp.app.ui.screens.TRACKER_LIST_PRESETS
 import com.mgp.app.ui.screens.isValidHttpUrl
@@ -77,111 +75,117 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun EditSourceDialog(
     source: SearchSource,
-    defaultSource: SearchSource?,
+    manifest: PluginManifest,
     onProbeMirror: suspend (SearchSource) -> SourceProbeState,
-    onSave: (name: String, baseUrl: String, apiKey: String) -> Unit,
+    onSave: (name: String, config: Map<String, String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val presets = MIRROR_PRESETS[source.id].orEmpty()
+    val defaultConfig = remember(manifest.id) { manifest.defaultConfig() }
     var nameInput by remember(source.id) { mutableStateOf(source.name) }
-    var urlInput by remember(source.id) { mutableStateOf(source.baseUrl) }
-    var keyInput by remember(source.id) { mutableStateOf(source.apiKey) }
+    var fieldValues by remember(source.id) {
+        mutableStateOf(
+            LinkedHashMap<String, String>().apply {
+                putAll(defaultConfig)
+                putAll(source.config)
+            }.toMap(),
+        )
+    }
     var localProbe by remember(source.id) { mutableStateOf<SourceProbeState?>(null) }
     val coroutineScope = rememberCoroutineScope()
-    val urlValid = isValidHttpUrl(urlInput)
+
+    val isValid = manifest.configSchema.all { field ->
+        val value = fieldValues[field.key].orEmpty().trim()
+        when {
+            field.required && value.isEmpty() -> false
+            field.type == "url" && value.isNotEmpty() -> isValidHttpUrl(value)
+            else -> true
+        }
+    }
+    val hasChangesFromDefault = manifest.configSchema.any { field ->
+        fieldValues[field.key].orEmpty().trim() != defaultConfig[field.key].orEmpty().trim()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("配置 ${source.name}") },
+        title = { Text("配置 ${manifest.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (defaultSource == null) {
+                manifest.configSchema.forEachIndexed { idx, field ->
+                    val currentVal = fieldValues[field.key].orEmpty()
+                    val isUrl = field.type == "url"
+                    val isSecret = field.type == "secret"
+                    val isLast = idx == manifest.configSchema.lastIndex
+                    val hasUrlError = isUrl && currentVal.isNotBlank() && !isValidHttpUrl(currentVal)
+
                     OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = {
-                        urlInput = it
-                        localProbe = null
-                    },
-                    label = { Text("Base URL / 镜像地址") },
-                    singleLine = true,
-                    isError = urlInput.isNotBlank() && !urlValid,
-                    supportingText = if (urlInput.isNotBlank() && !urlValid) {
-                        { Text("请输入以 http:// 或 https:// 开头的地址") }
-                    } else {
-                        null
-                    },
-                    trailingIcon = if (urlInput.isNotEmpty()) {
-                        {
-                            IconButton(onClick = {
-                                urlInput = ""
-                                localProbe = null
-                            }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除")
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = if (source.type == SearchSourceType.TORZNAB_RSS) ImeAction.Next else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (urlValid) {
-                                onSave(nameInput, urlInput, keyInput)
-                            }
+                        value = currentVal,
+                        onValueChange = { next ->
+                            fieldValues = fieldValues + (field.key to next)
+                            localProbe = null
                         },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (presets.size > 1) {
-                    Text(
-                        text = "快捷镜像预设",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        presets.forEach { (label, presetUrl) ->
-                            FilterChip(
-                                selected = urlInput.trim().equals(presetUrl, ignoreCase = true),
-                                onClick = {
-                                    urlInput = presetUrl
-                                    localProbe = null
-                                },
-                                shape = CircleShape,
-                                label = { Text(label, maxLines = 1, softWrap = false) },
-                            )
-                        }
-                    }
-                }
-                if (source.type == SearchSourceType.TORZNAB_RSS) {
-                    OutlinedTextField(
-                        value = keyInput,
-                        onValueChange = { keyInput = it },
-                        label = { Text("API Key（可选）") },
+                        label = { Text(field.label) },
+                        placeholder = if (field.placeholder.isNotBlank()) {
+                            { Text(field.placeholder) }
+                        } else {
+                            null
+                        },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        isError = hasUrlError,
+                        supportingText = if (hasUrlError) {
+                            { Text("请输入以 http:// 或 https:// 开头的地址") }
+                        } else {
+                            null
+                        },
+                        trailingIcon = if (!isSecret && currentVal.isNotEmpty()) {
+                            {
+                                IconButton(onClick = {
+                                    fieldValues = fieldValues + (field.key to "")
+                                    localProbe = null
+                                }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清除")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (isUrl) KeyboardType.Uri else KeyboardType.Text,
+                            imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
+                        ),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                if (urlValid) {
-                                    onSave(nameInput, urlInput, keyInput)
+                                if (isValid) {
+                                    onSave(nameInput, fieldValues)
                                 }
                             },
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (field.presets.size > 1) {
+                        Text(
+                            text = "快捷预设",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            field.presets.forEach { preset ->
+                                FilterChip(
+                                    selected = currentVal.trim().equals(preset.value, ignoreCase = true),
+                                    onClick = {
+                                        fieldValues = fieldValues + (field.key to preset.value)
+                                        localProbe = null
+                                    },
+                                    shape = CircleShape,
+                                    label = { Text(preset.label, maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+                    }
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,14 +196,11 @@ internal fun EditSourceDialog(
                             coroutineScope.launch(Dispatchers.IO) {
                                 localProbe = SourceProbeState.Probing
                                 localProbe = onProbeMirror(
-                                    source.copy(
-                                        baseUrl = urlInput.trim(),
-                                        apiKey = keyInput.trim(),
-                                    ),
+                                    source.copy(config = fieldValues.mapValues { it.value.trim() }),
                                 )
                             }
                         },
-                        enabled = urlValid && localProbe !is SourceProbeState.Probing,
+                        enabled = isValid && localProbe !is SourceProbeState.Probing,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.height(32.dp),
@@ -210,12 +211,13 @@ internal fun EditSourceDialog(
                             Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("测试地址", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                        Text("测试插件", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                     }
-                    if (defaultSource != null && urlInput.trim() != defaultSource.baseUrl) {
+                    if (hasChangesFromDefault) {
                         TextButton(
                             onClick = {
-                                urlInput = defaultSource.baseUrl
+                                fieldValues = defaultConfig
+                                nameInput = manifest.name
                                 localProbe = null
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -241,8 +243,8 @@ internal fun EditSourceDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(nameInput, urlInput, keyInput) },
-                enabled = urlValid,
+                onClick = { onSave(nameInput, fieldValues) },
+                enabled = isValid,
             ) {
                 Text("保存", maxLines = 1, softWrap = false)
             }
@@ -262,113 +264,11 @@ internal fun ResetSourcesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("恢复默认搜索源") },
-        text = { Text("将重置内置搜索源的默认镜像与开关状态，并移除自定义源，确认继续？") },
+        title = { Text("恢复默认插件配置") },
+        text = { Text("将清除所有搜索源插件的用户覆盖配置，恢复各插件 manifest 声明的默认值，确认继续？") },
         confirmButton = {
             Button(onClick = onConfirm) {
                 Text("恢复", maxLines = 1, softWrap = false)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", maxLines = 1, softWrap = false)
-            }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun AddSourceDialog(
-    onAdd: (name: String, type: SearchSourceType, baseUrl: String, apiKey: String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var nameInput by remember { mutableStateOf("") }
-    var urlInput by remember { mutableStateOf("") }
-    var keyInput by remember { mutableStateOf("") }
-    var selectedOption by remember { mutableStateOf(ADDABLE_SOURCE_TYPES.first()) }
-    val urlValid = isValidHttpUrl(urlInput)
-    val canSubmit = nameInput.isNotBlank() && urlValid
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("添加自定义源 / 镜像") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ADDABLE_SOURCE_TYPES.forEach { option ->
-                        FilterChip(
-                            selected = selectedOption.type == option.type,
-                            onClick = { selectedOption = option },
-                            shape = CircleShape,
-                            label = { Text(option.label, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text("名称（如 Jackett / Nyaa 镜像）") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("接口或镜像地址") },
-                    placeholder = { Text(selectedOption.urlHint) },
-                    singleLine = true,
-                    isError = urlInput.isNotBlank() && !urlValid,
-                    supportingText = if (urlInput.isNotBlank() && !urlValid) {
-                        { Text("请输入以 http:// 或 https:// 开头的地址") }
-                    } else {
-                        null
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = if (selectedOption.type == SearchSourceType.TORZNAB_RSS) ImeAction.Next else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (canSubmit) {
-                                onAdd(nameInput, selectedOption.type, urlInput, keyInput)
-                            }
-                        },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                AnimatedVisibility(
-                    visible = selectedOption.type == SearchSourceType.TORZNAB_RSS,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    OutlinedTextField(
-                        value = keyInput,
-                        onValueChange = { keyInput = it },
-                        label = { Text("API Key（可选）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (canSubmit) {
-                                    onAdd(nameInput, selectedOption.type, urlInput, keyInput)
-                                }
-                            },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onAdd(nameInput, selectedOption.type, urlInput, keyInput) },
-                enabled = canSubmit,
-            ) {
-                Text("添加", maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {

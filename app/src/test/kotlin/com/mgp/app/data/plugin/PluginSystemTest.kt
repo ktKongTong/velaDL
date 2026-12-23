@@ -1,0 +1,187 @@
+package com.mgp.app.data.plugin
+
+import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.plugin.PluginCardModel
+import com.mgp.app.domain.plugin.PluginFilterState
+import com.mgp.app.domain.plugin.PluginManifest
+import com.mgp.app.domain.plugin.PluginSearchItem
+import com.mgp.app.domain.plugin.PluginSourceOverride
+import com.mgp.app.domain.plugin.buildDynamicFilterOptions
+import com.mgp.app.domain.plugin.matchesPluginFilters
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class PluginSystemTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    private fun loadPlugin(id: String): LoadedPlugin {
+        val dir = listOf(
+            File("build/generated/builtin-plugins/plugins/$id"),
+            File("app/build/generated/builtin-plugins/plugins/$id"),
+        ).firstOrNull { it.isDirectory }
+            ?: error("built plugin '$id' not found — run :app:buildBuiltinPlugins first")
+        val manifest = json.decodeFromString(
+            PluginManifest.serializer(),
+            File(dir, "manifest.json").readText(),
+        )
+        return LoadedPlugin(manifest, File(dir, "main.js").readText())
+    }
+
+    @Test
+    fun coreBtAndMikanPlugins_resolveDefaultsOverridesAndImageHeaders() {
+        val knaben = loadPlugin("knaben")
+        val mikan = loadPlugin("mikan_rss")
+        val registry = PluginRegistry(listOf(knaben, mikan))
+
+        val defaults = registry.resolveSources(emptyMap())
+        assertEquals(listOf("knaben", "mikan_rss"), defaults.map { it.id })
+        assertTrue(knaben.manifest.capabilities.pagination)
+        assertTrue(knaben.manifest.capabilities.supportsSeeders)
+        assertFalse(mikan.manifest.capabilities.pagination)
+        assertFalse(mikan.manifest.capabilities.supportsSeeders)
+        assertEquals("mikan", mikan.manifest.mediaEnrich.strategy)
+
+        val overridden = registry.resolveSources(
+            mapOf(
+                "mikan_rss" to PluginSourceOverride(
+                    enabled = false,
+                    config = mapOf("baseUrl" to "https://mikanime.tv/RSS/Search"),
+                ),
+                "removed_plugin" to PluginSourceOverride(enabled = true),
+            ),
+        )
+        assertEquals(2, overridden.size)
+        val mikanResolved = overridden.first { it.id == "mikan_rss" }
+        assertFalse(mikanResolved.enabled)
+        assertEquals("https://mikanime.tv/RSS/Search", mikanResolved.baseUrl)
+    }
+
+    @Test
+    fun declarativeFilters_matchMikanAndDynamicOptionsCorrectly() {
+        val mikan = loadPlugin("mikan_rss").manifest
+        val items = listOf(
+            PluginSearchItem(
+                id = "1",
+                title = "Show A 4K CHS CHT",
+                card = PluginCardModel(title = "Show A"),
+                filterData = mapOf(
+                    "resolution" to JsonPrimitive("4k"),
+                    "languages" to JsonArray(listOf(JsonPrimitive("CHS"), JsonPrimitive("CHT"))),
+                    "releaseGroup" to JsonPrimitive("GroupA"),
+                    "isBatch" to JsonPrimitive(true),
+                ),
+            ),
+            PluginSearchItem(
+                id = "2",
+                title = "Show B 1080p CHS",
+                card = PluginCardModel(title = "Show B"),
+                filterData = mapOf(
+                    "resolution" to JsonPrimitive("1080p"),
+                    "languages" to JsonArray(listOf(JsonPrimitive("CHS"))),
+                    "releaseGroup" to JsonPrimitive("GroupA"),
+                    "isBatch" to JsonPrimitive(false),
+                ),
+            ),
+            PluginSearchItem(
+                id = "3",
+                title = "Show C 2160p JPN",
+                card = PluginCardModel(title = "Show C"),
+                filterData = mapOf(
+                    "resolution" to JsonPrimitive("2160p"),
+                    "languages" to JsonArray(listOf(JsonPrimitive("JPN"))),
+                    "releaseGroup" to JsonPrimitive("GroupB"),
+                    "isBatch" to JsonPrimitive(true),
+                ),
+            ),
+        )
+
+        val quality2160 = PluginFilterState().withSingle("quality", "2160p")
+        assertEquals(listOf("1", "3"), items.filter { matchesPluginFilters(it, mikan.filters, quality2160) }.map { it.id })
+
+        val chsAndCht = PluginFilterState().toggleMulti("languages", "CHS").toggleMulti("languages", "CHT")
+        assertEquals(listOf("1"), items.filter { matchesPluginFilters(it, mikan.filters, chsAndCht) }.map { it.id })
+
+        val batchOnly = PluginFilterState().toggleSwitch("batchOnly")
+        assertEquals(listOf("1", "3"), items.filter { matchesPluginFilters(it, mikan.filters, batchOnly) }.map { it.id })
+
+        val groupSpec = mikan.filters.first { it.id == "releaseGroup" }
+        val dynamic = buildDynamicFilterOptions(items, groupSpec)
+        assertEquals("GroupA", dynamic[0].value)
+        assertEquals(2, dynamic[0].count)
+        assertEquals("GroupB", dynamic[1].value)
+        assertEquals(1, dynamic[1].count)
+    }
+
+    @Test
+    fun urlGuard_blocksSsrfAndEnforcesAllowlist() {
+        val allowed = setOf("mikanani.me", "*.example.com")
+        QuickJsPluginRuntime.validatePluginUrl("https://mikanani.me/RSS/Search?searchstr=test", allowed)
+        QuickJsPluginRuntime.validatePluginUrl("https://sub.example.com/api", allowed)
+
+        listOf(
+            "file:///etc/passwd",
+            "http://127.0.0.1:8080/secret",
+            "http://localhost/admin",
+            "http://10.0.0.1/internal",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/test",
+            "https://evil.org/steal",
+        ).forEach { badUrl ->
+            val threw = runCatching { QuickJsPluginRuntime.validatePluginUrl(badUrl, allowed) }.isFailure
+            assertTrue("Expected blocked URL: $badUrl", threw)
+        }
+    }
+
+    @Test
+    fun detailCacheKeyAndLenientOverrides_isolateCorrectly() {
+        val s1 = SearchSource("src_a", "A1", true, mapOf("baseUrl" to "https://mirror1.example.com"))
+        val s2 = SearchSource("src_a", "A2", true, mapOf("baseUrl" to "https://mirror2.example.com"))
+        assertNotEquals(
+            QuickJsPluginRuntime.buildDetailCacheKey("src_a", s1, "item-1"),
+            QuickJsPluginRuntime.buildDetailCacheKey("src_a", s2, "item-1"),
+        )
+
+        val raw = """
+            {
+              "mikan_rss": {"enabled": true, "config": {"baseUrl": "https://mikanime.tv/RSS/Search"}},
+              "broken": "not-an-object",
+              "knaben": {"enabled": false}
+            }
+        """.trimIndent()
+        val decoded = SettingsDataStore.decodeOverridesLeniently(json, raw)
+        assertEquals(setOf("mikan_rss", "knaben"), decoded.keys)
+        assertEquals("https://mikanime.tv/RSS/Search", decoded["mikan_rss"]?.config?.get("baseUrl"))
+        assertEquals(false, decoded["knaben"]?.enabled)
+    }
+
+    @Test
+    fun torrentscsvPlugin_delegatesAdultCodeExtractionToHostBridge() {
+        val plugin = loadPlugin("torrentscsv")
+        assertTrue(plugin.scriptSource.contains("host.media.extractAdultCode("))
+        assertFalse(plugin.scriptSource.contains("RELEASE_CODE_REGEX"))
+        assertFalse(plugin.scriptSource.contains("FC2_PPV_REGEX"))
+    }
+
+    @Test
+    fun rssPlugins_bundleSelfContainedXmlParserWithoutHostXml() {
+        listOf("nyaa_rss", "sukebei_rss", "torznab_rss", "acgrip_rss", "mikan_rss").forEach { id ->
+            val plugin = loadPlugin(id)
+            assertFalse("$id should not call host.xml.parseRss(", plugin.scriptSource.contains("host.xml.parseRss("))
+            assertFalse("$id should not depend on host.xml.parse(", plugin.scriptSource.contains("host.xml.parse("))
+            assertTrue("$id should bundle its own XML parser", plugin.scriptSource.contains("selfClosingTags"))
+        }
+    }
+}

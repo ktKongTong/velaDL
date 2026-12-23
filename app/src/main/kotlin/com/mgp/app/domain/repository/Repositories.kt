@@ -8,6 +8,7 @@ import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
+import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
 
 data class SearchPage(
@@ -63,7 +64,8 @@ interface SettingsRepository {
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()
-    suspend fun saveSources(sources: List<SearchSource>)
+    suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?)
+    suspend fun clearPluginSourceOverrides()
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)
     suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long)

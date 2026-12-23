@@ -3,15 +3,21 @@ package com.mgp.app.data.repository
 import com.mgp.app.data.local.DownloadTaskDao
 import com.mgp.app.data.local.toDomain
 import com.mgp.app.data.local.toEntity
+import com.mgp.app.data.plugin.PluginRegistry
+import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
-import com.mgp.app.data.remote.TorrentSourceAdapter
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.Ipv6Mode
+import com.mgp.app.domain.model.MagnetResult
+import com.mgp.app.domain.model.MediaInfo
+import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
+import com.mgp.app.domain.model.SearchSourceType
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
+import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.domain.repository.SearchOutcome
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
@@ -26,8 +32,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeout
 
 class SearchRepositoryImpl(
-    private val adapters: List<TorrentSourceAdapter>,
-    private val perSourceTimeoutMs: Long = 12_000L,
+    private val pluginRegistry: PluginRegistry,
+    private val pluginRuntime: QuickJsPluginRuntime,
+    private val perSourceTimeoutMs: Long = 18_000L,
 ) : SearchRepository {
     override suspend fun search(
         query: String,
@@ -41,29 +48,92 @@ class SearchRepositoryImpl(
     ): Result<SearchOutcome> = runCatching {
         coroutineScope {
             val isInitialPage = cursors.isEmpty()
-            val outcomes = sources
-                .filter { it.enabled }
+            val enabledSources = sources.filter { it.enabled }
+            var allSupportSeeders = true
+
+            val outcomes = enabledSources
                 .mapNotNull { source ->
-                    adapters.firstOrNull { it.supportedType == source.type }?.let { adapter ->
-                        if (!isInitialPage && (!adapter.supportsPagination || source.id !in cursors)) {
-                            return@mapNotNull null
-                        }
-                        val requestedCursor = cursors[source.id]
-                        async {
-                            try {
-                                val page = withTimeout(perSourceTimeoutMs) {
-                                    adapter.searchPage(query, source, requestedCursor)
-                                }
-                                val validNext = page.nextCursor
-                                    ?.takeIf { it.isNotBlank() && it != requestedCursor }
-                                Triple(source.id, page.results to validNext, null)
-                            } catch (_: TimeoutCancellationException) {
-                                Triple(source.id, emptyList<com.mgp.app.domain.model.MagnetResult>() to null, "${source.name}: 请求超时")
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                Triple(source.id, emptyList<com.mgp.app.domain.model.MagnetResult>() to null, "${source.name}: ${t.message ?: "请求失败"}")
+                    val plugin = pluginRegistry.resolveForSource(source) ?: return@mapNotNull null
+                    val supportsPaging = plugin.manifest.capabilities.pagination
+                    if (!isInitialPage && (!supportsPaging || source.id !in cursors)) {
+                        return@mapNotNull null
+                    }
+                    if (!plugin.manifest.capabilities.supportsSeeders) {
+                        allSupportSeeders = false
+                    }
+                    val requestedCursor = cursors[source.id]
+                    async {
+                        try {
+                            val page = withTimeout(perSourceTimeoutMs) {
+                                pluginRuntime.search(
+                                    plugin = plugin,
+                                    source = source,
+                                    query = query,
+                                    cursor = requestedCursor,
+                                )
                             }
+                            val manifestStrategy = if (plugin.manifest.mediaEnrich.enabled &&
+                                !plugin.manifest.mediaEnrich.preferInline
+                            ) {
+                                plugin.manifest.mediaEnrich.strategy ?: "anime"
+                            } else {
+                                null
+                            }
+                            val mappedResults = page.items.map { item ->
+                                val itemStrategy = item.enrichStrategy
+                                val resolvedStrategy = when {
+                                    itemStrategy != null -> itemStrategy.trim().takeIf {
+                                        it.isNotEmpty() && !it.equals("none", ignoreCase = true)
+                                    }
+                                    else -> manifestStrategy
+                                }
+                                MagnetResult(
+                                    id = item.id,
+                                    title = item.title,
+                                    magnetUri = item.magnetUri,
+                                    infoHash = item.infoHash,
+                                    sizeBytes = item.sortMetrics.sizeBytes,
+                                    seeders = item.sortMetrics.seeders,
+                                    leechers = item.sortMetrics.leechers,
+                                    sourceName = source.name,
+                                    sourceId = source.id,
+                                    category = item.category,
+                                    qualityTag = item.qualityTag,
+                                    torrentUrl = item.torrentUrl,
+                                    inlineMedia = item.mediaSeed?.let { seed ->
+                                        MediaInfo(
+                                            mediaId = seed.mediaId,
+                                            title = seed.title,
+                                            originalTitle = seed.originalTitle,
+                                            coverUrl = seed.coverUrl,
+                                            year = seed.year,
+                                            rating = seed.rating,
+                                            summary = seed.summary,
+                                            source = runCatching { MediaSource.valueOf(seed.source) }
+                                                .getOrDefault(MediaSource.YTS),
+                                            subjectUrl = seed.subjectUrl,
+                                            totalEpisodes = seed.totalEpisodes,
+                                        )
+                                    },
+                                    publishedAtEpochMs = item.sortMetrics.publishedAtEpochMs,
+                                    sourceType = when (resolvedStrategy) {
+                                        "mikan" -> SearchSourceType.MIKAN_RSS
+                                        "anime" -> SearchSourceType.NYAA_RSS
+                                        else -> null
+                                    },
+                                    enrichStrategy = resolvedStrategy,
+                                    pluginItem = item,
+                                )
+                            }
+                            val validNext = page.nextCursor
+                                ?.takeIf { supportsPaging && it.isNotBlank() && it != requestedCursor }
+                            Triple(source.id, mappedResults to validNext, page.error?.let { "${source.name}: $it" })
+                        } catch (_: TimeoutCancellationException) {
+                            Triple(source.id, emptyList<MagnetResult>() to null, "${source.name}: 请求超时")
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Triple(source.id, emptyList<MagnetResult>() to null, "${source.name}: ${t.message ?: "请求失败"}")
                         }
                     }
                 }
@@ -71,12 +141,24 @@ class SearchRepositoryImpl(
 
             val merged = outcomes
                 .flatMap { it.second.first }
-                .distinctBy { if (it.infoHash.isNotBlank()) it.infoHash.lowercase() else it.id }
-            val ordered = if (isInitialPage) merged.sortedByDescending { it.seeders } else merged
+                .distinctBy { item ->
+                    when {
+                        item.pluginItem != null && item.pluginItem.dedupKey.isNotBlank() ->
+                            item.pluginItem.dedupKey.lowercase()
+                        item.infoHash.isNotBlank() -> item.infoHash.lowercase()
+                        else -> item.id
+                    }
+                }
+            val ordered = if (isInitialPage && allSupportSeeders) {
+                merged.sortedByDescending { it.seeders }
+            } else {
+                merged
+            }
             val nextCursors = LinkedHashMap<String, String>()
             for ((sourceId, pagePair, error) in outcomes) {
-                if (error == null && pagePair.second != null) {
-                    nextCursors[sourceId] = pagePair.second!!
+                val next = pagePair.second
+                if (error == null && next != null) {
+                    nextCursors[sourceId] = next
                 }
             }
             val errors = outcomes.mapNotNull { it.third }
@@ -168,8 +250,11 @@ class SettingsRepositoryImpl(
     override suspend fun clearSearchHistory() =
         dataStore.clearSearchHistory()
 
-    override suspend fun saveSources(sources: List<SearchSource>) =
-        dataStore.saveSources(sources)
+    override suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) =
+        dataStore.updatePluginSourceOverride(pluginId, override)
+
+    override suspend fun clearPluginSourceOverrides() =
+        dataStore.clearPluginSourceOverrides()
 
     override suspend fun setDhtEnabled(enabled: Boolean) =
         dataStore.setDhtEnabled(enabled)
