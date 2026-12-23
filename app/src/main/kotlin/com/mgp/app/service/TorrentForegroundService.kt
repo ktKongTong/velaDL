@@ -13,6 +13,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.mgp.app.MainActivity
 import com.mgp.app.R
+import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.domain.repository.SettingsRepository
@@ -20,16 +21,12 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.torrent.TorrentEngineRouter
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.koin.android.ext.android.inject
 
 class TorrentForegroundService : LifecycleService() {
@@ -39,7 +36,7 @@ class TorrentForegroundService : LifecycleService() {
     private val localStreamServer: LocalStreamServer by inject()
     private val taskRepository: TaskRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
-    private val okHttpClient: OkHttpClient by inject()
+    private val trackerListClient: TrackerListClient by inject()
 
     private var syncJob: Job? = null
     private var lastNotificationText: String? = null
@@ -118,17 +115,9 @@ class TorrentForegroundService : LifecycleService() {
 
     private suspend fun autoSyncInitialTrackerList(url: String) {
         val parsed = withTimeoutOrNull(8_000L) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val req = Request.Builder()
-                        .url(url.trim())
-                        .header("User-Agent", "mgp/1.0")
-                        .build()
-                    okHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) emptyList() else parseTrackerLines(resp.body.string())
-                    }
-                }.getOrDefault(emptyList())
-            }
+            runCatching {
+                parseTrackerLines(trackerListClient.fetchTrackerListText(url.trim()))
+            }.getOrDefault(emptyList())
         }.orEmpty()
         if (parsed.isNotEmpty()) {
             settingsRepository.saveTrackerList(url.trim(), parsed, System.currentTimeMillis())

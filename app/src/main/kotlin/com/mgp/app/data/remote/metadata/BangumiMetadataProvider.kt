@@ -16,29 +16,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
-private const val BANGUMI_API_BASE = "https://api.bgm.tv/v0"
-private const val BANGUMI_LEGACY_API_BASE = "https://api.bgm.tv"
 
 class BangumiApiClient(
-    private val client: OkHttpClient,
+    private val api: BangumiApi,
     private val json: Json,
 ) {
     suspend fun fetchSubjectById(subjectId: Long): MediaInfo? {
         if (subjectId <= 0L) return null
-        val request = Request.Builder()
-            .url("$BANGUMI_API_BASE/subjects/$subjectId")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        val raw = client.awaitMetadataText(request)
+        val raw = metadataCall { api.fetchSubject(subjectId) }
         return parseSubjectJson(json, raw)
     }
 
@@ -90,14 +79,7 @@ class BangumiApiClient(
                 }
             }
         }.toString()
-        val mediaType = "application/json; charset=utf-8".toMediaType()
-        val request = Request.Builder()
-            .url("$BANGUMI_API_BASE/search/subjects?limit=5")
-            .post(payload.toRequestBody(mediaType))
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        val raw = client.awaitMetadataText(request)
+        val raw = metadataCall { api.searchSubjects(limit = 5, payload = payload) }
         return parseSearchResponse(json, raw, cleanKeyword, season)
     }
 
@@ -107,12 +89,7 @@ class BangumiApiClient(
         season: Int?,
     ): MediaInfo? {
         val encoded = URLEncoder.encode(queryKeyword, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val request = Request.Builder()
-            .url("$BANGUMI_LEGACY_API_BASE/search/subject/$encoded?type=2&responseGroup=medium&max_results=5")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        val raw = client.awaitMetadataText(request)
+        val raw = metadataCall { api.searchLegacy(encoded) }
         return parseLegacySearchResponse(json, raw, baseKeyword, season)
     }
 

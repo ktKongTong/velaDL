@@ -11,12 +11,16 @@ import com.mgp.app.data.plugin.ImageRequestPolicy
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.TorrentFileClient
+import com.mgp.app.data.remote.TrackerListClient
+import com.mgp.app.data.remote.createAppHttpClient
 import com.mgp.app.data.remote.metadata.BangumiApiClient
 import com.mgp.app.data.remote.metadata.BangumiMetadataProvider
 import com.mgp.app.data.remote.metadata.ImdbMetadataClient
 import com.mgp.app.data.remote.metadata.ImdbMetadataProvider
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.data.remote.metadata.MetaTubeMetadataProvider
+import com.mgp.app.data.remote.metadata.MetadataHttpClients
 import com.mgp.app.data.remote.metadata.MikanMetadataClient
 import com.mgp.app.data.remote.metadata.MikanMetadataProvider
 import com.mgp.app.data.repository.SearchRepositoryImpl
@@ -35,6 +39,7 @@ import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
@@ -63,6 +68,7 @@ val appModule = module {
             .followSslRedirects(true)
             .build()
     }
+    single<HttpClient> { createAppHttpClient(get()) }
 
     single {
         Room.databaseBuilder<AppDatabase>(
@@ -81,6 +87,8 @@ val appModule = module {
     single { PluginRegistry.loadFromAssets(androidContext(), get()) }
     single<ImageRequestPolicy> { get<PluginRegistry>() }
     single { QuickJsPluginRuntime(get(), get()) }
+    single { TrackerListClient(get()) }
+    single { TorrentFileClient(get()) }
 
     single { SettingsDataStore(androidContext(), get(), get()) }
 
@@ -93,10 +101,11 @@ val appModule = module {
     single<TaskRepository> { TaskRepositoryImpl(get()) }
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
 
-    single { MikanMetadataClient(get()) }
-    single { BangumiApiClient(get(), get()) }
-    single { ImdbMetadataClient(get(), get()) }
-    single { MetaTubeApiClient(get(), get()) }
+    single { MetadataHttpClients(get()) }
+    single { MikanMetadataClient(get<MetadataHttpClients>().mikan) }
+    single { BangumiApiClient(get<MetadataHttpClients>().bangumi, get()) }
+    single { ImdbMetadataClient(get<MetadataHttpClients>().imdbSuggestion, get<MetadataHttpClients>().cinemeta, get()) }
+    single { MetaTubeApiClient(get<MetadataHttpClients>().metaTube, get()) }
     single<MediaMetadataResolver> {
         val settingsRepo: SettingsRepository = get()
         val providers: List<MetadataProvider> = listOf(

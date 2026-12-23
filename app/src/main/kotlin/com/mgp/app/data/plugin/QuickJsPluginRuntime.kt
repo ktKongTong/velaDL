@@ -12,9 +12,22 @@ import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginDetailModel
 import com.mgp.app.domain.plugin.PluginSearchItem
 import com.mgp.app.domain.plugin.PluginSearchPage
+import com.mgp.app.data.remote.ResponseTooLargeException
+import com.mgp.app.data.remote.readBytesBounded
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareRequest
+import io.ktor.client.request.setBody
+import io.ktor.client.request.url
+import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -25,21 +38,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Sandboxed QuickJS runtime for JSON+JS declarative search plugins.
@@ -57,16 +59,9 @@ import kotlin.coroutines.resumeWithException
  *   evaluation timeout limits to prevent cross-call state leaks or runaway scripts.
  */
 class QuickJsPluginRuntime(
-    private val httpClient: OkHttpClient,
+    private val httpClient: HttpClient,
     private val json: Json,
 ) {
-    private val pluginHttpClient: OkHttpClient by lazy {
-        httpClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
-            .build()
-    }
 
     private val shimSource: String by lazy { loadShimSource() }
 
@@ -235,7 +230,7 @@ class QuickJsPluginRuntime(
         }
     }
 
-    private suspend fun executePluginFetch(
+    internal suspend fun executePluginFetch(
         requestJson: String,
         allowedHosts: Set<String>,
     ): String {
@@ -247,72 +242,65 @@ class QuickJsPluginRuntime(
         val headers = (request["headers"] as? JsonObject)?.let { parseHeadersObject(it) }.orEmpty()
 
         validatePluginUrl(url, allowedHosts)
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", DEFAULT_USER_AGENT)
-        headers.forEach { (k, v) ->
-            if (k.isNotBlank() && !k.equals("Host", ignoreCase = true)) {
-                reqBuilder.header(k, v)
-            }
-        }
-        when (method) {
-            "GET" -> reqBuilder.get()
-            "POST" -> {
-                val contentType = headers.entries
-                    .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
-                    ?.value
-                    ?: "application/json; charset=utf-8"
-                val mediaType = runCatching { contentType.toMediaType() }
-                    .getOrElse { "application/json; charset=utf-8".toMediaType() }
-                reqBuilder.post((body ?: "").toRequestBody(mediaType))
-            }
+        val requestUrl = url
+        val requestMethod = when (method) {
+            "GET" -> HttpMethod.Get
+            "POST" -> HttpMethod.Post
             else -> throw IllegalArgumentException("不支持的请求方法: $method")
         }
-
-        return suspendCancellableCoroutine { cont ->
-            val call = pluginHttpClient.newCall(reqBuilder.build())
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) cont.resumeWithException(e)
+        val fetched = httpClient.prepareRequest {
+            url(requestUrl)
+            this.method = requestMethod
+            timeout {
+                connectTimeoutMillis = PLUGIN_CONNECT_TIMEOUT_MS
+                socketTimeoutMillis = PLUGIN_SOCKET_TIMEOUT_MS
+                requestTimeoutMillis = PLUGIN_REQUEST_TIMEOUT_MS
+            }
+            header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
+            headers.forEach { (k, v) ->
+                if (k.isNotBlank() && !k.equals("Host", ignoreCase = true)) {
+                    this.headers[k] = v
                 }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        val len = res.body.contentLength()
-                        if (len > MAX_RESPONSE_BYTES) {
-                            if (cont.isActive) {
-                                cont.resumeWithException(IllegalStateException("响应体积超出上限"))
-                            }
-                            return
-                        }
-                        try {
-                            val bytes = res.body.bytes()
-                            if (bytes.size > MAX_RESPONSE_BYTES) {
-                                if (cont.isActive) {
-                                    cont.resumeWithException(IllegalStateException("响应体积超出上限"))
-                                }
-                                return
-                            }
-                            val responseHeaders = buildJsonObject {
-                                res.headers.toMultimap().forEach { (name, values) ->
-                                    put(name.lowercase(Locale.ROOT), values.joinToString(", "))
-                                }
-                            }
-                            val payload = buildJsonObject {
-                                put("status", res.code)
-                                put("statusText", res.message)
-                                put("headers", responseHeaders)
-                                put("body", String(bytes, StandardCharsets.UTF_8))
-                            }.toString()
-                            if (cont.isActive) cont.resume(payload)
-                        } catch (io: IOException) {
-                            if (cont.isActive) cont.resumeWithException(io)
-                        }
-                    }
-                }
-            })
+            }
+            if (requestMethod == HttpMethod.Post) {
+                val rawContentType = headers.entries
+                    .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                    ?.value
+                    ?: DEFAULT_JSON_CONTENT_TYPE
+                val parsedContentType = runCatching { ContentType.parse(rawContentType) }
+                    .getOrElse { ContentType.parse(DEFAULT_JSON_CONTENT_TYPE) }
+                contentType(parsedContentType)
+                setBody(body ?: "")
+            }
+        }.execute { response ->
+            val bytes = try {
+                response.readBytesBounded(MAX_RESPONSE_BYTES)
+            } catch (_: ResponseTooLargeException) {
+                throw IllegalStateException("响应体积超出上限")
+            }
+            FetchedResponse(response.status, response.headers, bytes)
         }
+        return buildResponsePayload(fetched)
+    }
+
+    private data class FetchedResponse(
+        val status: HttpStatusCode,
+        val headers: Headers,
+        val bytes: ByteArray,
+    )
+
+    private fun buildResponsePayload(fetched: FetchedResponse): String {
+        val responseHeaders = buildJsonObject {
+            fetched.headers.entries().forEach { (name, values) ->
+                put(name.lowercase(Locale.ROOT), values.joinToString(", "))
+            }
+        }
+        return buildJsonObject {
+            put("status", fetched.status.value)
+            put("statusText", fetched.status.description)
+            put("headers", responseHeaders)
+            put("body", String(fetched.bytes, StandardCharsets.UTF_8))
+        }.toString()
     }
 
     private fun JsonObject.stringField(key: String): String =
@@ -347,6 +335,10 @@ class QuickJsPluginRuntime(
         private const val EVAL_TIMEOUT_MS = 18_000L
         private const val CALL_TIMEOUT_MS = 22_000L
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val PLUGIN_CONNECT_TIMEOUT_MS = 10_000L
+        private const val PLUGIN_SOCKET_TIMEOUT_MS = 15_000L
+        private const val PLUGIN_REQUEST_TIMEOUT_MS = 18_000L
+        private const val DEFAULT_JSON_CONTENT_TYPE = "application/json; charset=utf-8"
         private const val MAX_DETAIL_CACHE_ENTRIES = 32
         private const val DEFAULT_USER_AGENT = "mgp/1.0 (Android)"
         private const val SHIM_RESOURCE = "/plugin_runtime/shim.js"

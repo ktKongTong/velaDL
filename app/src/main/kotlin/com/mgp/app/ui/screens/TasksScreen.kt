@@ -114,7 +114,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.mgp.app.data.remote.downloadTorrentBytes
+import com.mgp.app.data.remote.TorrentFileClient
 import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -141,7 +141,6 @@ import com.mgp.app.ui.components.isValidHttpLink
 import com.mgp.app.ui.components.isValidMagnetLink
 import com.mgp.app.ui.components.translucentGlassPill
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -191,7 +190,7 @@ class TasksViewModel(
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
     private val localStreamServer: LocalStreamServer,
-    private val okHttpClient: OkHttpClient? = null,
+    private val torrentFileClient: TorrentFileClient? = null,
 ) : ViewModel() {
     private val selectedFilterFlow = MutableStateFlow(TaskFilter.ALL)
     private val sortOrderFlow = MutableStateFlow(TaskSortOrder.DEFAULT)
@@ -562,7 +561,7 @@ class TasksViewModel(
 
     fun openRemoteTorrentUrl(url: String) {
         val trimmed = url.trim()
-        val client = okHttpClient
+        val client = torrentFileClient
         if (client == null) {
             _sheetState.value = MagnetSheetState.Error(
                 magnetUri = "",

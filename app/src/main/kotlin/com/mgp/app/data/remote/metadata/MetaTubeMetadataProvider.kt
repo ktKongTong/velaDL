@@ -13,8 +13,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -27,19 +25,14 @@ import java.util.Locale
  * handles upstream anti-hotlink headers and cropping server-side).
  */
 class MetaTubeApiClient(
-    private val client: OkHttpClient,
+    private val api: MetaTubeApi,
     private val json: Json,
 ) {
     suspend fun probeProviders(baseUrl: String, token: String): Int {
         val origin = normalizeBaseUrl(baseUrl) ?: error("无效的 MetaTube 服务地址")
-        val reqBuilder = Request.Builder()
-            .url("$origin/v1/providers")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-        if (token.isNotBlank()) {
-            reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+        val raw = metadataCall {
+            api.fetchProviders("$origin/v1/providers", bearerToken(token))
         }
-        val raw = client.awaitMetadataText(reqBuilder.build())
         return parseProvidersCount(json, raw)
     }
 
@@ -51,17 +44,19 @@ class MetaTubeApiClient(
         val origin = normalizeBaseUrl(baseUrl) ?: return null
         val cleanQuery = codeOrQuery.trim()
         if (cleanQuery.length < 3) return null
-        val encoded = URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val reqBuilder = Request.Builder()
-            .url("$origin/v1/movies/search?q=$encoded&fallback=true")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-        if (token.isNotBlank()) {
-            reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+        val raw = metadataCall {
+            api.searchMovies(
+                url = "$origin/v1/movies/search",
+                query = cleanQuery,
+                fallback = true,
+                authorization = bearerToken(token),
+            )
         }
-        val raw = client.awaitMetadataText(reqBuilder.build())
         return parseSearchResponse(json, raw, cleanQuery, origin)
     }
+
+    private fun bearerToken(token: String): String? =
+        token.trim().takeIf { it.isNotBlank() }?.let { "Bearer $it" }
 
     internal companion object {
         private val PREFERRED_PROVIDERS = listOf("JavBus", "FANZA", "JAV321", "MGStage", "AVBASE")

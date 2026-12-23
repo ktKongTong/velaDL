@@ -102,6 +102,10 @@ dependencies {
     ksp(libs.androidx.room3.compiler)
 
     implementation(libs.okhttp)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.scalars)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.okhttp)
 
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
@@ -117,6 +121,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockwebserver3)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

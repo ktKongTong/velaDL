@@ -1,9 +1,5 @@
 package com.mgp.app.data.remote
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -13,21 +9,6 @@ fun buildMagnetUri(infoHash: String, displayName: String): String {
     val cleanHash = infoHash.trim().lowercase(Locale.ROOT)
     val encodedName = URLEncoder.encode(displayName.trim(), StandardCharsets.UTF_8.name())
     return "magnet:?xt=urn:btih:$cleanHash&dn=$encodedName"
-}
-
-suspend fun OkHttpClient.downloadTorrentBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
-    val request = Request.Builder()
-        .url(url)
-        .header("User-Agent", "mgp/0.1 (Android)")
-        .build()
-    newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-            error("下载种子失败：HTTP ${response.code}")
-        }
-        val bytes = response.body.bytes()
-        if (bytes.isEmpty()) error("种子文件为空")
-        bytes
-    }
 }
 
 private val BTIH_REGEX = Regex("""[?&:]btih:([0-9a-zA-Z]{32,40})""", RegexOption.IGNORE_CASE)

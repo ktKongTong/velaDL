@@ -1,57 +1,60 @@
 package com.mgp.app.data.remote.metadata
 
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import java.io.IOException
+import retrofit2.HttpException
+import retrofit2.Retrofit
+import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal const val METADATA_USER_AGENT = "mgp/0.1 (Android; https://github.com/mgp-app/mgp)"
 
-internal fun OkHttpClient.metadataClient(): OkHttpClient =
-    newBuilder()
+internal fun metadataOkHttpClient(base: OkHttpClient): OkHttpClient =
+    base.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val withUserAgent = if (request.header("User-Agent") == null) {
+                request.newBuilder().header("User-Agent", METADATA_USER_AGENT).build()
+            } else {
+                request
+            }
+            chain.proceed(withUserAgent)
+        }
         .build()
 
-internal suspend fun OkHttpClient.awaitMetadataText(request: Request): String =
-    suspendCancellableCoroutine { cont ->
-        val call = metadataClient().newCall(request)
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (cont.isActive) cont.resumeWithException(e)
-            }
+internal fun metadataRetrofit(httpClient: OkHttpClient, baseUrl: String): Retrofit =
+    Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .callFactory(httpClient)
+        .addConverterFactory(ScalarsConverterFactory.create())
+        .build()
 
-            override fun onResponse(call: Call, response: Response) {
-                response.use { res ->
-                    if (!res.isSuccessful) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(IllegalStateException("HTTP ${res.code}"))
-                        }
-                        return
-                    }
-                    try {
-                        val body = res.body.string()
-                        if (cont.isActive) cont.resume(body)
-                    } catch (io: IOException) {
-                        if (cont.isActive) cont.resumeWithException(io)
-                    }
-                }
-            }
-        })
+internal suspend fun <T> metadataCall(block: suspend () -> T): T =
+    try {
+        block()
+    } catch (e: HttpException) {
+        throw IllegalStateException("HTTP ${e.code()}", e)
     }
+
+class MetadataHttpClients(baseClient: OkHttpClient) {
+    private val httpClient = metadataOkHttpClient(baseClient)
+
+    val mikan: MikanApi = metadataRetrofit(httpClient, "https://mikanani.me/").create(MikanApi::class.java)
+    val bangumi: BangumiApi = metadataRetrofit(httpClient, "https://api.bgm.tv/").create(BangumiApi::class.java)
+    val imdbSuggestion: ImdbSuggestionApi =
+        metadataRetrofit(httpClient, "https://v3.sg.media-imdb.com/").create(ImdbSuggestionApi::class.java)
+    val cinemeta: CinemetaApi =
+        metadataRetrofit(httpClient, "https://v3-cinemeta.strem.io/").create(CinemetaApi::class.java)
+    val metaTube: MetaTubeApi =
+        metadataRetrofit(httpClient, "https://placeholder.invalid/").create(MetaTubeApi::class.java)
+}
 
 internal fun upgradeToHttps(raw: String?): String? {
     val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null

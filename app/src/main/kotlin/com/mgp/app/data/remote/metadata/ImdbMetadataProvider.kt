@@ -11,14 +11,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
-private const val IMDB_SUGGESTION_BASE = "https://v3.sg.media-imdb.com/suggestion"
-private const val CINEMETA_META_BASE = "https://v3-cinemeta.strem.io/meta"
 
 /**
  * Key-free movie/TV metadata client combining:
@@ -26,7 +22,8 @@ private const val CINEMETA_META_BASE = "https://v3-cinemeta.strem.io/meta"
  * 2. Stremio Cinemeta (`v3-cinemeta.strem.io/meta/...`) for IMDb rating, summary, and fallback poster.
  */
 class ImdbMetadataClient(
-    private val client: OkHttpClient,
+    private val suggestionApi: ImdbSuggestionApi,
+    private val cinemetaApi: CinemetaApi,
     private val json: Json,
 ) {
     suspend fun searchVideo(
@@ -74,12 +71,7 @@ class ImdbMetadataClient(
     private suspend fun fetchSuggestionJson(query: String): String {
         val bucket = resolveSuggestionBucket(query)
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val request = Request.Builder()
-            .url("$IMDB_SUGGESTION_BASE/$bucket/$encoded.json")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        return client.awaitMetadataText(request)
+        return metadataCall { suggestionApi.suggest(bucket, encoded) }
     }
 
     private suspend fun fetchCinemetaMeta(
@@ -88,12 +80,7 @@ class ImdbMetadataClient(
         fallback: ImdbCandidate?,
     ): MediaInfo? {
         val type = if (isSeries) "series" else "movie"
-        val request = Request.Builder()
-            .url("$CINEMETA_META_BASE/$type/$imdbId.json")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        val raw = client.awaitMetadataText(request)
+        val raw = metadataCall { cinemetaApi.fetchMeta(type, imdbId) }
         return parseCinemetaMetaResponse(json, raw, fallback)
     }
 

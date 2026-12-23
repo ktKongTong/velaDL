@@ -12,8 +12,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.util.Locale
 
 private const val DEFAULT_MIKAN_ORIGIN = "https://mikanani.me"
@@ -32,7 +30,7 @@ data class MikanBangumiPage(
 )
 
 class MikanMetadataClient(
-    private val client: OkHttpClient,
+    private val api: MikanApi,
 ) {
     suspend fun fetchBangumiIdByEpisodeHash(
         infoHash: String,
@@ -41,11 +39,7 @@ class MikanMetadataClient(
         val cleanHash = infoHash.trim().lowercase(Locale.ROOT)
         if (!HEX_40_REGEX.matches(cleanHash)) return null
         val origin = normalizeOrigin(mikanOrigin)
-        val request = Request.Builder()
-            .url("$origin/Home/Episode/$cleanHash")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .build()
-        val html = client.awaitMetadataText(request)
+        val html = metadataCall { api.fetchPage("$origin/Home/Episode/$cleanHash") }
         return parseBangumiIdFromEpisodeHtml(html)
     }
 
@@ -56,11 +50,7 @@ class MikanMetadataClient(
         val cleanId = mikanBangumiId.trim()
         if (cleanId.isEmpty() || !cleanId.all(Char::isDigit)) return null
         val origin = normalizeOrigin(mikanOrigin)
-        val request = Request.Builder()
-            .url("$origin/Home/Bangumi/$cleanId")
-            .header("User-Agent", METADATA_USER_AGENT)
-            .build()
-        val html = client.awaitMetadataText(request)
+        val html = metadataCall { api.fetchPage("$origin/Home/Bangumi/$cleanId") }
         return parseBangumiPageHtml(html, cleanId, origin)
     }
 

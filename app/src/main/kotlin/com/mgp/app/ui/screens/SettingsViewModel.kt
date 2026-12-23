@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
@@ -32,10 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
-import okhttp3.Request
 
 sealed interface SourceProbeState {
     data object Probing : SourceProbeState
@@ -63,7 +61,7 @@ class SettingsViewModel(
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
     private val metaTubeClient: MetaTubeApiClient,
-    private val okHttpClient: OkHttpClient,
+    private val trackerListClient: TrackerListClient,
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
 ) : ViewModel() {
@@ -356,19 +354,7 @@ class SettingsViewModel(
             isSyncingTrackerListFlow.value = true
             trackerSyncMessageFlow.value = null
             try {
-                val parsed = withContext(Dispatchers.IO) {
-                    val request = Request.Builder()
-                        .url(targetUrl)
-                        .header("User-Agent", "mgp/1.0")
-                        .build()
-                    okHttpClient.newCall(request).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            error("HTTP ${resp.code}")
-                        }
-                        val body = resp.body.string()
-                        parseTrackerLines(body)
-                    }
-                }
+                val parsed = parseTrackerLines(trackerListClient.fetchTrackerListText(targetUrl))
                 if (parsed.isEmpty()) {
                     trackerSyncMessageFlow.value = "未解析到有效的 Tracker 地址"
                     return@launch
@@ -407,16 +393,7 @@ class SettingsViewModel(
                         continue
                     }
                     val parsed = runCatching {
-                        withContext(Dispatchers.IO) {
-                            val request = Request.Builder()
-                                .url(sub.url)
-                                .header("User-Agent", "mgp/1.0")
-                                .build()
-                            okHttpClient.newCall(request).execute().use { resp ->
-                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                                parseTrackerLines(resp.body.string())
-                            }
-                        }
+                        parseTrackerLines(trackerListClient.fetchTrackerListText(sub.url))
                     }.getOrNull()
                     if (!parsed.isNullOrEmpty()) {
                         com.mgp.app.data.prefs.TrackerSubscriptionStore.updateSynced(
@@ -460,16 +437,7 @@ class SettingsViewModel(
         trackerSyncJob = viewModelScope.launch {
             isSyncingTrackerListFlow.value = true
             try {
-                val parsed = withContext(Dispatchers.IO) {
-                    val request = Request.Builder()
-                        .url(sub.url)
-                        .header("User-Agent", "mgp/1.0")
-                        .build()
-                    okHttpClient.newCall(request).execute().use { resp ->
-                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                        parseTrackerLines(resp.body.string())
-                    }
-                }
+                val parsed = parseTrackerLines(trackerListClient.fetchTrackerListText(sub.url))
                 if (parsed.isEmpty()) {
                     trackerSyncMessageFlow.value = "未解析到有效 Tracker"
                     return@launch

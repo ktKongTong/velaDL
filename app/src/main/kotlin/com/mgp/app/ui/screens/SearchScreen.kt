@@ -154,7 +154,7 @@ import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
-import com.mgp.app.data.remote.downloadTorrentBytes
+import com.mgp.app.data.remote.TorrentFileClient
 import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
@@ -204,7 +204,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 
@@ -252,7 +251,7 @@ class SearchViewModel(
     private val taskRepository: TaskRepository,
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
-    private val okHttpClient: OkHttpClient,
+    private val torrentFileClient: TorrentFileClient,
     private val mediaEnricher: SearchMediaEnricher,
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
@@ -773,7 +772,7 @@ class SearchViewModel(
                 if (result.magnetUri.isBlank() && !torrentUrl.isNullOrBlank()) {
                     showToast("正在下载种子文件...", showViewTasksAction = false, autoDismissMs = 5_000L)
                     val downloadResult = runCatching {
-                        val bytes = okHttpClient.downloadTorrentBytes(torrentUrl)
+                        val bytes = torrentFileClient.downloadTorrentBytes(torrentUrl)
                         torrentEngineManager.parseTorrentBytes(bytes).getOrThrow()
                     }
                     downloadResult.onSuccess { meta ->

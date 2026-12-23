@@ -32,6 +32,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.mgp.app.data.plugin.ImageRequestPolicy
+import com.mgp.app.data.remote.ResponseTooLargeException
+import com.mgp.app.data.remote.readBytesBounded
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareRequest
+import io.ktor.client.request.url
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -40,15 +50,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.koin.compose.koinInject
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /**
- * Lightweight, dependency-free async poster image loader backed by the app's shared [OkHttpClient].
+ * Lightweight, dependency-free async poster image loader backed by the app's shared [HttpClient].
  *
  * Features:
  * - Bounded in-memory [LruCache] (~12 MB).
@@ -63,6 +70,9 @@ object PosterImageCache {
     const val DEFAULT_TARGET_PX = 280
     private const val CACHE_DIR_NAME = "media_posters"
     private const val USER_AGENT = "mgp/0.1 (Android; https://github.com/mgp-app/mgp)"
+    private const val POSTER_CONNECT_TIMEOUT_MS = 6_000L
+    private const val POSTER_SOCKET_TIMEOUT_MS = 8_000L
+    private const val POSTER_REQUEST_TIMEOUT_MS = 10_000L
 
     private val memoryCache = object : LruCache<String, Bitmap>(MAX_MEMORY_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -79,7 +89,7 @@ object PosterImageCache {
 
     suspend fun load(
         context: Context,
-        client: OkHttpClient,
+        client: HttpClient,
         url: String,
         maxTargetPx: Int = DEFAULT_TARGET_PX,
         imagePolicy: ImageRequestPolicy = ImageRequestPolicy.EMPTY,
@@ -168,33 +178,32 @@ object PosterImageCache {
         return null
     }
 
-    private fun downloadBytes(
-        client: OkHttpClient,
+    private suspend fun downloadBytes(
+        client: HttpClient,
         url: String,
         imagePolicy: ImageRequestPolicy,
     ): ByteArray? {
-        val posterClient = client.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .apply {
-                imagePolicy.headersFor(url).forEach { (k, v) ->
-                    if (k.isNotBlank()) header(k, v)
-                }
-            }
-            .build()
         return try {
-            posterClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val contentLength = response.body.contentLength()
-                if (contentLength > MAX_IMAGE_BYTES) return@use null
-                val bytes = response.body.bytes()
-                if (bytes.isEmpty() || bytes.size > MAX_IMAGE_BYTES) null else bytes
+            val bytes = client.prepareRequest {
+                url(url)
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                imagePolicy.headersFor(url).forEach { (k, v) ->
+                    if (k.isNotBlank()) headers[k] = v
+                }
+                timeout {
+                    connectTimeoutMillis = POSTER_CONNECT_TIMEOUT_MS
+                    socketTimeoutMillis = POSTER_SOCKET_TIMEOUT_MS
+                    requestTimeoutMillis = POSTER_REQUEST_TIMEOUT_MS
+                }
+            }.execute { response ->
+                if (!response.status.isSuccess()) return@execute null
+                response.readBytesBounded(MAX_IMAGE_BYTES)
             }
+            bytes?.takeIf { it.isNotEmpty() }
+        } catch (_: ResponseTooLargeException) {
+            null
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             null
         }
@@ -251,7 +260,7 @@ fun PosterThumbnail(
     showPlaceholder: Boolean = true,
     contentScale: ContentScale = ContentScale.Crop,
     maxTargetPx: Int = PosterImageCache.DEFAULT_TARGET_PX,
-    okHttpClient: OkHttpClient = koinInject(),
+    httpClient: HttpClient = koinInject(),
     imagePolicy: ImageRequestPolicy = koinInject(),
 ) {
     val context = LocalContext.current
@@ -268,7 +277,7 @@ fun PosterThumbnail(
             bitmap = it
             return@LaunchedEffect
         }
-        bitmap = PosterImageCache.load(context, okHttpClient, coverUrl, maxTargetPx, imagePolicy)
+        bitmap = PosterImageCache.load(context, httpClient, coverUrl, maxTargetPx, imagePolicy)
     }
 
     val imageAlpha by animateFloatAsState(
