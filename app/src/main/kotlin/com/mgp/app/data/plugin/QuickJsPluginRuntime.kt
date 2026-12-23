@@ -1,20 +1,14 @@
 package com.mgp.app.data.plugin
 
 import android.util.Log
+import com.dokar.quickjs.ModuleContent
+import com.dokar.quickjs.ModuleImportType
+import com.dokar.quickjs.ModuleLoader
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.QuickJsInterruptedException
 import com.dokar.quickjs.binding.define
-import com.mgp.app.data.remote.buildMagnetUri
-import com.mgp.app.data.remote.extractInfoHash
-import com.mgp.app.data.remote.parseHumanSize
-import com.mgp.app.data.remote.parseRssPubDateEpochMs
-import com.mgp.app.data.remote.parseXmlToJson
-import com.mgp.app.domain.media.AdultReleaseCodeExtractor
-import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.SubtitleLanguage
-import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.domain.plugin.PluginDetailModel
 import com.mgp.app.domain.plugin.PluginSearchItem
 import com.mgp.app.domain.plugin.PluginSearchPage
@@ -28,7 +22,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -42,12 +35,8 @@ import okhttp3.Response
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -57,7 +46,11 @@ import kotlin.coroutines.resumeWithException
  *
  * Security & reliability guardrails:
  * - No filesystem, clipboard, Intent, Context, or reflection access.
- * - HTTP bridge validates `http/https`, blocks SSRF (loopback/private/link-local hosts),
+ * - The runtime shim ([SHIM_SOURCE]) is loaded as an ES module and exposes
+ *   web-standard APIs such as `fetch`, `console`, `TextEncoder`, `TextDecoder`,
+ *   `URLSearchParams`, `atob`, and `btoa`.
+ * - Plugins are evaluated as single ES module files through a per-call [ModuleLoader].
+ * - `fetch` validates `http/https`, blocks SSRF (loopback/private/link-local hosts),
  *   enforces per-plugin allowed hosts (plus the user-configured `source.baseUrl` host),
  *   caps response size at [MAX_RESPONSE_BYTES], and propagates coroutine cancellation.
  * - Every call runs in an isolated [QuickJs] instance with strict memory, stack, and
@@ -74,6 +67,8 @@ class QuickJsPluginRuntime(
             .callTimeout(18, TimeUnit.SECONDS)
             .build()
     }
+
+    private val shimSource: String by lazy { loadShimSource() }
 
     private val detailCacheMutex = Mutex()
     private val detailCache = object : LinkedHashMap<String, PluginDetailModel>(32, 0.75f, true) {
@@ -146,14 +141,15 @@ class QuickJsPluginRuntime(
         requestJson: String,
     ): String {
         val allowedHosts = buildAllowedHosts(plugin, source)
-        val qjs = QuickJs.create(Dispatchers.Default)
+        val moduleLoader = createModuleLoader(plugin)
+        val qjs = QuickJs.create(Dispatchers.Default, moduleLoader)
         var resolvedJson: String? = null
         var scriptError: String? = null
         return try {
             qjs.memoryLimit = MAX_MEMORY_BYTES
             qjs.maxStackSize = MAX_STACK_BYTES
             qjs.evaluationTimeoutMillis = EVAL_TIMEOUT_MS
-            installHostBridge(
+            installRuntimeBridge(
                 qjs = qjs,
                 pluginId = plugin.id,
                 allowedHosts = allowedHosts,
@@ -162,25 +158,24 @@ class QuickJsPluginRuntime(
             )
 
             val escapedReq = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(requestJson))
-            val runner = """
-                ${plugin.scriptSource}
-                ;
-                (async () => {
-                    try {
-                        if (typeof $functionName !== "function") {
-                            throw new Error("Plugin '${plugin.id}' does not export $functionName()");
-                        }
-                        const __req = JSON.parse($escapedReq);
-                        const __res = await $functionName(__req);
-                        host.__resolve(JSON.stringify(__res ?? {}));
-                    } catch (__err) {
-                        host.__reject(String((__err && __err.message) ? __err.message : __err));
-                    }
-                })();
-            """.trimIndent()
+            val entryName = "${plugin.id}/main.js"
+            val runner = buildString {
+                append("import \"${SHIM_MODULE}\";\n")
+                append("import { $functionName as __mgpEntryFunction } from \"$entryName\";\n")
+                append("try {\n")
+                append("  if (typeof __mgpEntryFunction !== 'function') {\n")
+                append("    throw new Error(\"Plugin '${plugin.id}' does not export $functionName()\");\n")
+                append("  }\n")
+                append("  const __req = JSON.parse($escapedReq);\n")
+                append("  const __res = await __mgpEntryFunction(__req);\n")
+                append("  __mgp.__resolve(JSON.stringify(__res ?? {}));\n")
+                append("} catch (__err) {\n")
+                append("  __mgp.__reject(String((__err && __err.message) ? __err.message : __err));\n")
+                append("}\n")
+            }
 
             withTimeout(CALL_TIMEOUT_MS) {
-                qjs.evaluate<Any?>(runner, "${plugin.id}.js", false)
+                qjs.evaluate<Any?>(runner, "${plugin.id}.bootstrap.mjs", true)
             }
             scriptError?.let { throw IllegalStateException(it) }
             resolvedJson ?: throw IllegalStateException("插件 ${plugin.manifest.name} 未返回结果")
@@ -196,14 +191,26 @@ class QuickJsPluginRuntime(
         }
     }
 
-    private fun installHostBridge(
+    private fun createModuleLoader(plugin: LoadedPlugin): ModuleLoader {
+        val entryName = "${plugin.id}/main.js"
+        val sources = mapOf(
+            SHIM_MODULE to shimSource,
+            entryName to plugin.scriptSource,
+        )
+        return ModuleLoader { name, type ->
+            if (type != ModuleImportType.Js) return@ModuleLoader null
+            sources[name]?.let { ModuleContent.Source(it) }
+        }
+    }
+
+    private fun installRuntimeBridge(
         qjs: QuickJs,
         pluginId: String,
         allowedHosts: Set<String>,
         onResolve: (String) -> Unit,
         onReject: (String) -> Unit,
     ) {
-        qjs.define("host") {
+        qjs.define("__mgp") {
             function("__resolve") { args ->
                 onResolve(args.getOrNull(0)?.toString() ?: "{}")
             }
@@ -213,161 +220,32 @@ class QuickJsPluginRuntime(
             function("log") { args ->
                 val level = args.getOrNull(0)?.toString().orEmpty()
                 val msg = args.getOrNull(1)?.toString().orEmpty()
-                when (level.lowercase()) {
+                when (level.lowercase(Locale.ROOT)) {
                     "error", "e" -> Log.e("Plugin:$pluginId", msg)
                     "warn", "w" -> Log.w("Plugin:$pluginId", msg)
                     else -> Log.d("Plugin:$pluginId", msg)
                 }
             }
-
-            define("http") {
-                asyncFunction("get") { args ->
-                    val url = args.getOrNull(0)?.toString().orEmpty()
-                    val headers = parseHeadersArg(args.getOrNull(1)?.toString())
-                    executePluginHttp(
-                        url = url,
-                        method = "GET",
-                        body = null,
-                        headers = headers,
-                        allowedHosts = allowedHosts,
-                    )
-                }
-                asyncFunction("post") { args ->
-                    val url = args.getOrNull(0)?.toString().orEmpty()
-                    val body = args.getOrNull(1)?.toString().orEmpty()
-                    val headers = parseHeadersArg(args.getOrNull(2)?.toString())
-                    executePluginHttp(
-                        url = url,
-                        method = "POST",
-                        body = body,
-                        headers = headers,
-                        allowedHosts = allowedHosts,
-                    )
-                }
-            }
-
-            define("xml") {
-                // Schema-agnostic XML-to-JSON tree parser: { tag, attrs, text, children }.
-                function("parse") { args ->
-                    val xml = args.getOrNull(0)?.toString().orEmpty()
-                    parseXmlToJson(xml).toString()
-                }
-            }
-
-            define("media") {
-                // Exposes the default host ReleaseTitleParser; plugins may skip it and parse titles in JS.
-                function("parseTitle") { args ->
-                    val title = args.getOrNull(0)?.toString().orEmpty()
-                    val p = ReleaseTitleParser.parse(title)
-                    buildJsonObject {
-                        p.cleanTitle?.let { put("cleanTitle", it) }
-                        p.mediaKey?.let { put("mediaKey", it) }
-                        p.releaseGroup?.let { put("releaseGroup", it) }
-                        p.season?.let { put("season", it) }
-                        p.episode?.let { put("episode", it) }
-                        p.episodeLabel?.let { put("episodeLabel", it) }
-                        put("isBatch", p.isBatch)
-                        p.year?.let { put("year", it) }
-                        p.resolution?.let { put("resolution", it) }
-                        p.codec?.let { put("codec", it) }
-                        p.subtitleTag?.let { put("subtitleTag", it) }
-                        put(
-                            "subtitleLanguages",
-                            buildJsonArray {
-                                p.subtitleLanguages.forEach { add(JsonPrimitive(it.name)) }
-                            },
-                        )
-                    }.toString()
-                }
-                // Shared adult release-code extractor (single source of truth with MetaTubeMetadataProvider).
-                function("extractAdultCode") { args ->
-                    AdultReleaseCodeExtractor.extract(args.getOrNull(0)?.toString().orEmpty()).orEmpty()
-                }
-            }
-
-            define("url") {
-                function("encode") { args ->
-                    URLEncoder.encode(args.getOrNull(0)?.toString().orEmpty(), StandardCharsets.UTF_8.name())
-                }
-            }
-
-            define("size") {
-                function("parse") { args ->
-                    parseHumanSize(args.getOrNull(0)?.toString().orEmpty()).toDouble()
-                }
-            }
-
-            define("date") {
-                function("parse") { args ->
-                    val raw = args.getOrNull(0)?.toString().orEmpty().trim()
-                    val epoch = parseRssPubDateEpochMs(raw)
-                        ?: runCatching {
-                            LocalDate.parse(raw).atStartOfDay(SHANGHAI_ZONE).toInstant().toEpochMilli()
-                        }.getOrNull()
-                    (epoch ?: 0L).toDouble()
-                }
-            }
-
-            define("magnet") {
-                function("extractHash") { args ->
-                    extractInfoHash(args.getOrNull(0)?.toString().orEmpty()).orEmpty()
-                }
-                function("build") { args ->
-                    val hash = args.getOrNull(0)?.toString().orEmpty()
-                    val title = args.getOrNull(1)?.toString().orEmpty()
-                    buildMagnetUri(hash, title)
-                }
-            }
-
-            define("format") {
-                function("bytes") { args ->
-                    val raw = args.getOrNull(0)?.toString()?.trim()?.toDoubleOrNull()?.toLong() ?: 0L
-                    if (raw > 0L) formatBytes(raw) else ""
-                }
-                function("relativeDate") { args ->
-                    val epochMs = args.getOrNull(0)?.toString()?.trim()?.toDoubleOrNull()?.toLong() ?: 0L
-                    formatRelativeDate(epochMs)
-                }
-                function("langLabels") { args ->
-                    val csv = args.getOrNull(0)?.toString().orEmpty()
-                    csv.split(',')
-                        .mapNotNull { token ->
-                            val code = token.trim()
-                            if (code.isEmpty()) {
-                                null
-                            } else {
-                                runCatching { SubtitleLanguage.valueOf(code).label }.getOrNull() ?: code
-                            }
-                        }
-                        .joinToString(" ")
-                }
+            asyncFunction("http") { args ->
+                executePluginFetch(
+                    requestJson = args.getOrNull(0)?.toString().orEmpty(),
+                    allowedHosts = allowedHosts,
+                )
             }
         }
     }
 
-    private fun formatRelativeDate(epochMs: Long): String {
-        if (epochMs <= 0L) return ""
-        val date = Instant.ofEpochMilli(epochMs).atZone(SHANGHAI_ZONE).toLocalDate()
-        val today = LocalDate.now(SHANGHAI_ZONE)
-        return when (date) {
-            today -> "今天"
-            today.minusDays(1) -> "昨天"
-            today.minusDays(2) -> "前天"
-            else -> if (date.year == today.year) {
-                date.format(FORMAT_MM_DD)
-            } else {
-                date.format(FORMAT_YYYY_MM_DD)
-            }
-        }
-    }
-
-    private suspend fun executePluginHttp(
-        url: String,
-        method: String,
-        body: String?,
-        headers: Map<String, String>,
+    private suspend fun executePluginFetch(
+        requestJson: String,
         allowedHosts: Set<String>,
     ): String {
+        val request = runCatching { json.parseToJsonElement(requestJson) as? JsonObject }.getOrNull()
+            ?: throw IllegalArgumentException("无效的 fetch 请求")
+        val url = request.stringField("url").trim()
+        val method = request.stringField("method").trim().ifEmpty { "GET" }.uppercase(Locale.ROOT)
+        val body = request.nullableStringField("body")
+        val headers = (request["headers"] as? JsonObject)?.let { parseHeadersObject(it) }.orEmpty()
+
         validatePluginUrl(url, allowedHosts)
         val reqBuilder = Request.Builder()
             .url(url)
@@ -377,12 +255,18 @@ class QuickJsPluginRuntime(
                 reqBuilder.header(k, v)
             }
         }
-        if (method == "POST") {
-            val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value
-                ?: "application/json; charset=utf-8"
-            reqBuilder.post((body ?: "").toRequestBody(contentType.toMediaType()))
-        } else {
-            reqBuilder.get()
+        when (method) {
+            "GET" -> reqBuilder.get()
+            "POST" -> {
+                val contentType = headers.entries
+                    .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                    ?.value
+                    ?: "application/json; charset=utf-8"
+                val mediaType = runCatching { contentType.toMediaType() }
+                    .getOrElse { "application/json; charset=utf-8".toMediaType() }
+                reqBuilder.post((body ?: "").toRequestBody(mediaType))
+            }
+            else -> throw IllegalArgumentException("不支持的请求方法: $method")
         }
 
         return suspendCancellableCoroutine { cont ->
@@ -395,12 +279,6 @@ class QuickJsPluginRuntime(
 
                 override fun onResponse(call: Call, response: Response) {
                     response.use { res ->
-                        if (!res.isSuccessful) {
-                            if (cont.isActive) {
-                                cont.resumeWithException(IllegalStateException("HTTP ${res.code}"))
-                            }
-                            return
-                        }
                         val len = res.body.contentLength()
                         if (len > MAX_RESPONSE_BYTES) {
                             if (cont.isActive) {
@@ -416,7 +294,18 @@ class QuickJsPluginRuntime(
                                 }
                                 return
                             }
-                            if (cont.isActive) cont.resume(String(bytes, StandardCharsets.UTF_8))
+                            val responseHeaders = buildJsonObject {
+                                res.headers.toMultimap().forEach { (name, values) ->
+                                    put(name.lowercase(Locale.ROOT), values.joinToString(", "))
+                                }
+                            }
+                            val payload = buildJsonObject {
+                                put("status", res.code)
+                                put("statusText", res.message)
+                                put("headers", responseHeaders)
+                                put("body", String(bytes, StandardCharsets.UTF_8))
+                            }.toString()
+                            if (cont.isActive) cont.resume(payload)
                         } catch (io: IOException) {
                             if (cont.isActive) cont.resumeWithException(io)
                         }
@@ -426,18 +315,17 @@ class QuickJsPluginRuntime(
         }
     }
 
-    private fun parseHeadersArg(raw: String?): Map<String, String> {
-        val text = raw?.trim().orEmpty()
-        if (!text.startsWith("{")) return emptyMap()
-        return runCatching {
-            val obj = json.parseToJsonElement(text) as? JsonObject ?: return@runCatching emptyMap()
-            buildMap {
-                obj.forEach { (k, v) ->
-                    val valStr = (v as? JsonPrimitive)?.contentOrNull
-                    if (k.isNotBlank() && valStr != null) put(k, valStr)
-                }
-            }
-        }.getOrDefault(emptyMap())
+    private fun JsonObject.stringField(key: String): String =
+        (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+    private fun JsonObject.nullableStringField(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun parseHeadersObject(obj: JsonObject): Map<String, String> = buildMap {
+        obj.forEach { (k, v) ->
+            val valStr = (v as? JsonPrimitive)?.contentOrNull
+            if (k.isNotBlank() && valStr != null) put(k, valStr)
+        }
     }
 
     private fun sourceToJson(source: SearchSource): JsonObject = buildJsonObject {
@@ -461,9 +349,14 @@ class QuickJsPluginRuntime(
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val MAX_DETAIL_CACHE_ENTRIES = 32
         private const val DEFAULT_USER_AGENT = "mgp/1.0 (Android)"
-        private val SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai")
-        private val FORMAT_MM_DD: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
-        private val FORMAT_YYYY_MM_DD: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        private const val SHIM_RESOURCE = "/plugin_runtime/shim.js"
+        internal const val SHIM_MODULE = "__mgp_runtime__/shim.js"
+
+        internal fun loadShimSource(): String =
+            QuickJsPluginRuntime::class.java.getResourceAsStream(SHIM_RESOURCE)
+                ?.bufferedReader(StandardCharsets.UTF_8)
+                ?.use { it.readText() }
+                ?: error("Missing plugin runtime shim resource: $SHIM_RESOURCE")
 
         internal fun buildDetailCacheKey(pluginId: String, source: SearchSource, itemId: String): String =
             "$pluginId|${source.id}|${source.baseUrl.trim().trimEnd('/')}|$itemId"

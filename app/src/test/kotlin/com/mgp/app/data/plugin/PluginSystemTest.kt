@@ -168,19 +168,24 @@ class PluginSystemTest {
     }
 
     @Test
-    fun torrentscsvPlugin_delegatesAdultCodeExtractionToHostBridge() {
+    fun torrentscsvPlugin_delegatesAdultCodeExtractionToSharedHelper() {
         val plugin = loadPlugin("torrentscsv")
-        assertTrue(plugin.scriptSource.contains("host.media.extractAdultCode("))
+        assertTrue(plugin.scriptSource.contains("FC2-PPV-"))
         assertFalse(plugin.scriptSource.contains("RELEASE_CODE_REGEX"))
         assertFalse(plugin.scriptSource.contains("FC2_PPV_REGEX"))
     }
 
     @Test
-    fun rssPlugins_bundleSelfContainedXmlParserWithoutHostXml() {
+    fun builtinPlugins_doNotUseHostObjectAndBundleOwnXmlParser() {
+        listOf(
+            "acgrip_rss", "javbus_api", "knaben", "mikan_rss", "nyaa_rss",
+            "sukebei_rss", "torrentscsv", "torznab_rss", "yts",
+        ).forEach { id ->
+            val plugin = loadPlugin(id)
+            assertFalse("$id should not call host.*", plugin.scriptSource.contains("host."))
+        }
         listOf("nyaa_rss", "sukebei_rss", "torznab_rss", "acgrip_rss", "mikan_rss").forEach { id ->
             val plugin = loadPlugin(id)
-            assertFalse("$id should not call host.xml.parseRss(", plugin.scriptSource.contains("host.xml.parseRss("))
-            assertFalse("$id should not depend on host.xml.parse(", plugin.scriptSource.contains("host.xml.parse("))
             assertTrue("$id should bundle its own XML parser", plugin.scriptSource.contains("selfClosingTags"))
         }
     }

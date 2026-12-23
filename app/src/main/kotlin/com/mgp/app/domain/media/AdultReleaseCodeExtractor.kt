@@ -5,9 +5,9 @@ import java.util.Locale
 /**
  * Single source of truth for extracting adult release codes from torrent titles.
  *
- * Used by both `MetaTubeMetadataProvider` and the QuickJS plugin bridge
- * (`host.media.extractAdultCode`) so plugin classification and host scraping
- * never drift.
+ * Used by `MetaTubeMetadataProvider` and mirrored by the shared JS helper
+ * `plugins/_shared/adult-code.js` (`extractAdultCode`) so plugin classification
+ * and host scraping never drift.
  */
 object AdultReleaseCodeExtractor {
     private val FC2_REGEX = Regex(

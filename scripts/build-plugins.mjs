@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import esbuild from "esbuild";
+import { build } from "tsdown";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -40,18 +40,8 @@ function discoverPlugins() {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function main() {
-  const { outDir, checkOnly } = parseArgs(process.argv.slice(2));
-  const plugins = discoverPlugins();
-  if (plugins.length === 0) {
-    throw new Error(`No plugins found in ${pluginsRoot}`);
-  }
-
-  if (!checkOnly) {
-    fs.rmSync(outDir, { recursive: true, force: true });
-    fs.mkdirSync(outDir, { recursive: true });
-  }
-
+function validatePlugins(plugins) {
+  const manifests = new Map();
   for (const plugin of plugins) {
     const manifestRaw = fs.readFileSync(plugin.manifestPath, "utf8");
     const manifest = JSON.parse(manifestRaw);
@@ -60,35 +50,68 @@ async function main() {
         `Plugin directory '${plugin.id}' does not match manifest.id '${manifest.id}'`,
       );
     }
+    manifests.set(plugin.id, manifestRaw);
+  }
+  return manifests;
+}
 
-    const pluginOutDir = path.join(outDir, plugin.id);
-    const outFile = path.join(pluginOutDir, "main.js");
+function checkSyntax(code, filename) {
+  try {
+    execFileSync(process.execPath, ["--input-type=module", "--check"], {
+      input: code,
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+  } catch (err) {
+    throw new Error(`Syntax check failed for '${filename}'`);
+  }
+}
 
-    const result = await esbuild.build({
-      entryPoints: [plugin.entryPath],
-      bundle: true,
+async function main() {
+  const { outDir, checkOnly } = parseArgs(process.argv.slice(2));
+  const plugins = discoverPlugins();
+  if (plugins.length === 0) {
+    throw new Error(`No plugins found in ${pluginsRoot}`);
+  }
+  const manifests = validatePlugins(plugins);
+
+  if (!checkOnly) {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+  }
+
+  for (const plugin of plugins) {
+    const pluginOutDir = checkOnly ? undefined : path.join(outDir, plugin.id);
+    const result = await build({
+      cwd: repoRoot,
+      entry: { main: plugin.entryPath },
+      outDir: pluginOutDir ?? path.join(outDir, plugin.id),
+      format: "esm",
       platform: "neutral",
-      format: "iife",
-      globalName: "__plugin",
-      target: ["es2020"],
-      minify: false,
-      charset: "utf8",
-      footer: {
-        js: "var search = __plugin.search;\nvar loadDetail = __plugin.loadDetail;",
+      target: "es2020",
+      minify: true,
+      clean: false,
+      fixedExtension: false,
+      deps: { alwaysBundle: [/.*/], onlyBundle: false },
+      inputOptions: { resolve: { mainFields: ["module", "main"] } },
+      outputOptions: {
+        entryFileNames: "main.js",
+        codeSplitting: false,
       },
       write: !checkOnly,
-      outfile: checkOnly ? undefined : outFile,
       logLevel: "silent",
     });
 
-    if (result.errors.length > 0) {
-      throw new Error(`Build failed for plugin '${plugin.id}'`);
+    const chunks = (result?.bundles ?? []).flatMap((bundle) => bundle.chunks ?? []);
+    if (chunks.length !== 1 || chunks[0].fileName !== "main.js") {
+      throw new Error(
+        `Expected a single 'main.js' module for plugin '${plugin.id}', got: ${chunks.map((c) => c.fileName).join(", ")}`,
+      );
     }
 
-    if (!checkOnly) {
-      fs.mkdirSync(pluginOutDir, { recursive: true });
-      fs.writeFileSync(path.join(pluginOutDir, "manifest.json"), manifestRaw, "utf8");
-      execFileSync(process.execPath, ["--check", outFile], { stdio: "inherit" });
+    if (checkOnly) {
+      checkSyntax(chunks[0].code ?? "", `${plugin.id}/main.js`);
+    } else {
+      fs.writeFileSync(path.join(pluginOutDir, "manifest.json"), manifests.get(plugin.id), "utf8");
     }
   }
 

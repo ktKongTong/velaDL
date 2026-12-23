@@ -153,9 +153,9 @@ abstract class BuildBuiltinPluginsTask : DefaultTask() {
     @TaskAction
     fun buildPlugins() {
         val repoRoot = File(workingDirPath.get())
-        val esbuildDir = File(repoRoot, "node_modules/esbuild")
-        if (!esbuildDir.exists()) {
-            error("Missing node_modules/esbuild. Run `pnpm install` in ${repoRoot.absolutePath} first.")
+        val tsdownDir = File(repoRoot, "node_modules/tsdown")
+        if (!tsdownDir.exists()) {
+            error("Missing node_modules/tsdown. Run `pnpm install` in ${repoRoot.absolutePath} first.")
         }
         val outPluginsDir = outputDir.get().dir("plugins").asFile
         execOperations.exec {

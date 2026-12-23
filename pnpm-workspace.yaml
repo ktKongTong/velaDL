@@ -1,4 +1,7 @@
 packages:
   - "plugins/*"
 allowBuilds:
-  esbuild: true
+  tsdown: true
+permissions:
+  tsdown:
+    skills: true

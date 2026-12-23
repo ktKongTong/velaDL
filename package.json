@@ -6,9 +6,15 @@
   "scripts": {
     "build:plugins": "node scripts/build-plugins.mjs",
     "check:plugins": "node scripts/build-plugins.mjs --check",
-    "test:plugins": "node scripts/build-plugins.mjs --out dist/plugins && node --test scripts/test-plugins.mjs"
+    "test:plugins": "node scripts/build-plugins.mjs --out dist/plugins && node --experimental-vm-modules --test scripts/test-plugins.mjs && node --test plugins/_shared/test/*.test.mjs"
+  },
+  "dependencies": {
+    "bytes": "3.1.2",
+    "dayjs": "1.11.23",
+    "magnet-uri": "7.0.10",
+    "txml": "6.0.4"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "tsdown": "0.23.11"
   }
 }
