@@ -168,6 +168,39 @@ class PluginSystemTest {
     }
 
     @Test
+    fun javbusPlugin_requiresUserConfigurationAndNeverShipsADefaultEndpoint() {
+        val javbus = loadPlugin("javbus_api")
+        assertFalse(javbus.manifest.defaultEnabled)
+        assertTrue(javbus.manifest.defaultBaseUrl.isBlank())
+        assertTrue(javbus.manifest.configSchema.any { it.key == "baseUrl" && it.required })
+
+        val registry = PluginRegistry(listOf(javbus))
+        val defaults = registry.resolveSources(emptyMap())
+        assertFalse(defaults.single().enabled)
+        assertTrue(defaults.single().baseUrl.isBlank())
+
+        val forcedEnabled = registry.resolveSources(
+            mapOf("javbus_api" to PluginSourceOverride(enabled = true)),
+        )
+        assertFalse(forcedEnabled.single().enabled)
+
+        val configured = registry.resolveSources(
+            mapOf("javbus_api" to PluginSourceOverride(config = mapOf("baseUrl" to "https://javbus.example"))),
+        )
+        assertFalse(configured.single().enabled)
+
+        val configuredAndEnabled = registry.resolveSources(
+            mapOf(
+                "javbus_api" to PluginSourceOverride(
+                    enabled = true,
+                    config = mapOf("baseUrl" to "https://javbus.example"),
+                ),
+            ),
+        )
+        assertTrue(configuredAndEnabled.single().enabled)
+    }
+
+    @Test
     fun torrentscsvPlugin_delegatesAdultCodeExtractionToSharedHelper() {
         val plugin = loadPlugin("torrentscsv")
         assertTrue(plugin.scriptSource.contains("FC2-PPV-"))

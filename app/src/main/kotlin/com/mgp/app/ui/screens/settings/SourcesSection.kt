@@ -128,9 +128,7 @@ internal fun SourcesManagerSheet(
                         val manifest = manifestsById[source.id]
                         val defaultBaseUrl = manifest?.defaultBaseUrl.orEmpty()
                         val isCustomMirror = defaultBaseUrl.isNotEmpty() && source.baseUrl != defaultBaseUrl
-                        val needsConfig = manifest?.configSchema
-                            ?.filter { it.required }
-                            ?.any { source.config[it.key].isNullOrBlank() } == true
+                        val needsConfig = manifest?.isConfigured(source.config) == false
                         val probe = probeStates[source.id]
 
                         Row(
@@ -194,7 +192,10 @@ internal fun SourcesManagerSheet(
                             }
                             Switch(
                                 checked = source.enabled,
-                                onCheckedChange = { onToggleSource(source.id, it) },
+                                onCheckedChange = { checked ->
+                                    if (checked && needsConfig) onEditSource(source)
+                                    else onToggleSource(source.id, checked)
+                                },
                             )
                         }
                         if (index < sources.lastIndex) {

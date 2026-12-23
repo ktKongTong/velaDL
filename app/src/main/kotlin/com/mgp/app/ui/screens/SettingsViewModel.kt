@@ -557,6 +557,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId } ?: return@launch
             val manifest = manifestsById[sourceId]
+            if (enabled && manifest != null && !manifest.isConfigured(current.config)) return@launch
             val override = PluginSourceOverride(
                 enabled = enabled,
                 name = current.name.takeIf { manifest != null && it != manifest.name },
@@ -571,6 +572,7 @@ class SettingsViewModel(
             val currentSources = uiState.value.settings.sources
             for (s in currentSources) {
                 val manifest = manifestsById[s.id]
+                if (enabled && manifest != null && !manifest.isConfigured(s.config)) continue
                 val override = PluginSourceOverride(
                     enabled = enabled,
                     name = s.name.takeIf { manifest != null && it != manifest.name },
@@ -588,9 +590,10 @@ class SettingsViewModel(
         val defaults = manifest.defaultConfig()
         val diffConfig = trimmedConfig.filter { (k, v) -> defaults[k] != v }
         val trimmedName = name.trim().ifBlank { manifest.name }
+        val nextEnabled = (current?.enabled == true) && manifest.isConfigured(trimmedConfig)
         viewModelScope.launch {
             val override = PluginSourceOverride(
-                enabled = current?.enabled,
+                enabled = nextEnabled,
                 name = trimmedName.takeIf { it != manifest.name },
                 config = diffConfig,
             )

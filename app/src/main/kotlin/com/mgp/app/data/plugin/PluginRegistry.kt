@@ -23,15 +23,9 @@ data class LoadedPlugin(
         override?.config?.forEach { (key, value) ->
             mergedConfig[key] = value
         }
-        val baseUrl = mergedConfig["baseUrl"].orEmpty().trim()
-        val configured = manifest.configSchema
-            .filter { it.required }
-            .all { mergedConfig[it.key]?.isNotBlank() == true }
-        val enabled = if (override?.enabled != null) {
-            override.enabled
-        } else {
-            manifest.defaultEnabled && (configured || baseUrl.isNotEmpty())
-        }
+        // An unconfigured plugin must never run, even if an old override says enabled.
+        val enabled = manifest.isConfigured(mergedConfig) &&
+            (override?.enabled ?: manifest.defaultEnabled)
         return SearchSource(
             id = manifest.id,
             name = override?.name?.trim()?.takeIf { it.isNotEmpty() } ?: manifest.name,
