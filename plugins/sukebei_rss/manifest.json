@@ -1,0 +1,37 @@
+{
+  "id": "sukebei_rss",
+  "name": "Sukebei",
+  "version": "1.0.0",
+  "description": "Sukebei RSS 搜索源（独立插件，支持分页）",
+  "icon": "fire",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "RSS 镜像地址",
+      "type": "url",
+      "required": true,
+      "default": "https://sukebei.nyaa.si/?page=rss",
+      "placeholder": "https://sukebei.nyaa.si/?page=rss",
+      "presets": [
+        { "label": "Sukebei.nyaa.si", "value": "https://sukebei.nyaa.si/?page=rss" },
+        { "label": "Sukebei.land 镜像", "value": "https://sukebei.nyaa.land/?page=rss" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": false,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": ["sukebei.nyaa.si", "sukebei.nyaa.land"],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "mediaEnrich": { "enabled": false }
+}

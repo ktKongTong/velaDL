@@ -1,0 +1,9 @@
+{
+  "name": "@mgp/plugin-mikan-rss",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "txml": "6.0.4"
+  }
+}

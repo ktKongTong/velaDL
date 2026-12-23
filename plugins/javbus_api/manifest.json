@@ -1,0 +1,59 @@
+{
+  "id": "javbus_api",
+  "name": "JavBus API",
+  "version": "1.0.0",
+  "description": "接入 ovnrain/javbus-api 部署服务，支持分页、详情图集与磁力选择",
+  "icon": "video_library",
+  "defaultEnabled": false,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "节点地址",
+      "type": "url",
+      "required": true,
+      "default": "",
+      "placeholder": "https://your-javbus-api.example"
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": true,
+    "localFilter": true,
+    "remoteFilter": false,
+    "supportsSeeders": false,
+    "supportsSize": false
+  },
+  "imageHeaders": [
+    {
+      "hostContains": "javbus",
+      "headers": { "Referer": "https://www.javbus.com/" }
+    },
+    {
+      "hostContains": "dmm.co.jp",
+      "headers": { "Referer": "https://www.javbus.com/" }
+    }
+  ],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "published_desc", "label": "最新", "metric": "published_desc" }
+  ],
+  "filters": [
+    {
+      "id": "hd",
+      "label": "仅高清",
+      "type": "switch",
+      "scope": "local",
+      "field": "isHd"
+    },
+    {
+      "id": "subtitle",
+      "label": "仅字幕",
+      "type": "switch",
+      "scope": "local",
+      "field": "hasSubtitle"
+    }
+  ],
+  "mediaEnrich": {
+    "enabled": false
+  }
+}

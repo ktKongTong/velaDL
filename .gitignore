@@ -24,3 +24,8 @@ captures/
 
 # Logs
 *.log
+
+# Node / Plugins workspace
+node_modules/
+plugins/*/dist/
+dist/
