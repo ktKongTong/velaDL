@@ -31,6 +31,7 @@ import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.torrent.AnacrolixEngineManager
 import com.mgp.app.torrent.TorrentEngineManager
 import com.mgp.app.torrent.TorrentEngineRouter
+import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
@@ -120,8 +121,9 @@ val appModule = module {
     single { HttpDownloadProvider(androidContext(), get()) }
     single { DownloadTaskManager(androidContext(), get(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
+    single { AppToastController() }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get()) }
 }

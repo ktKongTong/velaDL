@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +42,7 @@ import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.screens.settings.AddManualTrackerDialog
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
 import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
@@ -86,7 +85,7 @@ fun SettingsScreen(
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
     val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
     val manifestsById = viewModel.manifestsById
-    val snackbarHostState = remember { SnackbarHostState() }
+    val appToast = LocalAppToastController.current
 
     LaunchedEffect(context, settings.trackerListUrl, settings.syncedTrackers.size) {
         TrackerSubscriptionStore.ensureLoaded(
@@ -99,7 +98,7 @@ fun SettingsScreen(
 
     LaunchedEffect(uiState.trackerSyncMessage) {
         val msg = uiState.trackerSyncMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        appToast?.show(msg)
         viewModel.consumeTrackerSyncMessage()
     }
 
@@ -271,14 +270,6 @@ fun SettingsScreen(
                     ),
                 ),
         )
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = contentPadding.calculateBottomPadding()),
-        )
     }
 
     if (showSourcesSheet) {
@@ -304,6 +295,7 @@ fun SettingsScreen(
             onSave = { url, token ->
                 viewModel.setMetaTubeConfig(url, token)
                 showMetaTubeDialog = false
+                appToast?.show(if (url.isNotBlank()) "已保存 MetaTube 配置" else "已清除 MetaTube 配置")
             },
             onDismiss = { showMetaTubeDialog = false },
         )

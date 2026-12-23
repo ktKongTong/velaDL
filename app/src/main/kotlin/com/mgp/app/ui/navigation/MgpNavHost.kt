@@ -80,8 +80,11 @@ import com.mgp.app.R
 import com.mgp.app.intent.PendingExternalInput
 import com.mgp.app.ui.components.LiquidBottomTab
 import com.mgp.app.ui.components.LiquidBottomTabs
+import com.mgp.app.ui.components.AppToastController
+import com.mgp.app.ui.components.AppToastHost
 import com.mgp.app.ui.components.LiquidMenuController
 import com.mgp.app.ui.components.LiquidMenuOverlay
+import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.components.LocalLiquidMenuController
 import com.mgp.app.ui.components.MagnetPickerSheet
 import com.mgp.app.ui.screens.SearchScreen
@@ -187,6 +190,7 @@ fun MgpAppShell(
     }
 
     val liquidMenuController = remember { LiquidMenuController() }
+    val appToastController: AppToastController = org.koin.compose.koinInject()
     val rootBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
@@ -199,7 +203,10 @@ fun MgpAppShell(
         bottom = navBarBottomPadding + 116.dp,
     )
 
-    CompositionLocalProvider(LocalLiquidMenuController provides liquidMenuController) {
+    CompositionLocalProvider(
+        LocalLiquidMenuController provides liquidMenuController,
+        LocalAppToastController provides appToastController,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -367,6 +374,12 @@ fun MgpAppShell(
                 )
             }
         }
+
+            AppToastHost(
+                controller = appToastController,
+                bottomPadding = navBarBottomPadding + 108.dp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
 
             LiquidMenuOverlay(
                 controller = liquidMenuController,

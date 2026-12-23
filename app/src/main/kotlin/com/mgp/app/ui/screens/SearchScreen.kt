@@ -175,7 +175,9 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.TorrentEngineRouter
+import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.components.LiquidMenuItem
+import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.components.LocalLiquidMenuController
 import com.mgp.app.ui.components.PosterThumbnail
 import com.mgp.app.ui.components.translucentGlassPill
@@ -213,12 +215,6 @@ enum class SearchSortOrder(val label: String) {
     SIZE("体积最大"),
 }
 
-data class SearchToast(
-    val message: String,
-    val showViewTasksAction: Boolean = false,
-    val onViewTasks: (() -> Unit)? = null,
-)
-
 data class SearchUiState(
     val isSearching: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -234,7 +230,6 @@ data class SearchUiState(
     val sourceErrors: List<String> = emptyList(),
     val sortOrder: SearchSortOrder = SearchSortOrder.DEFAULT,
     val selectedSearchSourceId: String? = null,
-    val toast: SearchToast? = null,
     val enqueuingResultIds: Set<String> = emptySet(),
     val addedResultIds: Set<String> = emptySet(),
     val existingTaskHashes: Set<String> = emptySet(),
@@ -261,6 +256,7 @@ class SearchViewModel(
     private val mediaEnricher: SearchMediaEnricher,
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
+    private val appToastController: AppToastController,
 ) : ViewModel() {
     val queryState = TextFieldState()
 
@@ -278,12 +274,10 @@ class SearchViewModel(
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
     private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
     private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("knaben")
-    private val toastFlow = MutableStateFlow<SearchToast?>(null)
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
-    private var toastDismissJob: Job? = null
     private var enrichmentScope: CoroutineScope = newEnrichmentScope()
     private var currentEnrichOrigin: String? = null
     private var currentTargetSources: List<SearchSource> = emptyList()
@@ -318,7 +312,6 @@ class SearchViewModel(
     private data class SearchInteractiveState(
         val sortOrder: SearchSortOrder,
         val selectedSearchSourceId: String?,
-        val toast: SearchToast?,
         val enqueuingIds: Set<String>,
         val addedIds: Set<String>,
         val existingHashes: Set<String>,
@@ -361,17 +354,16 @@ class SearchViewModel(
     }
 
     private val interactiveStateFlow = combine(
-        combine(sortOrderFlow, selectedSearchSourceIdFlow, toastFlow) { sortOrder, selectedSearchSourceId, toast ->
-            Triple(sortOrder, selectedSearchSourceId, toast)
+        combine(sortOrderFlow, selectedSearchSourceIdFlow) { sortOrder, selectedSearchSourceId ->
+            sortOrder to selectedSearchSourceId
         },
         combine(enqueuingIdsFlow, addedIdsFlow, taskRepository.observeTasks()) { enqueuingIds, addedIds, tasks ->
             Triple(enqueuingIds, addedIds, tasks.map { it.infoHash.lowercase() }.toSet())
         },
-    ) { (sortOrder, selectedSearchSourceId, toast), (enqueuingIds, addedIds, existingHashes) ->
+    ) { (sortOrder, selectedSearchSourceId), (enqueuingIds, addedIds, existingHashes) ->
         SearchInteractiveState(
             sortOrder = sortOrder,
             selectedSearchSourceId = selectedSearchSourceId,
-            toast = toast,
             enqueuingIds = enqueuingIds,
             addedIds = addedIds,
             existingHashes = existingHashes,
@@ -405,7 +397,6 @@ class SearchViewModel(
             sourceErrors = queryMeta.errors,
             sortOrder = interactive.sortOrder,
             selectedSearchSourceId = effectiveSearchSourceId,
-            toast = interactive.toast,
             enqueuingResultIds = interactive.enqueuingIds,
             addedResultIds = interactive.addedIds,
             existingTaskHashes = interactive.existingHashes,
@@ -426,28 +417,20 @@ class SearchViewModel(
         autoDismissMs: Long = 3_000L,
         onViewTasks: (() -> Unit)? = null,
     ) {
-        toastDismissJob?.cancel()
-        val next = SearchToast(
+        appToastController.show(
             message = message,
-            showViewTasksAction = showViewTasksAction,
-            onViewTasks = onViewTasks,
+            actionLabel = if (showViewTasksAction && onViewTasks != null) "查看" else null,
+            onAction = if (showViewTasksAction) onViewTasks else null,
+            autoDismissMs = autoDismissMs,
         )
-        toastFlow.value = next
-        toastDismissJob = viewModelScope.launch {
-            delay(autoDismissMs)
-            if (toastFlow.value == next) {
-                toastFlow.value = null
-            }
-        }
     }
 
     fun dismissToast() {
-        toastDismissJob?.cancel()
-        toastFlow.value = null
+        appToastController.dismiss()
     }
 
     fun notifyCopied(message: String = "已复制磁力链接") {
-        showToast(message, showViewTasksAction = false, autoDismissMs = 2_000L)
+        appToastController.show(message = message, autoDismissMs = 2_000L)
     }
 
     fun setSortOrder(order: SearchSortOrder) {
@@ -840,7 +823,6 @@ class SearchViewModel(
         loadMoreJob?.cancel()
         pluginDetailJob?.cancel()
         enrichmentScope.cancel()
-        toastDismissJob?.cancel()
         super.onCleared()
     }
 }
@@ -860,6 +842,7 @@ fun SearchScreen(
     val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val liquidMenu = LocalLiquidMenuController.current
+    val appToast = LocalAppToastController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -878,7 +861,7 @@ fun SearchScreen(
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_magnet", link))
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        viewModel.notifyCopied()
+        appToast?.show("已复制磁力链接", autoDismissMs = 2_000L) ?: viewModel.notifyCopied()
     }
 
     fun isResultInTasks(item: MagnetResult): Boolean {
@@ -1767,72 +1750,6 @@ fun SearchScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Non-displacing floating toast above the Liquid Glass bottom dock
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = contentPadding.calculateBottomPadding() - 8.dp),
-        ) {
-            state.toast?.let { toast ->
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = toast.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (toast.showViewTasksAction) {
-                            TextButton(
-                                onClick = {
-                                    viewModel.dismissToast()
-                                    if (toast.onViewTasks != null) {
-                                        toast.onViewTasks.invoke()
-                                    } else {
-                                        onNavigateToTasks()
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                modifier = Modifier.height(30.dp),
-                            ) {
-                                Text(
-                                    text = "查看",
-                                    color = MaterialTheme.colorScheme.inversePrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = viewModel::dismissToast,
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "关闭",
-                                modifier = Modifier.size(16.dp),
-                            )
                         }
                     }
                 }
