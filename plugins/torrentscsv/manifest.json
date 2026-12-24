@@ -3,7 +3,7 @@
   "name": "TorrentsCSV",
   "version": "1.0.0",
   "description": "TorrentsCSV 开放游标分页搜索接口",
-  "icon": "dataset",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {

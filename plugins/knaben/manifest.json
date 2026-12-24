@@ -3,7 +3,7 @@
   "name": "Knaben 聚合",
   "version": "1.0.0",
   "description": "Knaben JSON 聚合搜索接口",
-  "icon": "hub",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {

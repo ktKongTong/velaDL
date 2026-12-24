@@ -3,7 +3,7 @@
   "name": "Nyaa",
   "version": "1.1.0",
   "description": "Nyaa.si 动漫 RSS 搜索源（支持分页、默认标题解析与 Bangumi 刮削）",
-  "icon": "pets",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {

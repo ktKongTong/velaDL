@@ -3,7 +3,7 @@
   "name": "Sukebei",
   "version": "1.0.0",
   "description": "Sukebei RSS 搜索源（独立插件，支持分页）",
-  "icon": "fire",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {

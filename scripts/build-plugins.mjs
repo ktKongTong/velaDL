@@ -112,6 +112,22 @@ async function main() {
       checkSyntax(chunks[0].code ?? "", `${plugin.id}/main.js`);
     } else {
       fs.writeFileSync(path.join(pluginOutDir, "manifest.json"), manifests.get(plugin.id), "utf8");
+      // Bundle optional icon image file when referenced by manifest.icon (e.g. "icon.png") or present by convention.
+      const manifestObj = JSON.parse(manifests.get(plugin.id));
+      const iconCandidates = [];
+      if (typeof manifestObj.icon === "string" && /\.(png|webp|jpe?g)$/i.test(manifestObj.icon)) {
+        if (!manifestObj.icon.includes("..") && !manifestObj.icon.includes("/") && !manifestObj.icon.includes("\\")) {
+          iconCandidates.push(manifestObj.icon);
+        }
+      }
+      iconCandidates.push("icon.png", "icon.webp");
+      for (const name of Array.from(new Set(iconCandidates))) {
+        const src = path.join(plugin.dir, name);
+        if (fs.existsSync(src) && fs.statSync(src).isFile()) {
+          fs.copyFileSync(src, path.join(pluginOutDir, name));
+          break;
+        }
+      }
     }
   }
 

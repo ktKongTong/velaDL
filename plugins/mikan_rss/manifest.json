@@ -3,7 +3,7 @@
   "name": "蜜柑计划",
   "version": "1.0.0",
   "description": "蜜柑计划番剧 RSS 搜索源（支持默认标题解析与 Bangumi 刮削）",
-  "icon": "tv",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {

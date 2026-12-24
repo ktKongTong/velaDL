@@ -3,7 +3,7 @@
   "name": "JavBus API",
   "version": "1.0.0",
   "description": "接入 ovnrain/javbus-api 部署服务，支持分页、详情图集与磁力选择",
-  "icon": "video_library",
+  "icon": "icon.png",
   "defaultEnabled": false,
   "configSchema": [
     {

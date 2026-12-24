@@ -3,7 +3,7 @@
   "name": "Torznab",
   "version": "1.0.0",
   "description": "兼容 Jackett / Prowlarr 的通用 Torznab RSS 接口",
-  "icon": "rss",
+  "icon": "icon.png",
   "defaultEnabled": false,
   "configSchema": [
     {

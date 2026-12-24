@@ -84,7 +84,13 @@ val appModule = module {
 
     single { get<AppDatabase>().downloadTaskDao() }
 
-    single { PluginRegistry.loadFromAssets(androidContext(), get()) }
+    single {
+        PluginRegistry().apply {
+            kotlinx.coroutines.runBlocking {
+                initialize(androidContext(), get())
+            }
+        }
+    }
     single<ImageRequestPolicy> { get<PluginRegistry>() }
     single { QuickJsPluginRuntime(get(), get()) }
     single { TrackerListClient(get()) }

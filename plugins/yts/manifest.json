@@ -3,7 +3,7 @@
   "name": "YTS",
   "version": "2.0.0",
   "description": "YTS 电影官方 API（按影片聚合、海报卡片、多画质详情与磁力选择）",
-  "icon": "movie",
+  "icon": "icon.png",
   "defaultEnabled": true,
   "configSchema": [
     {
