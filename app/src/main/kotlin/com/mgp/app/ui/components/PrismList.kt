@@ -214,14 +214,13 @@ class PrismGroupScope {
     }
 }
 
-@androidx.compose.runtime.NonRestartableComposable
 @Composable
 fun PrismGroup(
     modifier: Modifier = Modifier,
-    content: @Composable PrismGroupScope.() -> Unit,
+    content: PrismGroupScope.() -> Unit,
 ) {
     val scope = PrismGroupScope()
-    scope.content()
+    scope.apply(content)
     val count = scope.entries.size
     if (count > 0) {
 
@@ -510,7 +509,7 @@ fun PrismSection(
     modifier: Modifier = Modifier,
     isFirst: Boolean = false,
     headerTrailing: @Composable (() -> Unit)? = null,
-    content: @Composable PrismGroupScope.() -> Unit,
+    content: PrismGroupScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = PrismSpacing.pageMargin)) {
         if (title != null) {

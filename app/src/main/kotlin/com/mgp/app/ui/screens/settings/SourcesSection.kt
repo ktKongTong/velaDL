@@ -134,6 +134,7 @@ internal fun SourcesDetailScreen(
             contentPadding = PaddingValues(top = topContentPadding, bottom = 24.dp),
         ) {
             item(key = "source_list") {
+                val primaryValueColor = MaterialTheme.colorScheme.primary
                 PrismSection(title = null, isFirst = true) {
                     sources.forEach { source ->
                         val manifest = manifestsById[source.id]
@@ -147,12 +148,12 @@ internal fun SourcesDetailScreen(
                             needsConfig -> "待配置接口地址"
                             else -> statusNote
                         }
-                        var rowBounds by remember(source.id) { mutableStateOf(Rect.Zero) }
+                        var rowBounds = Rect.Zero
                         actionRow(
                             title = source.name,
                             subtitle = subtitleText,
                             value = if (needsConfig) "待配置" else null,
-                            valueColor = MaterialTheme.colorScheme.primary,
+                            valueColor = primaryValueColor,
                             showChevron = false,
                             leading = {
                                 com.mgp.app.ui.components.PluginSourceIcon(
@@ -495,6 +496,7 @@ private fun SourceConfigFormSheet(
                 if (field != null) {
                     val current = draft[field.key].orEmpty().trim()
                     val inCustom = field.key in customKeys
+                    val optionPrimaryColor = MaterialTheme.colorScheme.primary
                     PrismSection(title = null, isFirst = true) {
                         field.presets.forEach { preset ->
                             val selected = !inCustom && current.equals(preset.value.trim(), ignoreCase = true)
@@ -502,7 +504,7 @@ private fun SourceConfigFormSheet(
                                 title = preset.label,
                                 subtitle = preset.value,
                                 value = if (selected) "✓" else "",
-                                valueColor = MaterialTheme.colorScheme.primary,
+                                valueColor = optionPrimaryColor,
                                 showChevron = false,
                                 onClick = {
                                     draft = draft + (field.key to preset.value)
@@ -514,7 +516,7 @@ private fun SourceConfigFormSheet(
                         actionRow(
                             title = "自定义…",
                             value = if (inCustom) "✓" else "",
-                            valueColor = MaterialTheme.colorScheme.primary,
+                            valueColor = optionPrimaryColor,
                             showChevron = false,
                             onClick = {
                                 customKeys = customKeys + field.key

@@ -281,6 +281,7 @@ internal fun TrackersDetailScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item(key = "subs_section") {
+            val subValueColor = MaterialTheme.colorScheme.onSurfaceVariant
             PrismSection(
                 title = "订阅",
                 isFirst = true,
@@ -290,12 +291,12 @@ internal fun TrackersDetailScreen(
                     actionRow(title = "暂无订阅", showChevron = false)
                 } else {
                     subscriptions.forEach { sub ->
-                        var rowBounds by remember(sub.id) { mutableStateOf(Rect.Zero) }
+                        var rowBounds = Rect.Zero
                         actionRow(
                             title = sub.label.ifBlank { "订阅地址" },
                             subtitle = sub.url,
                             value = "${sub.trackers.size} 条",
-                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            valueColor = subValueColor,
                             showChevron = false,
                             modifier = Modifier.onGloballyPositioned { rowBounds = it.boundsInRoot() },
                             onLongClick = { openSubscriptionMenu(sub, rowBounds) },
