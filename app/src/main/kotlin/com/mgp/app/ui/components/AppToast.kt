@@ -78,6 +78,25 @@ class AppToastController {
 
 val LocalAppToastController = staticCompositionLocalOf<AppToastController?> { null }
 
+/**
+ * Tracks how many separate Dialog/Modal windows (e.g. ModalBottomSheet) are currently open on top of
+ * the Activity window. While any modal window is open, only the top modal window renders [AppToastHost],
+ * preventing duplicate toast bars at different positions or replaying after dismiss.
+ */
+object AppToastWindowRegistry {
+    private val count = java.util.concurrent.atomic.AtomicInteger(0)
+    private val _modalOpen = MutableStateFlow(false)
+    val isModalOpen: StateFlow<Boolean> = _modalOpen
+
+    fun onModalWindowAttached() {
+        _modalOpen.value = count.incrementAndGet() > 0
+    }
+
+    fun onModalWindowDetached() {
+        _modalOpen.value = count.updateAndGet { (it - 1).coerceAtLeast(0) } > 0
+    }
+}
+
 @Composable
 fun AppToastHost(
     controller: AppToastController,

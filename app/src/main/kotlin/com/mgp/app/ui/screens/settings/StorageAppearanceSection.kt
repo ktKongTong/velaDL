@@ -14,6 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
 
@@ -22,8 +29,8 @@ internal fun AppearanceSectionCard(
     selectedDarkMode: MgpDarkMode,
     selectedPreset: MgpThemePreset,
     hasCustomBackground: Boolean,
-    onEditDarkMode: () -> Unit,
-    onEditThemePreset: () -> Unit,
+    onEditDarkMode: (Rect) -> Unit,
+    onEditThemePreset: (Rect) -> Unit,
     onEditBackground: () -> Unit,
 ) {
     val swatchColor = if (selectedPreset == MgpThemePreset.DYNAMIC) {
@@ -32,12 +39,15 @@ internal fun AppearanceSectionCard(
         selectedPreset.swatchColor
     }
 
+    var darkModeAnchor by remember { mutableStateOf(Rect.Zero) }
+    var themeAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "深色模式",
             icon = Icons.Rounded.DarkMode,
             value = selectedDarkMode.label,
-            onClick = onEditDarkMode,
+            modifier = Modifier.onGloballyPositioned { darkModeAnchor = it.boundsInRoot() },
+            onClick = { onEditDarkMode(darkModeAnchor) },
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -46,7 +56,8 @@ internal fun AppearanceSectionCard(
             title = "主题配色",
             icon = Icons.Rounded.Palette,
             value = selectedPreset.label,
-            onClick = onEditThemePreset,
+            modifier = Modifier.onGloballyPositioned { themeAnchor = it.boundsInRoot() },
+            onClick = { onEditThemePreset(themeAnchor) },
             leadingTrailingContent = {
                 Box(
                     modifier = Modifier

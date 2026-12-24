@@ -17,6 +17,7 @@ import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -55,9 +56,17 @@ class SettingsDataStore(
         val customTrackersJson = stringPreferencesKey("custom_trackers_json")
         val metaTubeBaseUrl = stringPreferencesKey("metatube_base_url")
         val metaTubeToken = stringPreferencesKey("metatube_token")
+        val bangumiBaseUrl = stringPreferencesKey("bangumi_base_url")
+        val bangumiToken = stringPreferencesKey("bangumi_token")
+        val imdbCinemetaBaseUrl = stringPreferencesKey("imdb_cinemeta_base_url")
+        val tmdbBaseUrl = stringPreferencesKey("tmdb_base_url")
+        val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.mgpDataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = combine(
+        context.mgpDataStore.data,
+        pluginRegistry.pluginsFlow,
+    ) { prefs, _ ->
         val history = prefs[Keys.searchHistoryJson]?.let { raw ->
             runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
         }.orEmpty()
@@ -119,6 +128,11 @@ class SettingsDataStore(
             sources = sources,
             metaTubeBaseUrl = prefs[Keys.metaTubeBaseUrl] ?: "",
             metaTubeToken = prefs[Keys.metaTubeToken] ?: "",
+            bangumiBaseUrl = prefs[Keys.bangumiBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.bgm.tv",
+            bangumiToken = prefs[Keys.bangumiToken] ?: "",
+            imdbCinemetaBaseUrl = prefs[Keys.imdbCinemetaBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://v3-cinemeta.strem.io",
+            tmdbBaseUrl = prefs[Keys.tmdbBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.themoviedb.org/3",
+            tmdbApiKey = prefs[Keys.tmdbApiKey] ?: "",
         )
     }
 
@@ -259,6 +273,32 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun setScraperProviderConfig(
+        provider: ScraperProviderKey,
+        baseUrl: String = "",
+        token: String = "",
+    ) {
+        context.mgpDataStore.edit { prefs ->
+            when (provider) {
+                ScraperProviderKey.METATUBE -> {
+                    prefs[Keys.metaTubeBaseUrl] = normalizeScraperBaseUrl(baseUrl)
+                    prefs[Keys.metaTubeToken] = token.trim()
+                }
+                ScraperProviderKey.BANGUMI -> {
+                    prefs[Keys.bangumiBaseUrl] = normalizeScraperBaseUrl(baseUrl).ifBlank { "https://api.bgm.tv" }
+                    prefs[Keys.bangumiToken] = token.trim()
+                }
+                ScraperProviderKey.IMDB -> {
+                    prefs[Keys.imdbCinemetaBaseUrl] = normalizeScraperBaseUrl(baseUrl).ifBlank { "https://v3-cinemeta.strem.io" }
+                }
+                ScraperProviderKey.TMDB -> {
+                    prefs[Keys.tmdbBaseUrl] = normalizeScraperBaseUrl(baseUrl).ifBlank { "https://api.themoviedb.org/3" }
+                    prefs[Keys.tmdbApiKey] = token.trim()
+                }
+            }
+        }
+    }
+
     suspend fun setDhtEnabled(enabled: Boolean) {
         context.mgpDataStore.edit { it[Keys.dhtEnabled] = enabled }
     }
@@ -305,4 +345,19 @@ class SettingsDataStore(
             return decoded
         }
     }
+}
+
+enum class ScraperProviderKey { METATUBE, BANGUMI, IMDB, TMDB }
+
+fun normalizeScraperBaseUrl(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return ""
+    val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    return withScheme.trimEnd('/')
 }

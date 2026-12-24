@@ -76,38 +76,53 @@ interface MediaMetadataResolver {
  */
 class DefaultMediaMetadataResolver(
     providers: List<MetadataProvider>,
+    private val runtimeConfigProvider: suspend () -> ScraperRuntimeConfig = { ScraperRuntimeConfig() },
 ) : MediaMetadataResolver {
-    private val providersByStrategy: Map<String, MetadataProvider> = buildMap {
+    // Ordered chain per strategy: earlier providers win; later ones serve as fallback on NotFound/TransientError.
+    private val providersByStrategy: Map<String, List<MetadataProvider>> = buildMap {
+        val grouped = LinkedHashMap<String, MutableList<MetadataProvider>>()
         for (provider in providers) {
             for (strategy in provider.supportedStrategies) {
-                put(strategy, provider)
+                grouped.getOrPut(strategy) { mutableListOf() }.add(provider)
             }
         }
+        putAll(grouped)
     }
 
-    private fun providerFor(result: MagnetResult): MetadataProvider? =
-        result.enrichStrategy?.let(providersByStrategy::get)
+    private fun candidatesFor(result: MagnetResult): List<MetadataProvider> =
+        result.enrichStrategy?.let { providersByStrategy[it] }.orEmpty()
 
     override fun usesHashCache(result: MagnetResult): Boolean =
-        providerFor(result)?.supportsHashCache == true
+        candidatesFor(result).any { it.supportsHashCache }
 
     override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? =
-        providerFor(result)?.cacheKey(result, parsed)
+        candidatesFor(result).firstNotNullOfOrNull { it.cacheKey(result, parsed) }
 
     override fun supports(result: MagnetResult, parsed: ParsedReleaseTitle): Boolean =
-        providerFor(result)?.supports(result, parsed) == true
+        candidatesFor(result).any { it.supports(result, parsed) }
 
     override suspend fun resolve(
         result: MagnetResult,
         parsed: ParsedReleaseTitle,
         mikanOrigin: String?,
     ): MetadataLookupResult {
-        val provider = providerFor(result) ?: return MetadataLookupResult.NotFound
-        return provider.resolve(
-            result = result,
-            parsed = parsed,
-            context = MetadataLookupContext(mikanOrigin = mikanOrigin),
+        val runtime = runtimeConfigProvider()
+        val context = MetadataLookupContext(
+            mikanOrigin = mikanOrigin?.takeIf { it.isNotBlank() },
+            scraperConfig = runtime,
         )
+        val chain = candidatesFor(result).filter { it.supports(result, parsed) }
+        if (chain.isEmpty()) return MetadataLookupResult.NotFound
+
+        var lastResult: MetadataLookupResult = MetadataLookupResult.NotFound
+        var sawTransient = false
+        for (provider in chain) {
+            val r = provider.resolve(result, parsed, context)
+            if (r is MetadataLookupResult.Found) return r
+            lastResult = r
+            if (r is MetadataLookupResult.TransientError) sawTransient = true
+        }
+        return if (sawTransient) MetadataLookupResult.TransientError else lastResult
     }
 }
 

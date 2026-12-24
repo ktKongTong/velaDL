@@ -61,9 +61,36 @@ object TrackerSubscriptionStore {
                     ),
                 )
             }
-            _subscriptions.value = initial
-            if (raw == null) {
-                persist(context, initial)
+            // Self-heal: an earlier race seeded a default URL with empty trackers before DataStore emitted.
+            val healed = if (loaded != null) {
+                loaded.map { sub ->
+                    val looksLikeStaleSeed = legacySyncedTrackers.isNotEmpty() && sub.trackers.isEmpty() &&
+                        (sub.url == AppSettings.DEFAULT_TRACKER_LIST_URL || sub.id == "default_best")
+                    if (looksLikeStaleSeed) {
+                        val migratedUrl = legacyUrl.trim().ifBlank { sub.url }
+                        val migratedLabel = when (migratedUrl) {
+                            AppSettings.DEFAULT_TRACKER_LIST_URL -> sub.label.ifBlank { "TrackersList Best" }
+                            "https://cf.trackerslist.com/all.txt" -> "TrackersList All"
+                            else -> if (sub.label == "TrackersList Best") "" else sub.label
+                        }
+                        sub.copy(
+                            url = migratedUrl,
+                            label = migratedLabel,
+                            trackers = legacySyncedTrackers,
+                            lastSyncedAtMs = legacyUpdatedAtMs,
+                        )
+                    } else if (sub.label == "TrackersList Best" && sub.url == "https://cf.trackerslist.com/all.txt") {
+                        sub.copy(label = "TrackersList All")
+                    } else {
+                        sub
+                    }
+                }
+            } else {
+                initial
+            }
+            _subscriptions.value = healed
+            if (raw == null || healed != loaded) {
+                persist(context, healed)
             }
             initialized = true
         }

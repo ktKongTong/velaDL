@@ -20,14 +20,62 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
+private const val DEFAULT_BANGUMI_ORIGIN = "https://api.bgm.tv"
+
 
 class BangumiApiClient(
     private val api: BangumiApi,
     private val json: Json,
+    private val baseUrlProvider: suspend () -> String = { "https://api.bgm.tv" },
+    private val tokenProvider: suspend () -> String = { "" },
 ) {
+    private suspend fun currentBaseUrl(): String {
+        val raw = baseUrlProvider().trim().trimEnd('/')
+        val withScheme = if (raw.isBlank()) {
+            "https://api.bgm.tv"
+        } else if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            raw
+        } else {
+            "https://$raw"
+        }
+        return withScheme.trimEnd('/')
+    }
+
+    private suspend fun authHeader(): String? =
+        tokenProvider().trim().takeIf { it.isNotBlank() }?.let { t ->
+            if (t.startsWith("Bearer ", ignoreCase = true)) t else "Bearer $t"
+        }
+
+    suspend fun probe(baseUrl: String, token: String): String {
+        val origin = normalizeScraperOrigin(baseUrl, DEFAULT_BANGUMI_ORIGIN)
+        val cleanToken = token.trim()
+        if (cleanToken.isNotEmpty()) {
+            val bearer = if (cleanToken.startsWith("Bearer ", ignoreCase = true)) cleanToken else "Bearer $cleanToken"
+            val raw = metadataCall { api.fetchMeFrom("$origin/v0/me", bearer) }
+            val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                ?: throw IllegalStateException("返回非 JSON 数据")
+            obj["error"]?.let { throw IllegalStateException("Token 无效或无权限: $it") }
+            val username = obj["username"]?.toString()?.trim('"').orEmpty()
+            return username.ifBlank { "已认证" }
+        }
+        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN) {
+            metadataCall { api.fetchSubject(2) }
+        } else {
+            metadataCall { api.fetchSubjectFrom("$origin/v0/subjects/2", null) }
+        }
+        if (raw.isBlank() || !raw.trimStart().startsWith("{")) throw IllegalStateException("服务返回异常")
+        return "Bangumi 服务可达"
+    }
+
     suspend fun fetchSubjectById(subjectId: Long): MediaInfo? {
         if (subjectId <= 0L) return null
-        val raw = metadataCall { api.fetchSubject(subjectId) }
+        val origin = currentBaseUrl()
+        val auth = authHeader()
+        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+            metadataCall { api.fetchSubject(subjectId) }
+        } else {
+            metadataCall { api.fetchSubjectFrom("$origin/v0/subjects/$subjectId", auth) }
+        }
         return parseSubjectJson(json, raw)
     }
 
@@ -79,7 +127,13 @@ class BangumiApiClient(
                 }
             }
         }.toString()
-        val raw = metadataCall { api.searchSubjects(limit = 5, payload = payload) }
+        val origin = currentBaseUrl()
+        val auth = authHeader()
+        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+            metadataCall { api.searchSubjects(limit = 5, payload = payload) }
+        } else {
+            metadataCall { api.searchSubjectsFrom("$origin/v0/search/subjects?limit=5", auth, payload) }
+        }
         return parseSearchResponse(json, raw, cleanKeyword, season)
     }
 
@@ -89,7 +143,13 @@ class BangumiApiClient(
         season: Int?,
     ): MediaInfo? {
         val encoded = URLEncoder.encode(queryKeyword, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val raw = metadataCall { api.searchLegacy(encoded) }
+        val origin = currentBaseUrl()
+        val auth = authHeader()
+        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+            metadataCall { api.searchLegacy(encoded) }
+        } else {
+            metadataCall { api.searchLegacyFrom("$origin/search/subject/$encoded?type=2&responseGroup=medium&max_results=5", auth) }
+        }
         return parseLegacySearchResponse(json, raw, baseKeyword, season)
     }
 

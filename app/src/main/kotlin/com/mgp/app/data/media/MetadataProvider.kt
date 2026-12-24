@@ -8,6 +8,21 @@ import com.mgp.app.domain.model.ParsedReleaseTitle
  */
 data class MetadataLookupContext(
     val mikanOrigin: String? = null,
+    val scraperConfig: ScraperRuntimeConfig = ScraperRuntimeConfig(),
+)
+
+/**
+ * Runtime configuration for the four built-in scraper providers.
+ * Read from [SettingsRepository.settings] per lookup so toggles apply immediately without restart.
+ */
+data class ScraperRuntimeConfig(
+    val metaTubeBaseUrl: String = "",
+    val metaTubeToken: String = "",
+    val bangumiBaseUrl: String = "https://api.bgm.tv",
+    val bangumiToken: String = "",
+    val imdbCinemetaBaseUrl: String = "https://v3-cinemeta.strem.io",
+    val tmdbBaseUrl: String = "https://api.themoviedb.org/3",
+    val tmdbApiKey: String = "",
 )
 
 /**
@@ -20,6 +35,7 @@ data class MetadataLookupContext(
 interface MetadataProvider {
     /** Strategy keys handled by this provider (e.g. `"mikan"`, `"anime"`, `"video"`, `"adult"`). */
     val supportedStrategies: Set<String>
+
 
     /** Whether this provider also supports hash-keyed caching (e.g. Mikan episode hashes). */
     val supportsHashCache: Boolean

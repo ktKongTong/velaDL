@@ -173,6 +173,11 @@ data class AppSettings(
     val sources: List<SearchSource> = emptyList(),
     val metaTubeBaseUrl: String = "",
     val metaTubeToken: String = "",
+    val bangumiBaseUrl: String = "https://api.bgm.tv",
+    val bangumiToken: String = "",
+    val imdbCinemetaBaseUrl: String = "https://v3-cinemeta.strem.io",
+    val tmdbBaseUrl: String = "https://api.themoviedb.org/3",
+    val tmdbApiKey: String = "",
 ) {
     val effectiveTrackers: List<String>
         get() = (customTrackers + syncedTrackers)

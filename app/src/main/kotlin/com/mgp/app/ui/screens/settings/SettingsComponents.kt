@@ -3,6 +3,7 @@ package com.mgp.app.ui.screens.settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import com.mgp.app.ui.components.liquid.LiquidSwitch
 
 @Composable
 internal fun SettingsTonalCard(
@@ -134,6 +135,7 @@ internal fun SettingsValueRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
     value: String? = null,
     valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     subtitle: String? = null,
@@ -142,6 +144,7 @@ internal fun SettingsValueRow(
     enabled: Boolean = true,
     showChevron: Boolean = true,
     leadingTrailingContent: @Composable (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -152,7 +155,11 @@ internal fun SettingsValueRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                leading.invoke()
+            }
+        } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -197,6 +204,7 @@ internal fun SettingsValueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        trailing?.invoke()
         if (showChevron) {
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
@@ -262,7 +270,7 @@ internal fun SettingsToggleRow(
                 )
             }
         }
-        Switch(
+        LiquidSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,

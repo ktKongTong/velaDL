@@ -36,43 +36,52 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.ui.components.LocalAppToastController
-import com.mgp.app.ui.screens.settings.AddManualTrackerDialog
+import com.mgp.app.domain.model.TorrentEngineType
+import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.ui.theme.MgpDarkMode
+import com.mgp.app.ui.theme.MgpThemePreset
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
-import com.mgp.app.ui.screens.settings.BatchEditTrackersDialog
 import com.mgp.app.ui.screens.settings.CustomBackgroundDialog
-import com.mgp.app.ui.screens.settings.CustomTrackersSheet
-import com.mgp.app.ui.screens.settings.DarkModeDialog
 import com.mgp.app.ui.screens.settings.DhtBootstrapSheet
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
-import com.mgp.app.ui.screens.settings.EditSourceDialog
 import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.MaxConcurrentDialog
 import com.mgp.app.ui.screens.settings.MaxConnectionsDialog
-import com.mgp.app.ui.screens.settings.MetaTubeDialog
+import com.mgp.app.ui.screens.settings.ScraperSectionCard
+import com.mgp.app.ui.screens.settings.ScraperProviderSheet
+import com.mgp.app.data.prefs.TrackerSubscriptionStore
+import com.mgp.app.data.prefs.ScraperProviderKey
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
 import com.mgp.app.ui.screens.settings.RateLimitDialog
-import com.mgp.app.ui.screens.settings.ResetSourcesDialog
 import com.mgp.app.ui.screens.settings.SettingsSectionHeader
-import com.mgp.app.ui.screens.settings.SourcesManagerSheet
-import com.mgp.app.ui.screens.settings.StorageLocationDialog
-import com.mgp.app.ui.screens.settings.StreamingStrategyDialog
-import com.mgp.app.ui.screens.settings.ThemePresetDialog
-import com.mgp.app.ui.screens.settings.TorrentEngineDialog
-import com.mgp.app.ui.screens.settings.TrackerSubscriptionsSheet
-import com.mgp.app.ui.theme.MgpThemePreset
+import com.mgp.app.ui.screens.settings.streamingStrategyShortLabel
+import com.mgp.app.ui.screens.settings.streamingStrategyShortDesc
+import com.mgp.app.ui.screens.settings.storageModeShortLabel
 import com.mgp.app.ui.theme.ThemePresetStore
 import org.koin.androidx.compose.koinViewModel
+import com.mgp.app.ui.components.liquid.LiquidMenuController
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.ui.components.LocalAppToastController
 
 @Composable
 fun SettingsScreen(
     contentPadding: PaddingValues,
+    onOpenSources: () -> Unit = {},
+    onOpenTrackers: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     val context = LocalContext.current
@@ -84,23 +93,9 @@ fun SettingsScreen(
     val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
     val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
-    val manifestsById = viewModel.manifestsById
     val appToast = LocalAppToastController.current
-
-    LaunchedEffect(context, settings.trackerListUrl, settings.syncedTrackers.size) {
-        TrackerSubscriptionStore.ensureLoaded(
-            context = context,
-            legacyUrl = settings.trackerListUrl,
-            legacySyncedTrackers = settings.syncedTrackers,
-            legacyUpdatedAtMs = settings.trackerListUpdatedAtMs,
-        )
-    }
-
-    LaunchedEffect(uiState.trackerSyncMessage) {
-        val msg = uiState.trackerSyncMessage ?: return@LaunchedEffect
-        appToast?.show(msg)
-        viewModel.consumeTrackerSyncMessage()
-    }
+    val liquidMenu = LocalLiquidMenuController.current
+    val dynamicPresetPrimary = MaterialTheme.colorScheme.primary
 
     var hasAllFilesAccess by remember { mutableStateOf(DownloadTaskManager.hasPublicStorageAccess(context)) }
     val legacyStorageLauncher = rememberLauncherForActivityResult(
@@ -139,24 +134,16 @@ fun SettingsScreen(
         }
     }
 
-    var showSourcesSheet by remember { mutableStateOf(false) }
-    var showMetaTubeDialog by remember { mutableStateOf(false) }
-    var editingSource by remember { mutableStateOf<SearchSource?>(null) }
-    var showResetSourcesDialog by remember { mutableStateOf(false) }
-    var showTorrentEngineDialog by remember { mutableStateOf(false) }
-    var showStorageLocationDialog by remember { mutableStateOf(false) }
+    var editingScraperProvider by remember { mutableStateOf<ScraperProviderKey?>(null) }
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
     var showDownloadLimitDialog by remember { mutableStateOf(false) }
     var showUploadLimitDialog by remember { mutableStateOf(false) }
-    var showStreamingStrategyDialog by remember { mutableStateOf(false) }
     var showMaxConnectionsDialog by remember { mutableStateOf(false) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
-    var showTrackerSubsSheet by remember { mutableStateOf(false) }
-    var showCustomTrackersSheet by remember { mutableStateOf(false) }
-    var showAddManualTrackerDialog by remember { mutableStateOf(false) }
-    var showBatchEditTrackersDialog by remember { mutableStateOf(false) }
-    var showDarkModeDialog by remember { mutableStateOf(false) }
-    var showThemePresetDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel) {
+        viewModel.ensureTrackerSubscriptionsLoaded()
+    }
+
     var showCustomBgDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -198,9 +185,31 @@ fun SettingsScreen(
             item {
                 GeneralSectionCard(
                     settings = settings,
-                    onOpenSources = { showSourcesSheet = true },
-                    onOpenMetaTube = { showMetaTubeDialog = true },
-                    onEditStreamingStrategy = { showStreamingStrategyDialog = true },
+                    onOpenSources = onOpenSources,
+                    onEditStreamingStrategy = { anchor ->
+                        val strategyItems = StreamingStrategy.entries.map { strategy ->
+                            LiquidMenuItem(
+                                label = streamingStrategyShortLabel(strategy),
+                                subtitle = streamingStrategyShortDesc(strategy),
+                                selected = settings.streamingStrategy == strategy,
+                                onClick = { viewModel.setStreamingStrategy(strategy) },
+                            )
+                        }
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            matchAnchorWidth = true,
+                            items = strategyItems,
+                        )
+                    },
+                )
+            }
+
+            item { SettingsSectionHeader(title = "刮削") }
+            item {
+                ScraperSectionCard(
+                    settings = settings,
+                    onEditProvider = { provider -> editingScraperProvider = provider },
                 )
             }
 
@@ -209,8 +218,42 @@ fun SettingsScreen(
                 DownloadSectionCard(
                     settings = settings,
                     hasAllFilesAccess = hasAllFilesAccess,
-                    onEditTorrentEngine = { showTorrentEngineDialog = true },
-                    onEditStorageLocation = { showStorageLocationDialog = true },
+                    onEditTorrentEngine = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            matchAnchorWidth = true,
+                            items = TorrentEngineType.entries.map { engine ->
+                                val descriptor = BuiltinEngineDescriptors.descriptorFor(engine)
+                                LiquidMenuItem(
+                                    label = descriptor.displayName,
+                                    subtitle = descriptor.description,
+                                    selected = settings.torrentEngine == engine,
+                                    onClick = { viewModel.setTorrentEngine(engine) },
+                                )
+                            },
+                        )
+                    },
+                    onEditStorageLocation = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            matchAnchorWidth = true,
+                            items = DownloadStorageMode.entries.map { mode ->
+                                LiquidMenuItem(
+                                    label = storageModeShortLabel(mode),
+                                    subtitle = if (mode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) "需要文件访问权限" else null,
+                                    selected = settings.storageMode == mode,
+                                    onClick = {
+                                        viewModel.setStorageMode(mode)
+                                        if (mode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) {
+                                            requestPublicStoragePermission()
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    },
                     onRequestStoragePermission = ::requestPublicStoragePermission,
                     onEditMaxConcurrent = { showMaxConcurrentDialog = true },
                     onEditDownloadLimit = { showDownloadLimitDialog = true },
@@ -225,7 +268,6 @@ fun SettingsScreen(
                     networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,
-                    subscriptionCount = subscriptions.size,
                     onEditMaxConnections = { showMaxConnectionsDialog = true },
                     onToggleIpv6 = { enabled ->
                         viewModel.setIpv6Mode(if (enabled) Ipv6Mode.AUTO else Ipv6Mode.IPV4_ONLY)
@@ -235,8 +277,7 @@ fun SettingsScreen(
                     onToggleForceEncryption = viewModel::setForceEncryption,
                     onToggleDht = viewModel::setDhtEnabled,
                     onOpenDhtBootstrap = { showDhtBootstrapSheet = true },
-                    onOpenTrackerSubscriptions = { showTrackerSubsSheet = true },
-                    onOpenCustomTrackers = { showCustomTrackersSheet = true },
+                    onOpenTrackers = onOpenTrackers,
                     onResetDefaults = viewModel::resetNetworkDiscoveryDefaults,
                 )
             }
@@ -247,8 +288,49 @@ fun SettingsScreen(
                     selectedDarkMode = selectedDarkMode,
                     selectedPreset = selectedThemePreset,
                     hasCustomBackground = hasCustomBg,
-                    onEditDarkMode = { showDarkModeDialog = true },
-                    onEditThemePreset = { showThemePresetDialog = true },
+                    onEditDarkMode = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            items = MgpDarkMode.entries.map { mode ->
+                                LiquidMenuItem(
+                                    label = mode.label,
+                                    selected = selectedDarkMode == mode,
+                                    onClick = { ThemePresetStore.selectDarkMode(context, mode) },
+                                )
+                            },
+                        )
+                    },
+                    onEditThemePreset = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            items = MgpThemePreset.entries.map { preset ->
+                                val swatchColor = if (preset == MgpThemePreset.DYNAMIC) {
+                                    dynamicPresetPrimary
+                                } else {
+                                    preset.swatchColor
+                                }
+                                LiquidMenuItem(
+                                    label = preset.label,
+                                    selected = selectedThemePreset == preset,
+                                    leadingContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                                        )
+                                    },
+                                    onClick = {
+                                        ThemePresetStore.select(context, preset)
+                                        viewModel.setDynamicColor(preset == MgpThemePreset.DYNAMIC)
+                                    },
+                                )
+                            },
+                        )
+                    },
                     onEditBackground = { showCustomBgDialog = true },
                 )
             }
@@ -272,85 +354,26 @@ fun SettingsScreen(
         )
     }
 
-    if (showSourcesSheet) {
-        SourcesManagerSheet(
-            sources = settings.sources,
-            manifestsById = manifestsById,
-            probeStates = uiState.probeStates,
-            isBatchProbing = uiState.isBatchProbing,
-            onTestAll = viewModel::testAllEnabledSources,
-            onEditSource = { editingSource = it },
-            onToggleSource = viewModel::toggleSource,
-            onSetAllEnabled = viewModel::setAllSourcesEnabled,
-            onResetSources = { showResetSourcesDialog = true },
-            onDismiss = { showSourcesSheet = false },
-        )
-    }
-
-    if (showMetaTubeDialog) {
-        MetaTubeDialog(
-            initialBaseUrl = settings.metaTubeBaseUrl,
-            initialToken = settings.metaTubeToken,
-            onProbe = viewModel::probeMetaTube,
-            onSave = { url, token ->
-                viewModel.setMetaTubeConfig(url, token)
-                showMetaTubeDialog = false
-                appToast?.show(if (url.isNotBlank()) "已保存 MetaTube 配置" else "已清除 MetaTube 配置")
-            },
-            onDismiss = { showMetaTubeDialog = false },
-        )
-    }
-
-    editingSource?.let { src ->
-        val manifest = manifestsById[src.id]
-        if (manifest != null) {
-            EditSourceDialog(
-                source = src,
-                manifest = manifest,
-                onProbeMirror = viewModel::probeMirror,
-                onSave = { name, config ->
-                    viewModel.updateSourceConfig(src.id, name, config)
-                    editingSource = null
-                },
-                onDismiss = { editingSource = null },
-            )
-        } else {
-            editingSource = null
+    editingScraperProvider?.let { provider ->
+        val label = when (provider) {
+            ScraperProviderKey.METATUBE -> "Metatube"
+            ScraperProviderKey.BANGUMI -> "Bangumi"
+            ScraperProviderKey.TMDB -> "TMDB"
+            ScraperProviderKey.IMDB -> "IMDb"
         }
-    }
-    if (showResetSourcesDialog) {
-        ResetSourcesDialog(
-            onConfirm = {
-                viewModel.resetDefaultSources()
-                showResetSourcesDialog = false
+        ScraperProviderSheet(
+            provider = provider,
+            settings = settings,
+            onSave = { baseUrl, token ->
+                viewModel.setScraperProviderConfig(provider, baseUrl, token)
+                editingScraperProvider = null
+                appToast?.show("已保存 ${label} 刮削设置")
             },
-            onDismiss = { showResetSourcesDialog = false },
+            onProbe = { url, token -> viewModel.probeScraper(provider, url, token) },
+            onDismiss = { editingScraperProvider = null },
         )
     }
-    if (showTorrentEngineDialog) {
-        TorrentEngineDialog(
-            currentEngine = settings.torrentEngine,
-            onSelect = {
-                viewModel.setTorrentEngine(it)
-                showTorrentEngineDialog = false
-            },
-            onDismiss = { showTorrentEngineDialog = false },
-        )
-    }
-    if (showStorageLocationDialog) {
-        StorageLocationDialog(
-            currentMode = settings.storageMode,
-            hasAllFilesAccess = hasAllFilesAccess,
-            onSelect = { mode ->
-                viewModel.setStorageMode(mode)
-                showStorageLocationDialog = false
-                if (mode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess) {
-                    requestPublicStoragePermission()
-                }
-            },
-            onDismiss = { showStorageLocationDialog = false },
-        )
-    }
+
     if (showMaxConcurrentDialog) {
         MaxConcurrentDialog(
             initialCount = settings.maxConcurrentDownloads,
@@ -385,17 +408,6 @@ fun SettingsScreen(
             onDismiss = { showUploadLimitDialog = false },
         )
     }
-    if (showStreamingStrategyDialog) {
-        StreamingStrategyDialog(
-            currentStrategy = settings.streamingStrategy,
-            activeEngine = settings.torrentEngine,
-            onSelect = {
-                viewModel.setStreamingStrategy(it)
-                showStreamingStrategyDialog = false
-            },
-            onDismiss = { showStreamingStrategyDialog = false },
-        )
-    }
     if (showMaxConnectionsDialog) {
         MaxConnectionsDialog(
             initialConnections = settings.maxConnections,
@@ -415,73 +427,6 @@ fun SettingsScreen(
                 viewModel.updateDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             },
             onDismiss = { showDhtBootstrapSheet = false },
-        )
-    }
-    if (showTrackerSubsSheet) {
-        TrackerSubscriptionsSheet(
-            subscriptions = subscriptions,
-            isSyncing = uiState.isSyncingTrackerList,
-            snackbarMessage = uiState.trackerSyncMessage,
-            onConsumeSnackbar = viewModel::consumeTrackerSyncMessage,
-            onSyncAll = { viewModel.syncAllSubscriptions(context) },
-            onSyncOne = { sub -> viewModel.syncSingleSubscription(context, sub) },
-            onAdd = { url, label ->
-                val added = TrackerSubscriptionStore.add(context, url, label)
-                if (added != null) {
-                    viewModel.syncSingleSubscription(context, added)
-                }
-            },
-            onRemove = { id -> viewModel.removeSubscriptionAndApply(context, id) },
-            onDismiss = { showTrackerSubsSheet = false },
-        )
-    }
-    if (showCustomTrackersSheet) {
-        CustomTrackersSheet(
-            customTrackers = settings.customTrackers,
-            onAddManual = { showAddManualTrackerDialog = true },
-            onBatchEditManual = { showBatchEditTrackersDialog = true },
-            onRemoveCustom = viewModel::removeCustomTracker,
-            onDismiss = { showCustomTrackersSheet = false },
-        )
-    }
-    if (showAddManualTrackerDialog) {
-        AddManualTrackerDialog(
-            onAdd = {
-                viewModel.addManualTrackers(it)
-                showAddManualTrackerDialog = false
-            },
-            onDismiss = { showAddManualTrackerDialog = false },
-        )
-    }
-    if (showBatchEditTrackersDialog) {
-        BatchEditTrackersDialog(
-            customTrackers = settings.customTrackers,
-            onSave = {
-                viewModel.replaceCustomTrackers(it)
-                showBatchEditTrackersDialog = false
-            },
-            onDismiss = { showBatchEditTrackersDialog = false },
-        )
-    }
-    if (showDarkModeDialog) {
-        DarkModeDialog(
-            selectedMode = selectedDarkMode,
-            onSelect = { mode ->
-                ThemePresetStore.selectDarkMode(context, mode)
-                showDarkModeDialog = false
-            },
-            onDismiss = { showDarkModeDialog = false },
-        )
-    }
-    if (showThemePresetDialog) {
-        ThemePresetDialog(
-            selectedPreset = selectedThemePreset,
-            onSelect = { preset ->
-                ThemePresetStore.select(context, preset)
-                viewModel.setDynamicColor(preset == MgpThemePreset.DYNAMIC)
-                showThemePresetDialog = false
-            },
-            onDismiss = { showThemePresetDialog = false },
         )
     }
     if (showCustomBgDialog) {

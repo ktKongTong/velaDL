@@ -14,11 +14,9 @@ internal fun TrackerDhtRows(
     dhtRunning: Boolean,
     dhtNodes: Long,
     bootstrapCount: Int,
-    subscriptionCount: Int,
     onToggleDht: (Boolean) -> Unit,
     onOpenDhtBootstrap: () -> Unit,
-    onOpenTrackerSubscriptions: () -> Unit,
-    onOpenCustomTrackers: () -> Unit,
+    onOpenTrackers: () -> Unit,
 ) {
     SettingsToggleRow(
         title = "启用 DHT",
@@ -45,19 +43,8 @@ internal fun TrackerDhtRows(
     SettingsDivider(insetStartDp = 52)
 
     SettingsValueRow(
-        title = "Tracker 订阅",
+        title = "Tracker 管理",
         icon = Icons.Rounded.RssFeed,
-        value = if (subscriptionCount > 0) "$subscriptionCount 个" else "未添加",
-        onClick = onOpenTrackerSubscriptions,
-    )
-
-    SettingsDivider(insetStartDp = 52)
-
-    val customCount = settings.customTrackers.size
-    SettingsValueRow(
-        title = "自定义 Tracker",
-        icon = Icons.Rounded.Tune,
-        value = if (customCount > 0) "$customCount 条" else "未添加",
-        onClick = onOpenCustomTrackers,
+        onClick = onOpenTrackers,
     )
 }

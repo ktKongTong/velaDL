@@ -46,6 +46,8 @@ internal suspend fun <T> metadataCall(block: suspend () -> T): T =
 class MetadataHttpClients(baseClient: OkHttpClient) {
     private val httpClient = metadataOkHttpClient(baseClient)
 
+    val tmdb: TmdbHttpApi = metadataRetrofit(httpClient, "https://api.themoviedb.org/3/").create(TmdbHttpApi::class.java)
+
     val mikan: MikanApi = metadataRetrofit(httpClient, "https://mikanani.me/").create(MikanApi::class.java)
     val bangumi: BangumiApi = metadataRetrofit(httpClient, "https://api.bgm.tv/").create(BangumiApi::class.java)
     val imdbSuggestion: ImdbSuggestionApi =

@@ -1,10 +1,17 @@
 package com.mgp.app.ui.navigation
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -78,26 +85,33 @@ import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.mgp.app.R
 import com.mgp.app.intent.PendingExternalInput
-import com.mgp.app.ui.components.liquid.LiquidBottomTab
-import com.mgp.app.ui.components.liquid.LiquidBottomTabs
-import com.mgp.app.ui.components.AppToastController
-import com.mgp.app.ui.components.AppToastHost
-import com.mgp.app.ui.components.liquid.LiquidMenuController
-import com.mgp.app.ui.components.liquid.LiquidMenuOverlay
-import com.mgp.app.ui.components.LocalAppToastController
-import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
-import com.mgp.app.ui.components.MagnetPickerSheet
 import com.mgp.app.ui.screens.SearchScreen
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsScreen
+import com.mgp.app.ui.screens.settings.SourcesDetailScreen
+import com.mgp.app.ui.screens.settings.TrackersDetailScreen
+import com.mgp.app.data.prefs.TrackerSubscriptionStore
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.koin.compose.koinInject
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksScreen
 import com.mgp.app.ui.screens.TasksViewModel
 import com.mgp.app.ui.theme.ThemePresetStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
+import com.mgp.app.ui.components.liquid.LiquidBottomTab
+import com.mgp.app.ui.components.liquid.LiquidBottomTabs
+import com.mgp.app.ui.components.liquid.LiquidMenuController
+import com.mgp.app.ui.components.liquid.LiquidMenuOverlay
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.ui.components.AppToastController
+import com.mgp.app.ui.components.AppToastHost
+import com.mgp.app.ui.components.AppToastWindowRegistry
+import com.mgp.app.ui.components.LocalAppToastController
+import com.mgp.app.ui.components.MagnetPickerSheet
 
 enum class MgpDestination(
     val route: String,
@@ -132,7 +146,30 @@ fun MgpAppShell(
     val searchViewModel: SearchViewModel = koinViewModel()
     val tasksViewModel: TasksViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
+    val detailStack = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val isDetailPushed = detailStack.isNotEmpty()
+    var isDetailInTree by remember { mutableStateOf(false) }
+    var shownDetailRoute by remember { mutableStateOf<String?>(null) }
+    val pushProgress = remember { Animatable(0f) }
+    val pushSpec = spring<Float>(dampingRatio = 1f, stiffness = 380f, visibilityThreshold = 0.0005f)
+
+    LaunchedEffect(isDetailPushed) {
+        if (isDetailPushed) {
+            isDetailInTree = true
+            shownDetailRoute = detailStack.last()
+            pushProgress.animateTo(1f, pushSpec)
+        } else if (isDetailInTree) {
+            pushProgress.animateTo(0f, pushSpec)
+            isDetailInTree = false
+            shownDetailRoute = null
+        }
+    }
+
+    val popTopDetail: () -> Unit = {
+        if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex)
+    }
     val sheetState by tasksViewModel.sheetState.collectAsStateWithLifecycle()
+    val tasksUiStateForDock by tasksViewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, tasksViewModel) {
@@ -234,7 +271,12 @@ fun MgpAppShell(
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 2,
-                    modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = !isDetailInTree,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = -size.width * 0.3f * pushProgress.value
+                        },
                 ) { page ->
                     when (MgpDestination.entries[page]) {
                         MgpDestination.Search -> SearchScreen(
@@ -255,16 +297,84 @@ fun MgpAppShell(
                         )
                         MgpDestination.Settings -> SettingsScreen(
                             contentPadding = screenPadding,
+                            onOpenSources = { detailStack.add("sources") },
+                            onOpenTrackers = { detailStack.add("trackers") },
                             viewModel = settingsViewModel,
                         )
                     }
                 }
             }
 
+                // Prism CardPageRoute: underlying page dims by 10% as the new card slides in from the right
+                if (isDetailInTree) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = pushProgress.value }
+                            .background(Color.Black.copy(alpha = 0.1f)),
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = size.width * (1f - pushProgress.value)
+                            },
+                    ) {
+                        val sourcesUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+                        val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
+                        BackHandler(enabled = isDetailInTree, onBack = popTopDetail)
+                        when (shownDetailRoute) {
+                            "trackers" -> {
+                                val subList by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
+                                TrackersDetailScreen(
+                                    subscriptions = subList,
+                                    customTrackers = sourcesUiState.settings.customTrackers,
+                                    syncedTrackers = sourcesUiState.settings.syncedTrackers,
+                                    isSyncing = sourcesUiState.isSyncingTrackerList,
+                                    syncMessage = sourcesUiState.trackerSyncMessage,
+                                    onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
+                                    onSyncAll = { settingsViewModel.syncAllSubscriptions(settingsViewModel.appContextPublic()) },
+                                    onSyncOne = { sub -> settingsViewModel.syncSingleSubscription(settingsViewModel.appContextPublic(), sub) },
+                                    onAddSubscription = { url, label ->
+                                        val ctx = settingsViewModel.appContextPublic()
+                                        val added = TrackerSubscriptionStore.add(ctx, url, label)
+                                        if (added != null) settingsViewModel.syncSingleSubscription(ctx, added)
+                                    },
+                                    onRemoveSubscription = { id -> settingsViewModel.removeSubscriptionAndApply(settingsViewModel.appContextPublic(), id) },
+                                    onAddCustomTrackers = settingsViewModel::addManualTrackers,
+                                    onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
+                                    onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
+                                    onBack = popTopDetail,
+                                )
+                            }
+
+                            "sources" -> SourcesDetailScreen(
+                                sources = sourcesUiState.settings.sources,
+                                manifestsById = settingsViewModel.manifestsById,
+                                userPluginIds = userPluginIds,
+                                probeStates = sourcesUiState.probeStates,
+                                onToggleSource = settingsViewModel::toggleSource,
+                                onProbeMirror = settingsViewModel::probeMirror,
+                                onSaveConfig = settingsViewModel::updateSourceConfig,
+                                onRemovePlugin = settingsViewModel::removePlugin,
+                                onInstallFromUri = settingsViewModel::installPluginFromUri,
+                                onInstallFromUrl = settingsViewModel::installPluginFromUrl,
+                                onBack = popTopDetail,
+                            )
+                        }
+                    }
+                }
+        AnimatedVisibility(
+            visible = !isDetailInTree && !tasksUiStateForDock.isSelectionMode,
+            enter = slideInVertically(animationSpec = tween(260)) { it } + fadeIn(animationSpec = tween(200)),
+            exit = slideOutVertically(animationSpec = tween(220)) { it } + fadeOut(animationSpec = tween(180)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
         // Soft vertical gradient scrim to prevent scrolled dark text from clashing with glass labels
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .fillMaxWidth()
                 .height(navBarBottomPadding + 102.dp)
                 .background(
@@ -374,12 +484,16 @@ fun MgpAppShell(
                 )
             }
         }
+        }
 
-            AppToastHost(
-                controller = appToastController,
-                bottomPadding = navBarBottomPadding + 108.dp,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            val isModalWindowOpen by AppToastWindowRegistry.isModalOpen.collectAsStateWithLifecycle()
+            if (!isModalWindowOpen) {
+                AppToastHost(
+                    controller = appToastController,
+                    bottomPadding = navBarBottomPadding + 108.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
 
             LiquidMenuOverlay(
                 controller = liquidMenuController,

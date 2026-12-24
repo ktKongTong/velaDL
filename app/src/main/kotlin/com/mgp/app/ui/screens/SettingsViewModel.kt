@@ -2,11 +2,20 @@ package com.mgp.app.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
+import android.net.Uri
+import com.mgp.app.data.plugin.PluginPackageInstaller
 import com.mgp.app.data.plugin.PluginRegistry
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
+import com.mgp.app.data.remote.metadata.TmdbMetadataClient
+import com.mgp.app.data.remote.metadata.BangumiApiClient
+import com.mgp.app.data.prefs.ScraperProviderKey
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
@@ -27,12 +36,16 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 sealed interface SourceProbeState {
@@ -57,16 +70,25 @@ data class SettingsUiState(
 )
 
 class SettingsViewModel(
+    private val appContext: Context,
     private val settingsRepository: SettingsRepository,
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
     private val metaTubeClient: MetaTubeApiClient,
+    private val bangumiClient: BangumiApiClient,
+    private val imdbClient: com.mgp.app.data.remote.metadata.ImdbMetadataClient,
+    private val tmdbClient: TmdbMetadataClient,
     private val trackerListClient: TrackerListClient,
     private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
+    private val httpClient: HttpClient,
+    private val json: Json,
 ) : ViewModel() {
-    val manifestsById: Map<String, PluginManifest> =
-        pluginRegistry.all().associate { it.id to it.manifest }
+    fun appContextPublic(): android.content.Context = appContext
+
+    val manifestsById: Map<String, PluginManifest>
+        get() = pluginRegistry.all().associate { it.id to it.manifest }
+    val userPluginIds: StateFlow<Set<String>> = pluginRegistry.userPluginIdsFlow
     private val probeStatesFlow = MutableStateFlow<Map<String, SourceProbeState>>(emptyMap())
     private val isBatchProbingFlow = MutableStateFlow(false)
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
@@ -107,6 +129,16 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SettingsUiState(),
     )
+
+    suspend fun ensureTrackerSubscriptionsLoaded() {
+        val s = settingsRepository.settings.first()
+        com.mgp.app.data.prefs.TrackerSubscriptionStore.ensureLoaded(
+            context = appContext,
+            legacyUrl = s.trackerListUrl,
+            legacySyncedTrackers = s.syncedTrackers,
+            legacyUpdatedAtMs = s.trackerListUpdatedAtMs,
+        )
+    }
 
     fun refreshDhtStatus() {
         networkDiagFlow.value = torrentEngineManager.networkDiagnosticsSummary()
@@ -528,41 +560,24 @@ class SettingsViewModel(
             if (enabled && manifest != null && !manifest.isConfigured(current.config)) return@launch
             val override = PluginSourceOverride(
                 enabled = enabled,
-                name = current.name.takeIf { manifest != null && it != manifest.name },
+                name = null,
                 config = current.config.filter { (k, v) -> manifest?.defaultConfig()?.get(k) != v },
             )
             settingsRepository.updatePluginSourceOverride(sourceId, override)
         }
     }
 
-    fun setAllSourcesEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            val currentSources = uiState.value.settings.sources
-            for (s in currentSources) {
-                val manifest = manifestsById[s.id]
-                if (enabled && manifest != null && !manifest.isConfigured(s.config)) continue
-                val override = PluginSourceOverride(
-                    enabled = enabled,
-                    name = s.name.takeIf { manifest != null && it != manifest.name },
-                    config = s.config.filter { (k, v) -> manifest?.defaultConfig()?.get(k) != v },
-                )
-                settingsRepository.updatePluginSourceOverride(s.id, override)
-            }
-        }
-    }
-
-    fun updateSourceConfig(sourceId: String, name: String, config: Map<String, String>) {
+    fun updateSourceConfig(sourceId: String, config: Map<String, String>) {
         val manifest = manifestsById[sourceId] ?: return
         val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId }
         val trimmedConfig = config.mapValues { it.value.trim() }
         val defaults = manifest.defaultConfig()
         val diffConfig = trimmedConfig.filter { (k, v) -> defaults[k] != v }
-        val trimmedName = name.trim().ifBlank { manifest.name }
-        val nextEnabled = (current?.enabled == true) && manifest.isConfigured(trimmedConfig)
+        val nextEnabled = manifest.isConfigured(trimmedConfig) && (current?.enabled ?: manifest.defaultEnabled)
         viewModelScope.launch {
             val override = PluginSourceOverride(
                 enabled = nextEnabled,
-                name = trimmedName.takeIf { it != manifest.name },
+                name = null,
                 config = diffConfig,
             )
             settingsRepository.updatePluginSourceOverride(sourceId, override)
@@ -584,6 +599,40 @@ class SettingsViewModel(
             settingsRepository.setMetaTubeConfig(baseUrl, token)
         }
     }
+
+    fun setScraperProviderConfig(
+        provider: ScraperProviderKey,
+        baseUrl: String = "",
+        token: String = "",
+    ) {
+        viewModelScope.launch {
+            settingsRepository.setScraperProviderConfig(provider, baseUrl, token)
+        }
+    }
+
+    suspend fun probeScraper(
+        provider: ScraperProviderKey,
+        baseUrl: String,
+        token: String,
+    ): Result<String> =
+        try {
+            val msg = withTimeout(14_000L) {
+                when (provider) {
+                    ScraperProviderKey.METATUBE -> {
+                        val count = metaTubeClient.probeProviders(baseUrl, token)
+                        "连接成功（$count 个电影 Provider）"
+                    }
+                    ScraperProviderKey.BANGUMI -> bangumiClient.probe(baseUrl, token)
+                    ScraperProviderKey.IMDB -> imdbClient.probe(baseUrl)
+                    ScraperProviderKey.TMDB -> tmdbClient.probe(baseUrl, token)
+                }
+            }
+            Result.success(msg)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
 
     suspend fun probeMetaTube(baseUrl: String, token: String): Result<Int> =
         try {
@@ -615,29 +664,40 @@ class SettingsViewModel(
         }
     }
 
-    fun testAllEnabledSources() {
-        val targets = uiState.value.settings.sources.filter { it.enabled }
-        if (targets.isEmpty()) return
-        batchProbeJob?.cancel()
-        batchProbeJob = viewModelScope.launch(Dispatchers.IO) {
-            isBatchProbingFlow.value = true
-            probeStatesFlow.update { current ->
-                current + targets.associate { it.id to SourceProbeState.Probing }
-            }
-            try {
-                coroutineScope {
-                    targets.map { source ->
-                        async {
-                            val result = probeMirror(source)
-                            probeStatesFlow.update { current -> current + (source.id to result) }
-                        }
-                    }.awaitAll()
-                }
-            } finally {
-                isBatchProbingFlow.value = false
-            }
+    suspend fun installPluginFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalArgumentException("无法读取所选文件")
+            val pkg = PluginPackageInstaller.parse(bytes, json)
+            pluginRegistry.installPackage(pkg)
+            pkg.manifest.name
         }
     }
+
+    suspend fun installPluginFromUrl(url: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = url.trim()
+            require(trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+                "请输入 http:// 或 https:// 链接"
+            }
+            val response = withTimeout(20_000L) { httpClient.get(trimmed) }
+            require(response.status.value in 200..299) { "下载失败（HTTP ${response.status.value}）" }
+            val bytes = response.bodyAsBytes()
+            require(bytes.size <= PluginPackageInstaller.MAX_PACKAGE_BYTES) { "插件包超过 4MB 限制" }
+            val pkg = PluginPackageInstaller.parse(bytes, json)
+            pluginRegistry.installPackage(pkg)
+            pkg.manifest.name
+        }
+    }
+
+    fun removePlugin(pluginId: String) {
+        viewModelScope.launch {
+            pluginRegistry.removePlugin(pluginId)
+            settingsRepository.updatePluginSourceOverride(pluginId, null)
+            probeStatesFlow.update { it - pluginId }
+        }
+    }
+
 }
 
 internal fun isValidHttpUrl(raw: String): Boolean {

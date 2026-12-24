@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
@@ -30,6 +29,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
@@ -42,31 +48,22 @@ import com.mgp.app.torrent.EngineNetworkDiagnostics
 internal fun GeneralSectionCard(
     settings: AppSettings,
     onOpenSources: () -> Unit,
-    onOpenMetaTube: () -> Unit,
-    onEditStreamingStrategy: () -> Unit,
+    onEditStreamingStrategy: (Rect) -> Unit,
 ) {
-    val enabledCount = settings.sources.count { it.enabled }
     val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
         settings.torrentEngine,
         EngineCapability.STREAMING_STRATEGY,
     )
 
+    var streamingAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "搜索源",
             icon = Icons.Rounded.TravelExplore,
-            value = "$enabledCount/${settings.sources.size}",
+            value = if (settings.sources.size == 1) settings.sources.first().name else "${settings.sources.size} 个插件",
             onClick = onOpenSources,
         )
 
-        SettingsDivider(insetStartDp = 52)
-
-        SettingsValueRow(
-            title = "MetaTube 元数据",
-            icon = Icons.Rounded.AutoAwesome,
-            value = if (settings.metaTubeBaseUrl.isNotBlank()) "已配置" else "未配置",
-            onClick = onOpenMetaTube,
-        )
 
         SettingsDivider(insetStartDp = 52)
 
@@ -79,7 +76,8 @@ internal fun GeneralSectionCard(
                 "暂不支持"
             },
             enabled = supportsStreamingStrategy,
-            onClick = onEditStreamingStrategy,
+            modifier = Modifier.onGloballyPositioned { streamingAnchor = it.boundsInRoot() },
+            onClick = { onEditStreamingStrategy(streamingAnchor) },
         )
     }
 }
@@ -88,8 +86,8 @@ internal fun GeneralSectionCard(
 internal fun DownloadSectionCard(
     settings: AppSettings,
     hasAllFilesAccess: Boolean,
-    onEditTorrentEngine: () -> Unit,
-    onEditStorageLocation: () -> Unit,
+    onEditTorrentEngine: (Rect) -> Unit,
+    onEditStorageLocation: (Rect) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onEditMaxConcurrent: () -> Unit,
     onEditDownloadLimit: () -> Unit,
@@ -99,12 +97,15 @@ internal fun DownloadSectionCard(
     val needsPermissionBanner =
         settings.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess
 
+    var engineAnchor by remember { mutableStateOf(Rect.Zero) }
+    var storageAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "下载引擎",
             icon = Icons.Rounded.Memory,
             value = activeDescriptor.displayName,
-            onClick = onEditTorrentEngine,
+            modifier = Modifier.onGloballyPositioned { engineAnchor = it.boundsInRoot() },
+            onClick = { onEditTorrentEngine(engineAnchor) },
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -115,7 +116,8 @@ internal fun DownloadSectionCard(
             value = storageModeShortLabel(settings.storageMode),
             subtitle = if (needsPermissionBanner) "未授权，暂存私有目录 · 点此授权" else null,
             subtitleColor = MaterialTheme.colorScheme.error,
-            onClick = if (needsPermissionBanner) onRequestStoragePermission else onEditStorageLocation,
+            modifier = Modifier.onGloballyPositioned { storageAnchor = it.boundsInRoot() },
+            onClick = if (needsPermissionBanner) onRequestStoragePermission else ({ onEditStorageLocation(storageAnchor) }),
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -153,7 +155,6 @@ internal fun NetworkDiscoverySectionCard(
     networkDiagnostics: EngineNetworkDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
-    subscriptionCount: Int,
     onEditMaxConnections: () -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onTogglePreferTcpSpeed: (Boolean) -> Unit,
@@ -161,8 +162,7 @@ internal fun NetworkDiscoverySectionCard(
     onToggleForceEncryption: (Boolean) -> Unit,
     onToggleDht: (Boolean) -> Unit,
     onOpenDhtBootstrap: () -> Unit,
-    onOpenTrackerSubscriptions: () -> Unit,
-    onOpenCustomTrackers: () -> Unit,
+    onOpenTrackers: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
     val supportsTcpPriority = BuiltinEngineDescriptors.isCapabilitySupported(
@@ -176,7 +176,7 @@ internal fun NetworkDiscoverySectionCard(
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
     val ipv6Subtitle = when {
         !supportsFullIpv6Policy -> "当前引擎仅支持开关"
-        !ipv6Enabled -> "已关闭"
+        !ipv6Enabled -> null
         !networkDiagnostics.detectedGlobalIpv6.isNullOrBlank() -> networkDiagnostics.detectedGlobalIpv6
         else -> null
     }
@@ -238,11 +238,9 @@ internal fun NetworkDiscoverySectionCard(
             dhtRunning = dhtRunning,
             dhtNodes = dhtNodes,
             bootstrapCount = bootstrapCount,
-            subscriptionCount = subscriptionCount,
             onToggleDht = onToggleDht,
             onOpenDhtBootstrap = onOpenDhtBootstrap,
-            onOpenTrackerSubscriptions = onOpenTrackerSubscriptions,
-            onOpenCustomTrackers = onOpenCustomTrackers,
+            onOpenTrackers = onOpenTrackers,
         )
 
         SettingsDivider(insetStartDp = 52)

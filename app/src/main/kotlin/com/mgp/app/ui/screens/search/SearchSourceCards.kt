@@ -102,4 +102,5 @@ fun mediaSourceLabel(source: MediaSource): String = when (source) {
     MediaSource.YTS -> "YTS"
     MediaSource.IMDB -> "IMDb"
     MediaSource.METATUBE -> "MetaTube"
+    MediaSource.TMDB -> "TMDB"
 }

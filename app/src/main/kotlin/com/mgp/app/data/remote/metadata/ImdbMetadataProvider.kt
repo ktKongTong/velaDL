@@ -25,6 +25,8 @@ class ImdbMetadataClient(
     private val suggestionApi: ImdbSuggestionApi,
     private val cinemetaApi: CinemetaApi,
     private val json: Json,
+    private val suggestionBaseUrlProvider: suspend () -> String = { "https://v3.sg.media-imdb.com" },
+    private val cinemetaBaseUrlProvider: suspend () -> String = { "https://v3-cinemeta.strem.io" },
 ) {
     suspend fun searchVideo(
         keyword: String,
@@ -59,6 +61,13 @@ class ImdbMetadataClient(
         return enriched ?: candidate.toMediaInfo()
     }
 
+    suspend fun probe(cinemetaBaseUrl: String): String {
+        val origin = normalizeScraperOrigin(cinemetaBaseUrl, "https://v3-cinemeta.strem.io")
+        val raw = metadataCall { cinemetaApi.fetchMetaFrom("$origin/meta/movie/tt0111161.json") }
+        val media = parseCinemetaMetaResponse(json, raw, fallback = null) ?: error("Cinemeta 返回无效元数据")
+        return "连接成功（${media.title}）"
+    }
+
     suspend fun fetchMetaByImdbId(
         imdbId: String,
         isSeries: Boolean = false,
@@ -71,7 +80,14 @@ class ImdbMetadataClient(
     private suspend fun fetchSuggestionJson(query: String): String {
         val bucket = resolveSuggestionBucket(query)
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        return metadataCall { suggestionApi.suggest(bucket, encoded) }
+        val origin = normalizeScraperOrigin(suggestionBaseUrlProvider(), "https://v3.sg.media-imdb.com")
+        return metadataCall {
+            if (origin == "https://v3.sg.media-imdb.com") {
+                suggestionApi.suggest(bucket, encoded)
+            } else {
+                suggestionApi.suggestFrom("$origin/suggestion/$bucket/$encoded.json")
+            }
+        }
     }
 
     private suspend fun fetchCinemetaMeta(
@@ -80,7 +96,14 @@ class ImdbMetadataClient(
         fallback: ImdbCandidate?,
     ): MediaInfo? {
         val type = if (isSeries) "series" else "movie"
-        val raw = metadataCall { cinemetaApi.fetchMeta(type, imdbId) }
+        val origin = normalizeScraperOrigin(cinemetaBaseUrlProvider(), "https://v3-cinemeta.strem.io")
+        val raw = metadataCall {
+            if (origin == "https://v3-cinemeta.strem.io") {
+                cinemetaApi.fetchMeta(type, imdbId)
+            } else {
+                cinemetaApi.fetchMetaFrom("$origin/meta/$type/$imdbId.json")
+            }
+        }
         return parseCinemetaMetaResponse(json, raw, fallback)
     }
 
@@ -286,4 +309,15 @@ class ImdbMetadataProvider(
             parsed.season != null ||
             parsed.episode != null ||
             parsed.year != null
+}
+
+internal fun normalizeScraperOrigin(raw: String, fallback: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return fallback
+    val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    return withScheme.trimEnd('/')
 }

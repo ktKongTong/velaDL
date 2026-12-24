@@ -253,6 +253,9 @@ class SettingsRepositoryImpl(
     override suspend fun setMetaTubeConfig(baseUrl: String, token: String) =
         dataStore.setMetaTubeConfig(baseUrl, token)
 
+    override suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String, token: String) =
+        dataStore.setScraperProviderConfig(provider, baseUrl, token)
+
     override suspend fun setDhtEnabled(enabled: Boolean) =
         dataStore.setDhtEnabled(enabled)
 

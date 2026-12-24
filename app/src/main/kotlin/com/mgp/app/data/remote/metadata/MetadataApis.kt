@@ -16,6 +16,22 @@ interface MikanApi {
 
 interface BangumiApi {
     @Headers("Accept: application/json")
+    @GET
+    suspend fun fetchSubjectFrom(@Url url: String, @Header("Authorization") authorization: String?): String
+
+    @Headers("Accept: application/json")
+    @GET
+    suspend fun searchLegacyFrom(@Url url: String, @Header("Authorization") authorization: String?): String
+
+    @Headers("Accept: application/json", "Content-Type: application/json; charset=utf-8")
+    @POST
+    suspend fun searchSubjectsFrom(@Url url: String, @Header("Authorization") authorization: String?, @Body payload: String): String
+
+    @Headers("Accept: application/json")
+    @GET
+    suspend fun fetchMeFrom(@Url url: String, @Header("Authorization") authorization: String?): String
+
+    @Headers("Accept: application/json")
     @GET("v0/subjects/{id}")
     suspend fun fetchSubject(@Path("id") subjectId: Long): String
 
@@ -30,6 +46,10 @@ interface BangumiApi {
 
 interface ImdbSuggestionApi {
     @Headers("Accept: application/json")
+    @GET
+    suspend fun suggestFrom(@Url url: String): String
+
+    @Headers("Accept: application/json")
     @GET("suggestion/{bucket}/{query}.json")
     suspend fun suggest(
         @Path("bucket") bucket: String,
@@ -38,6 +58,10 @@ interface ImdbSuggestionApi {
 }
 
 interface CinemetaApi {
+    @Headers("Accept: application/json")
+    @GET
+    suspend fun fetchMetaFrom(@Url url: String): String
+
     @Headers("Accept: application/json")
     @GET("meta/{type}/{id}.json")
     suspend fun fetchMeta(

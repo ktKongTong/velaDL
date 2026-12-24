@@ -19,6 +19,8 @@ import com.mgp.app.data.remote.metadata.BangumiMetadataProvider
 import com.mgp.app.data.remote.metadata.ImdbMetadataClient
 import com.mgp.app.data.remote.metadata.ImdbMetadataProvider
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
+import com.mgp.app.data.remote.metadata.TmdbMetadataClient
+import com.mgp.app.data.remote.metadata.TmdbMetadataProvider
 import com.mgp.app.data.remote.metadata.MetaTubeMetadataProvider
 import com.mgp.app.data.remote.metadata.MetadataHttpClients
 import com.mgp.app.data.remote.metadata.MikanMetadataClient
@@ -35,7 +37,6 @@ import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.torrent.AnacrolixEngineManager
 import com.mgp.app.torrent.TorrentEngineManager
 import com.mgp.app.torrent.TorrentEngineRouter
-import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
@@ -48,6 +49,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 import java.util.concurrent.TimeUnit
+import com.mgp.app.ui.components.AppToastController
 
 /**
  * Koin DI container for mgp.
@@ -109,14 +111,35 @@ val appModule = module {
 
     single { MetadataHttpClients(get()) }
     single { MikanMetadataClient(get<MetadataHttpClients>().mikan) }
-    single { BangumiApiClient(get<MetadataHttpClients>().bangumi, get()) }
-    single { ImdbMetadataClient(get<MetadataHttpClients>().imdbSuggestion, get<MetadataHttpClients>().cinemeta, get()) }
+    single {
+        val settingsRepo: SettingsRepository = get()
+        BangumiApiClient(
+            api = get<MetadataHttpClients>().bangumi,
+            json = get(),
+            baseUrlProvider = { settingsRepo.settings.first().bangumiBaseUrl },
+            tokenProvider = { settingsRepo.settings.first().bangumiToken },
+        )
+    }
+    single {
+        ImdbMetadataClient(
+            suggestionApi = get<MetadataHttpClients>().imdbSuggestion,
+            cinemetaApi = get<MetadataHttpClients>().cinemeta,
+            json = get(),
+            cinemetaBaseUrlProvider = {
+                val settingsRepo: SettingsRepository = get()
+                settingsRepo.settings.first().imdbCinemetaBaseUrl
+            },
+        )
+    }
     single { MetaTubeApiClient(get<MetadataHttpClients>().metaTube, get()) }
+    single { TmdbMetadataClient(get<MetadataHttpClients>().tmdb, get()) }
     single<MediaMetadataResolver> {
         val settingsRepo: SettingsRepository = get()
         val providers: List<MetadataProvider> = listOf(
             MikanMetadataProvider(get(), get()),
             BangumiMetadataProvider(get()),
+            // TMDB takes priority for video when configured; IMDb is the fallback.
+            TmdbMetadataProvider(get()),
             ImdbMetadataProvider(get()),
             MetaTubeMetadataProvider(
                 metaTubeClient = get(),
@@ -126,7 +149,21 @@ val appModule = module {
                 },
             ),
         )
-        DefaultMediaMetadataResolver(providers)
+        DefaultMediaMetadataResolver(
+            providers = providers,
+            runtimeConfigProvider = {
+                val s = settingsRepo.settings.first()
+                com.mgp.app.data.media.ScraperRuntimeConfig(
+                    metaTubeBaseUrl = s.metaTubeBaseUrl,
+                    metaTubeToken = s.metaTubeToken,
+                    bangumiBaseUrl = s.bangumiBaseUrl,
+                    bangumiToken = s.bangumiToken,
+                    imdbCinemetaBaseUrl = s.imdbCinemetaBaseUrl,
+                    tmdbBaseUrl = s.tmdbBaseUrl,
+                    tmdbApiKey = s.tmdbApiKey,
+                )
+            },
+        )
     }
     single { SearchMediaEnricher(get()) }
 
@@ -140,5 +177,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

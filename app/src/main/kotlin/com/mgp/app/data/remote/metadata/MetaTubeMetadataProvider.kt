@@ -181,7 +181,9 @@ class MetaTubeMetadataProvider(
         parsed: ParsedReleaseTitle,
         context: MetadataLookupContext,
     ): MetadataLookupResult {
-        val (baseUrl, token) = configProvider()
+        val (cfgBaseUrl, cfgToken) = configProvider()
+        val baseUrl = context.scraperConfig.metaTubeBaseUrl.ifBlank { cfgBaseUrl }
+        val token = context.scraperConfig.metaTubeToken.ifBlank { cfgToken }
         // Treat unconfigured server as TransientError so misses are not cached before user configures MetaTube.
         if (baseUrl.isBlank()) return MetadataLookupResult.TransientError
         val code = AdultReleaseCodeExtractor.extract(result.title) ?: return MetadataLookupResult.NotFound
