@@ -176,11 +176,11 @@ import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.ui.components.AppToastController
-import com.mgp.app.ui.components.LiquidMenuItem
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.LocalAppToastController
-import com.mgp.app.ui.components.LocalLiquidMenuController
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
 import com.mgp.app.ui.components.PosterThumbnail
-import com.mgp.app.ui.components.translucentGlassPill
+import com.mgp.app.ui.components.liquid.translucentGlassPill
 import com.mgp.app.ui.screens.search.DetailStatPill
 import com.mgp.app.ui.screens.search.PluginDetailSheetContent
 import com.mgp.app.ui.screens.search.PluginDetailUiState

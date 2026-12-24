@@ -134,12 +134,12 @@ import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.ParsedTorrentMetadata
 import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.torrent.WebSeedHelper
-import com.mgp.app.ui.components.LiquidMenuItem
-import com.mgp.app.ui.components.LocalLiquidMenuController
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
 import com.mgp.app.ui.components.MagnetSheetState
 import com.mgp.app.ui.components.isValidHttpLink
 import com.mgp.app.ui.components.isValidMagnetLink
-import com.mgp.app.ui.components.translucentGlassPill
+import com.mgp.app.ui.components.liquid.translucentGlassPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
