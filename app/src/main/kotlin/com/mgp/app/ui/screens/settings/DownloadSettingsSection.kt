@@ -89,7 +89,7 @@ internal fun DownloadSectionCard(
     onEditTorrentEngine: (Rect) -> Unit,
     onEditStorageLocation: (Rect) -> Unit,
     onRequestStoragePermission: () -> Unit,
-    onEditMaxConcurrent: () -> Unit,
+    onEditMaxConcurrent: (Rect) -> Unit,
     onEditDownloadLimit: () -> Unit,
     onEditUploadLimit: () -> Unit,
 ) {
@@ -99,6 +99,7 @@ internal fun DownloadSectionCard(
 
     var engineAnchor by remember { mutableStateOf(Rect.Zero) }
     var storageAnchor by remember { mutableStateOf(Rect.Zero) }
+    var maxConcurrentAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "下载引擎",
@@ -126,7 +127,8 @@ internal fun DownloadSectionCard(
             title = "同时下载数",
             icon = Icons.Rounded.Layers,
             value = "${settings.maxConcurrentDownloads}",
-            onClick = onEditMaxConcurrent,
+            modifier = Modifier.onGloballyPositioned { maxConcurrentAnchor = it.boundsInRoot() },
+            onClick = { onEditMaxConcurrent(maxConcurrentAnchor) },
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -155,7 +157,7 @@ internal fun NetworkDiscoverySectionCard(
     networkDiagnostics: EngineNetworkDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
-    onEditMaxConnections: () -> Unit,
+    onEditMaxConnections: (Rect) -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onTogglePreferTcpSpeed: (Boolean) -> Unit,
     onToggleEnableUtp: (Boolean) -> Unit,
@@ -169,17 +171,8 @@ internal fun NetworkDiscoverySectionCard(
         settings.torrentEngine,
         EngineCapability.TCP_PRIORITY,
     )
-    val supportsFullIpv6Policy = BuiltinEngineDescriptors.isCapabilitySupported(
-        settings.torrentEngine,
-        EngineCapability.IPV6_POLICY,
-    )
+    var maxConnAnchor by remember { mutableStateOf(Rect.Zero) }
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
-    val ipv6Subtitle = when {
-        !supportsFullIpv6Policy -> "当前引擎仅支持开关"
-        !ipv6Enabled -> null
-        !networkDiagnostics.detectedGlobalIpv6.isNullOrBlank() -> networkDiagnostics.detectedGlobalIpv6
-        else -> null
-    }
     val bootstrapCount = settings.dhtBootstrapNodes
         .split(',')
         .count { it.trim().isNotEmpty() }
@@ -189,7 +182,8 @@ internal fun NetworkDiscoverySectionCard(
             title = "最大连接数",
             icon = Icons.Rounded.Hub,
             value = "${settings.maxConnections}",
-            onClick = onEditMaxConnections,
+            modifier = Modifier.onGloballyPositioned { maxConnAnchor = it.boundsInRoot() },
+            onClick = { onEditMaxConnections(maxConnAnchor) },
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -197,7 +191,7 @@ internal fun NetworkDiscoverySectionCard(
         SettingsToggleRow(
             title = "启用 IPv6",
             icon = Icons.Rounded.Public,
-            subtitle = ipv6Subtitle,
+            subtitle = null,
             checked = ipv6Enabled,
             onCheckedChange = onToggleIpv6,
         )

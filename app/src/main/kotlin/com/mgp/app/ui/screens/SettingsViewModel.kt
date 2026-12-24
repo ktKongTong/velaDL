@@ -141,7 +141,11 @@ class SettingsViewModel(
     }
 
     fun refreshDhtStatus() {
-        networkDiagFlow.value = torrentEngineManager.networkDiagnosticsSummary()
+        viewModelScope.launch {
+            networkDiagFlow.value = withContext(Dispatchers.IO) {
+                torrentEngineManager.networkDiagnosticsSummary()
+            }
+        }
     }
 
     fun setDynamicColor(enabled: Boolean) {
@@ -156,50 +160,63 @@ class SettingsViewModel(
         }
     }
 
-    private fun pushEngineConfig(
-        settings: AppSettings = uiState.value.settings,
-        dhtEnabled: Boolean = settings.dhtEnabled,
-        dhtBootstrapNodes: String = settings.dhtBootstrapNodes,
-        extraTrackers: List<String> = settings.effectiveTrackers,
-        maxConnections: Int = settings.maxConnections,
-        downloadLimitKbps: Int = settings.downloadLimitKbps,
-        uploadLimitKbps: Int = settings.uploadLimitKbps,
-        preferTcpSpeed: Boolean = settings.preferTcpSpeed,
-        enableUtp: Boolean = settings.enableUtp,
-        forceEncryption: Boolean = settings.forceEncryption,
-        ipv6Mode: Ipv6Mode = settings.ipv6Mode,
-        streamingStrategy: StreamingStrategy = settings.streamingStrategy,
-        webSeedEnabled: Boolean = settings.webSeedEnabled,
-        cloudSeedBaseUrl: String = settings.cloudSeedBaseUrl,
+    private suspend fun pushEngineConfig(
+        settings: AppSettings? = null,
+        dhtEnabled: Boolean? = null,
+        dhtBootstrapNodes: String? = null,
+        extraTrackers: List<String>? = null,
+        maxConnections: Int? = null,
+        downloadLimitKbps: Int? = null,
+        uploadLimitKbps: Int? = null,
+        preferTcpSpeed: Boolean? = null,
+        enableUtp: Boolean? = null,
+        forceEncryption: Boolean? = null,
+        ipv6Mode: Ipv6Mode? = null,
+        streamingStrategy: StreamingStrategy? = null,
+        webSeedEnabled: Boolean? = null,
+        cloudSeedBaseUrl: String? = null,
     ) {
-        torrentEngineManager.updateNetworkConfig(
-            dhtEnabled = dhtEnabled,
-            dhtBootstrapNodes = dhtBootstrapNodes,
-            extraTrackers = extraTrackers,
-            maxConnections = maxConnections,
-            downloadLimitKbps = downloadLimitKbps,
-            uploadLimitKbps = uploadLimitKbps,
-            preferTcpSpeed = preferTcpSpeed,
-            enableUtp = enableUtp,
-            forceEncryption = forceEncryption,
-            ipv6Mode = ipv6Mode,
-            streamingStrategy = streamingStrategy,
-            webSeedEnabled = webSeedEnabled,
-            cloudSeedBaseUrl = cloudSeedBaseUrl,
-        )
-        refreshDhtStatus()
+        val base = settings ?: settingsRepository.settings.first()
+        val resolvedDhtEnabled = dhtEnabled ?: base.dhtEnabled
+        val resolvedDhtBootstrap = dhtBootstrapNodes ?: base.dhtBootstrapNodes
+        val resolvedExtra = extraTrackers ?: base.effectiveTrackers
+        val resolvedMaxConn = maxConnections ?: base.maxConnections
+        val resolvedDl = downloadLimitKbps ?: base.downloadLimitKbps
+        val resolvedUl = uploadLimitKbps ?: base.uploadLimitKbps
+        val resolvedTcp = preferTcpSpeed ?: base.preferTcpSpeed
+        val resolvedUtp = enableUtp ?: base.enableUtp
+        val resolvedEnc = forceEncryption ?: base.forceEncryption
+        val resolvedIpv6 = ipv6Mode ?: base.ipv6Mode
+        val resolvedStrategy = streamingStrategy ?: base.streamingStrategy
+        val resolvedWebSeed = webSeedEnabled ?: base.webSeedEnabled
+        val resolvedCloud = cloudSeedBaseUrl ?: base.cloudSeedBaseUrl
+        withContext(Dispatchers.IO) {
+            torrentEngineManager.updateNetworkConfig(
+                dhtEnabled = resolvedDhtEnabled,
+                dhtBootstrapNodes = resolvedDhtBootstrap,
+                extraTrackers = resolvedExtra,
+                maxConnections = resolvedMaxConn,
+                downloadLimitKbps = resolvedDl,
+                uploadLimitKbps = resolvedUl,
+                preferTcpSpeed = resolvedTcp,
+                enableUtp = resolvedUtp,
+                forceEncryption = resolvedEnc,
+                ipv6Mode = resolvedIpv6,
+                streamingStrategy = resolvedStrategy,
+                webSeedEnabled = resolvedWebSeed,
+                cloudSeedBaseUrl = resolvedCloud,
+            )
+            networkDiagFlow.value = torrentEngineManager.networkDiagnosticsSummary()
+        }
     }
 
-    private fun pushMergedTrackers(
-        settings: AppSettings,
-        customTrackers: List<String>,
-        syncedTrackers: List<String>,
-    ) {
-        val merged = (customTrackers + syncedTrackers)
+    private suspend fun pushMergedTrackers() {
+        val latest = settingsRepository.settings.first()
+        val merged = (latest.customTrackers + latest.syncedTrackers)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-        pushEngineConfig(settings = settings, extraTrackers = merged)
+        pushEngineConfig(extraTrackers = merged)
     }
 
     fun setMaxConcurrentDownloads(count: Int) {
@@ -268,9 +285,11 @@ class SettingsViewModel(
     fun setTorrentEngine(engine: TorrentEngineType) {
         viewModelScope.launch {
             settingsRepository.setTorrentEngine(engine)
-            val switched = torrentEngineManager.switchEngine(engine)
+            val switched = withContext(Dispatchers.IO) {
+                torrentEngineManager.switchEngine(engine)
+            }
+            val settings = settingsRepository.settings.first()
             if (switched) {
-                val settings = uiState.value.settings
                 pushEngineConfig(settings = settings)
                 downloadTaskManager.rebindActiveTorrentTasks(settings.sequentialStreaming)
             }
@@ -329,14 +348,7 @@ class SettingsViewModel(
     }
 
     fun updateDhtBootstrapNodes(nodes: String) {
-        val cleaned = nodes
-            .lineSequence()
-            .flatMap { it.split(',').asSequence() }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .joinToString(",")
-            .ifEmpty { AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES }
+        val cleaned = com.mgp.app.data.prefs.splitDhtNodes(nodes).joinToString(",")
         viewModelScope.launch {
             settingsRepository.setDhtBootstrapNodes(cleaned)
             pushEngineConfig(dhtBootstrapNodes = cleaned)
@@ -344,30 +356,22 @@ class SettingsViewModel(
     }
 
     fun addDhtBootstrapNodes(rawInput: String) {
-        val current = uiState.value.settings.dhtBootstrapNodes
-            .split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        val additions = rawInput
-            .lineSequence()
-            .flatMap { it.split(',').asSequence() }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
+        val additions = com.mgp.app.data.prefs.splitDhtNodes(rawInput)
         if (additions.isEmpty()) return
-        val merged = (current + additions).distinct().joinToString(",")
-        updateDhtBootstrapNodes(merged)
+        viewModelScope.launch {
+            settingsRepository.updateDhtBootstrapNodes { current ->
+                com.mgp.app.data.prefs.mergeDhtNodes(current, rawInput)
+            }
+            pushEngineConfig()
+        }
     }
 
     fun removeDhtBootstrapNode(node: String) {
-        val remaining = uiState.value.settings.dhtBootstrapNodes
-            .split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != node }
-            .joinToString(",")
         viewModelScope.launch {
-            settingsRepository.setDhtBootstrapNodes(remaining)
-            pushEngineConfig(dhtBootstrapNodes = remaining.ifEmpty { AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES })
+            settingsRepository.updateDhtBootstrapNodes { current ->
+                com.mgp.app.data.prefs.removeDhtNode(current, node)
+            }
+            pushEngineConfig()
         }
     }
 
@@ -376,13 +380,13 @@ class SettingsViewModel(
     }
 
     fun syncTrackerList(urlOverride: String? = null) {
-        val targetUrl = (urlOverride ?: uiState.value.settings.trackerListUrl).trim()
-        if (!isValidHttpUrl(targetUrl)) {
-            trackerSyncMessageFlow.value = "请输入合法的 http(s):// Tracker List 地址"
-            return
-        }
         trackerSyncJob?.cancel()
         trackerSyncJob = viewModelScope.launch {
+            val targetUrl = (urlOverride ?: settingsRepository.settings.first().trackerListUrl).trim()
+            if (!isValidHttpUrl(targetUrl)) {
+                trackerSyncMessageFlow.value = "请输入合法的 http(s):// Tracker List 地址"
+                return@launch
+            }
             isSyncingTrackerListFlow.value = true
             trackerSyncMessageFlow.value = null
             try {
@@ -392,8 +396,7 @@ class SettingsViewModel(
                     return@launch
                 }
                 settingsRepository.saveTrackerList(targetUrl, parsed, System.currentTimeMillis())
-                val current = uiState.value.settings
-                pushMergedTrackers(current, current.customTrackers, parsed)
+                pushMergedTrackers()
                 trackerSyncMessageFlow.value = "已同步 ${parsed.size} 条 Tracker"
             } catch (ce: CancellationException) {
                 throw ce
@@ -442,8 +445,7 @@ class SettingsViewModel(
                 val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
                 val firstUrl = subs.firstOrNull()?.url.orEmpty()
                 settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
-                val current = uiState.value.settings
-                pushMergedTrackers(current, current.customTrackers, mergedSynced)
+                pushMergedTrackers()
                 trackerSyncMessageFlow.value = when {
                     failCount == 0 -> "已同步 ${mergedSynced.size} 条 Tracker"
                     okCount == 0 -> "订阅同步失败"
@@ -482,8 +484,7 @@ class SettingsViewModel(
                 )
                 val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
                 settingsRepository.saveTrackerList(sub.url, mergedSynced, System.currentTimeMillis())
-                val current = uiState.value.settings
-                pushMergedTrackers(current, current.customTrackers, mergedSynced)
+                pushMergedTrackers()
                 trackerSyncMessageFlow.value = "已同步 ${parsed.size} 条 Tracker"
             } catch (ce: CancellationException) {
                 throw ce
@@ -505,8 +506,7 @@ class SettingsViewModel(
             val firstUrl = com.mgp.app.data.prefs.TrackerSubscriptionStore.subscriptions.value
                 .firstOrNull()?.url.orEmpty()
             settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
-            val current = uiState.value.settings
-            pushMergedTrackers(current, current.customTrackers, mergedSynced)
+            pushMergedTrackers()
         }
     }
 
@@ -516,8 +516,7 @@ class SettingsViewModel(
         trackerSyncMessageFlow.value = null
         viewModelScope.launch {
             settingsRepository.saveTrackerList("", emptyList(), 0L)
-            val current = uiState.value.settings
-            pushMergedTrackers(current, current.customTrackers, emptyList())
+            pushMergedTrackers()
         }
     }
 
@@ -525,37 +524,33 @@ class SettingsViewModel(
         val parsed = parseTrackerLines(rawInput)
         if (parsed.isEmpty()) return
         viewModelScope.launch {
-            val current = uiState.value.settings
-            val next = (current.customTrackers + parsed)
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-            settingsRepository.saveCustomTrackers(next)
-            pushMergedTrackers(current, next, current.syncedTrackers)
+            settingsRepository.updateCustomTrackers { current ->
+                com.mgp.app.data.prefs.mergeCustomTrackers(current, parsed)
+            }
+            pushMergedTrackers()
         }
     }
 
     fun replaceCustomTrackers(rawInput: String) {
         val parsed = parseTrackerLines(rawInput)
         viewModelScope.launch {
-            val current = uiState.value.settings
             settingsRepository.saveCustomTrackers(parsed)
-            pushMergedTrackers(current, parsed, current.syncedTrackers)
+            pushMergedTrackers()
         }
     }
 
     fun removeCustomTracker(url: String) {
         viewModelScope.launch {
-            val current = uiState.value.settings
-            val next = current.customTrackers.filterNot { it == url }
-            settingsRepository.saveCustomTrackers(next)
-            pushMergedTrackers(current, next, current.syncedTrackers)
+            settingsRepository.updateCustomTrackers { current ->
+                com.mgp.app.data.prefs.removeCustomTrackers(current, setOf(url))
+            }
+            pushMergedTrackers()
         }
     }
 
     fun toggleSource(sourceId: String, enabled: Boolean) {
         viewModelScope.launch {
-            val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId } ?: return@launch
+            val current = settingsRepository.settings.first().sources.firstOrNull { it.id == sourceId } ?: return@launch
             val manifest = manifestsById[sourceId]
             if (enabled && manifest != null && !manifest.isConfigured(current.config)) return@launch
             val override = PluginSourceOverride(
@@ -569,12 +564,12 @@ class SettingsViewModel(
 
     fun updateSourceConfig(sourceId: String, config: Map<String, String>) {
         val manifest = manifestsById[sourceId] ?: return
-        val current = uiState.value.settings.sources.firstOrNull { it.id == sourceId }
         val trimmedConfig = config.mapValues { it.value.trim() }
         val defaults = manifest.defaultConfig()
         val diffConfig = trimmedConfig.filter { (k, v) -> defaults[k] != v }
-        val nextEnabled = manifest.isConfigured(trimmedConfig) && (current?.enabled ?: manifest.defaultEnabled)
         viewModelScope.launch {
+            val current = settingsRepository.settings.first().sources.firstOrNull { it.id == sourceId }
+            val nextEnabled = manifest.isConfigured(trimmedConfig) && (current?.enabled ?: manifest.defaultEnabled)
             val override = PluginSourceOverride(
                 enabled = nextEnabled,
                 name = null,

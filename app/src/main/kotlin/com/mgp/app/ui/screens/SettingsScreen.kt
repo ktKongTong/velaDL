@@ -58,14 +58,14 @@ import com.mgp.app.ui.screens.settings.CustomBackgroundDialog
 import com.mgp.app.ui.screens.settings.DhtBootstrapSheet
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
 import com.mgp.app.ui.screens.settings.GeneralSectionCard
-import com.mgp.app.ui.screens.settings.MaxConcurrentDialog
-import com.mgp.app.ui.screens.settings.MaxConnectionsDialog
 import com.mgp.app.ui.screens.settings.ScraperSectionCard
 import com.mgp.app.ui.screens.settings.ScraperProviderSheet
 import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.data.prefs.ScraperProviderKey
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
-import com.mgp.app.ui.screens.settings.RateLimitDialog
+import com.mgp.app.ui.screens.settings.RateLimitSliderSheet
+import com.mgp.app.ui.screens.settings.DOWNLOAD_RATE_STEPS
+import com.mgp.app.ui.screens.settings.UPLOAD_RATE_STEPS
 import com.mgp.app.ui.screens.settings.SettingsSectionHeader
 import com.mgp.app.ui.screens.settings.streamingStrategyShortLabel
 import com.mgp.app.ui.screens.settings.streamingStrategyShortDesc
@@ -135,10 +135,7 @@ fun SettingsScreen(
     }
 
     var editingScraperProvider by remember { mutableStateOf<ScraperProviderKey?>(null) }
-    var showMaxConcurrentDialog by remember { mutableStateOf(false) }
-    var showDownloadLimitDialog by remember { mutableStateOf(false) }
-    var showUploadLimitDialog by remember { mutableStateOf(false) }
-    var showMaxConnectionsDialog by remember { mutableStateOf(false) }
+    var rateLimitSheetTarget by remember { mutableStateOf<String?>(null) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel) {
         viewModel.ensureTrackerSubscriptionsLoaded()
@@ -255,9 +252,21 @@ fun SettingsScreen(
                         )
                     },
                     onRequestStoragePermission = ::requestPublicStoragePermission,
-                    onEditMaxConcurrent = { showMaxConcurrentDialog = true },
-                    onEditDownloadLimit = { showDownloadLimitDialog = true },
-                    onEditUploadLimit = { showUploadLimitDialog = true },
+                    onEditMaxConcurrent = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            items = listOf(1, 3, 5, 8, 10, 20).map { count ->
+                                LiquidMenuItem(
+                                    label = "$count",
+                                    selected = settings.maxConcurrentDownloads == count,
+                                    onClick = { viewModel.setMaxConcurrentDownloads(count) },
+                                )
+                            },
+                        )
+                    },
+                    onEditDownloadLimit = { rateLimitSheetTarget = "download" },
+                    onEditUploadLimit = { rateLimitSheetTarget = "upload" },
                 )
             }
 
@@ -268,7 +277,19 @@ fun SettingsScreen(
                     networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,
-                    onEditMaxConnections = { showMaxConnectionsDialog = true },
+                    onEditMaxConnections = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            items = listOf(100, 200, 300, 500, 800, 1200, 2000).map { count ->
+                                LiquidMenuItem(
+                                    label = "$count",
+                                    selected = settings.maxConnections == count,
+                                    onClick = { viewModel.setMaxConnections(count) },
+                                )
+                            },
+                        )
+                    },
                     onToggleIpv6 = { enabled ->
                         viewModel.setIpv6Mode(if (enabled) Ipv6Mode.AUTO else Ipv6Mode.IPV4_ONLY)
                     },
@@ -302,17 +323,22 @@ fun SettingsScreen(
                         )
                     },
                     onEditThemePreset = { anchor ->
+                        val bgSeedColor = ThemePresetStore.backgroundSeedColor.value
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
                             alignEnd = true,
                             items = MgpThemePreset.entries.map { preset ->
-                                val swatchColor = if (preset == MgpThemePreset.DYNAMIC) {
-                                    dynamicPresetPrimary
-                                } else {
-                                    preset.swatchColor
+                                val isBgPreset = preset == MgpThemePreset.BACKGROUND
+                                val enabled = !isBgPreset || hasCustomBg
+                                val swatchColor = when (preset) {
+                                    MgpThemePreset.DYNAMIC -> dynamicPresetPrimary
+                                    MgpThemePreset.BACKGROUND -> bgSeedColor ?: dynamicPresetPrimary
+                                    else -> preset.swatchColor
                                 }
                                 LiquidMenuItem(
                                     label = preset.label,
+                                    subtitle = if (isBgPreset && !hasCustomBg) "需先设置自定义背景" else null,
+                                    enabled = enabled,
                                     selected = selectedThemePreset == preset,
                                     leadingContent = {
                                         Box(
@@ -374,48 +400,21 @@ fun SettingsScreen(
         )
     }
 
-    if (showMaxConcurrentDialog) {
-        MaxConcurrentDialog(
-            initialCount = settings.maxConcurrentDownloads,
-            onSave = {
-                viewModel.setMaxConcurrentDownloads(it)
-                showMaxConcurrentDialog = false
+    rateLimitSheetTarget?.let { target ->
+        val isDownload = target == "download"
+        RateLimitSliderSheet(
+            title = if (isDownload) "下载限速" else "上传限速",
+            currentKbps = if (isDownload) settings.downloadLimitKbps else settings.uploadLimitKbps,
+            steps = if (isDownload) DOWNLOAD_RATE_STEPS else UPLOAD_RATE_STEPS,
+            onSelect = { kbps ->
+                if (isDownload) {
+                    viewModel.setSpeedLimits(kbps, settings.uploadLimitKbps)
+                } else {
+                    viewModel.setSpeedLimits(settings.downloadLimitKbps, kbps)
+                }
+                rateLimitSheetTarget = null
             },
-            onDismiss = { showMaxConcurrentDialog = false },
-        )
-    }
-    if (showDownloadLimitDialog) {
-        RateLimitDialog(
-            title = "下载限速",
-            initialKbps = settings.downloadLimitKbps,
-            presets = listOf(0 to "不限速", 2048 to "2M", 5120 to "5M", 10240 to "10M"),
-            onSave = { dl ->
-                viewModel.setSpeedLimits(dl, settings.uploadLimitKbps)
-                showDownloadLimitDialog = false
-            },
-            onDismiss = { showDownloadLimitDialog = false },
-        )
-    }
-    if (showUploadLimitDialog) {
-        RateLimitDialog(
-            title = "上传限速",
-            initialKbps = settings.uploadLimitKbps,
-            presets = listOf(0 to "不限速", 256 to "256K", 512 to "512K", 1024 to "1M"),
-            onSave = { ul ->
-                viewModel.setSpeedLimits(settings.downloadLimitKbps, ul)
-                showUploadLimitDialog = false
-            },
-            onDismiss = { showUploadLimitDialog = false },
-        )
-    }
-    if (showMaxConnectionsDialog) {
-        MaxConnectionsDialog(
-            initialConnections = settings.maxConnections,
-            onSave = {
-                viewModel.setMaxConnections(it)
-                showMaxConnectionsDialog = false
-            },
-            onDismiss = { showMaxConnectionsDialog = false },
+            onDismiss = { rateLimitSheetTarget = null },
         )
     }
     if (showDhtBootstrapSheet) {

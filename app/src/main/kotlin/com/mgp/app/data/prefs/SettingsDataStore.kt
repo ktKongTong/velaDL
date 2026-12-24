@@ -307,6 +307,13 @@ class SettingsDataStore(
         context.mgpDataStore.edit { it[Keys.dhtBootstrapNodes] = nodes.trim() }
     }
 
+    suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {
+        context.mgpDataStore.edit { prefs ->
+            val current = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES
+            prefs[Keys.dhtBootstrapNodes] = transform(current).trim()
+        }
+    }
+
     suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) {
         context.mgpDataStore.edit { prefs ->
             prefs[Keys.trackerListUrl] = url.trim()
@@ -318,6 +325,15 @@ class SettingsDataStore(
     suspend fun saveCustomTrackers(trackers: List<String>) {
         context.mgpDataStore.edit { prefs ->
             prefs[Keys.customTrackersJson] = json.encodeToString(trackers)
+        }
+    }
+
+    suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) {
+        context.mgpDataStore.edit { prefs ->
+            val current = prefs[Keys.customTrackersJson]
+                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull() }
+                .orEmpty()
+            prefs[Keys.customTrackersJson] = json.encodeToString(transform(current))
         }
     }
 

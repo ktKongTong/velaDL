@@ -262,9 +262,15 @@ class SettingsRepositoryImpl(
     override suspend fun setDhtBootstrapNodes(nodes: String) =
         dataStore.setDhtBootstrapNodes(nodes)
 
+    override suspend fun updateDhtBootstrapNodes(transform: (String) -> String) =
+        dataStore.updateDhtBootstrapNodes(transform)
+
     override suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) =
         dataStore.saveTrackerList(url, trackers, updatedAtMs)
 
     override suspend fun saveCustomTrackers(trackers: List<String>) =
         dataStore.saveCustomTrackers(trackers)
+
+    override suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) =
+        dataStore.updateCustomTrackers(transform)
 }

@@ -10,6 +10,7 @@ import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 data class SearchPage(
     val results: List<MagnetResult>,
@@ -70,6 +71,12 @@ interface SettingsRepository {
     suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String = "", token: String = "")
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)
+    suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {
+        setDhtBootstrapNodes(transform(settings.first().dhtBootstrapNodes))
+    }
     suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long)
     suspend fun saveCustomTrackers(trackers: List<String>)
+    suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) {
+        saveCustomTrackers(transform(settings.first().customTrackers))
+    }
 }
