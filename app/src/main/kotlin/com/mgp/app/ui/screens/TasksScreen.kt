@@ -16,6 +16,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,11 +79,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,12 +137,6 @@ import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.ParsedTorrentMetadata
 import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.torrent.WebSeedHelper
-import com.mgp.app.ui.components.liquid.LiquidMenuItem
-import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
-import com.mgp.app.ui.components.MagnetSheetState
-import com.mgp.app.ui.components.isValidHttpLink
-import com.mgp.app.ui.components.isValidMagnetLink
-import com.mgp.app.ui.components.liquid.translucentGlassPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,6 +153,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
 import java.io.ByteArrayOutputStream
+import com.mgp.app.ui.components.liquid.LiquidButton
+import com.mgp.app.ui.components.liquid.LiquidMenuController
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.ui.components.EmptyIllustrationKind
+import com.mgp.app.ui.components.PrismEmptyState
+import com.mgp.app.ui.components.MagnetSheetState
+import com.mgp.app.ui.components.isValidHttpLink
+import com.mgp.app.ui.components.isValidMagnetLink
 
 enum class TaskFilter(val label: String) {
     ALL("全部"),
@@ -917,58 +923,36 @@ fun TasksScreen(
                 .layerBackdrop(tasksBackdrop),
         ) {
             if (filteredTasks.isEmpty()) {
-                val (emptyTitle, emptyBody) = when (selectedFilter) {
-                    TaskFilter.ALL -> "暂无下载任务" to
-                        "从搜索页选择资源或点击右下角 + 添加磁力 / 种子，文件将保存至 Download/mgp/ 并支持边下边播。"
-                    TaskFilter.ACTIVE -> "当前没有进行中的任务" to
-                        "已暂停或已完成的任务可在「全部」中查看，或恢复暂停的任务继续下载。"
-                    TaskFilter.PLAYABLE -> "暂无可播放任务" to
-                        "任务完成首尾元数据缓冲或下载完成后，将自动出现在这里。"
-                    TaskFilter.COMPLETED -> "暂无已完成任务" to
-                        "下载完成的磁力或直链资源会归档在此处。"
+                val emptyTitle = when (selectedFilter) {
+                    TaskFilter.ALL -> "暂无下载任务"
+                    TaskFilter.ACTIVE -> "没有进行中的任务"
+                    TaskFilter.PLAYABLE -> "暂无可播放任务"
+                    TaskFilter.COMPLETED -> "暂无已完成任务"
                 }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = floatingTopPadding,
-                        bottom = contentPadding.calculateBottomPadding(),
-                    ),
-                ) {
-                    item {
-                        Card(
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
+                PrismEmptyState(
+                    kind = if (selectedFilter == TaskFilter.ALL) EmptyIllustrationKind.Download else EmptyIllustrationKind.Filter,
+                    label = emptyTitle,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = floatingTopPadding, bottom = contentPadding.calculateBottomPadding()),
+                    action = if (selectedFilter != TaskFilter.ALL && state.tasks.isNotEmpty()) {
+                        {
+                            LiquidButton(
+                                isCapsule = true,
+                                backdrop = tasksBackdrop,
+                                onClick = { viewModel.setFilter(TaskFilter.ALL) },
+                            ) {
                                 Text(
-                                    text = emptyTitle,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = "查看全部（${state.tasks.size}）",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = emptyBody,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (selectedFilter != TaskFilter.ALL && state.tasks.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    FilledTonalButton(
-                                        onClick = { viewModel.setFilter(TaskFilter.ALL) },
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("查看全部 (${state.tasks.size})", maxLines = 1, softWrap = false)
-                                    }
-                                }
                             }
                         }
-                    }
-                }
+                    } else {
+                        null
+                    },
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1094,53 +1078,45 @@ fun TasksScreen(
 
         // Floating macOS/iOS 26 Liquid Glass toolbar refracting scrolling task cards underneath
         val glassSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
-        val filteredGlassColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.76f)
         if (state.isSelectionMode) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .drawBackdrop(
-                        backdrop = tasksBackdrop,
-                        shape = { Capsule() },
-                        effects = {
-                            vibrancy()
-                            blur(10f.dp.toPx())
-                            lens(14f.dp.toPx(), 20f.dp.toPx())
-                        },
-                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                        shadow = { Shadow(alpha = 0.18f) },
-                        onDrawSurface = { drawRect(glassSurfaceColor) },
-                    )
-                    .clip(Capsule())
-                    .padding(horizontal = 6.dp),
+                    .height(44.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconButton(
+                    LiquidButton(
+                        backdrop = tasksBackdrop,
+                        contentDescription = "退出多选",
                         onClick = viewModel::exitSelectionMode,
-                        modifier = Modifier.size(36.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "退出多选",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                     Text(
                         text = "已选 ${state.selectedTaskHashes.size} 项",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                TextButton(
+                LiquidButton(
+                    isCapsule = true,
+                    backdrop = tasksBackdrop,
+                    enabled = filteredTasks.isNotEmpty(),
                     onClick = {
                         if (allVisibleSelected) {
                             viewModel.clearTaskSelection()
@@ -1148,10 +1124,15 @@ fun TasksScreen(
                             viewModel.selectAllVisible(filteredTasks.map { it.infoHash })
                         }
                     },
-                    enabled = filteredTasks.isNotEmpty(),
                 ) {
                     Text(
                         text = if (allVisibleSelected) "取消全选" else "全选",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (filteredTasks.isEmpty()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1174,165 +1155,109 @@ fun TasksScreen(
                     selectedFilter.label
                 }
                 val isFiltered = selectedFilter != TaskFilter.ALL
-                val filterTintColor = if (isFiltered) filteredGlassColor else glassSurfaceColor
 
-                // Left floating glass capsule: Filter selector
-                Row(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .onGloballyPositioned { filterAnchor = it.boundsInRoot() }
-                        .drawBackdrop(
-                            backdrop = tasksBackdrop,
-                            shape = { Capsule() },
-                            effects = {
-                                vibrancy()
-                                blur(10f.dp.toPx())
-                                lens(14f.dp.toPx(), 20f.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                            shadow = { Shadow(alpha = 0.18f) },
-                            onDrawSurface = { drawRect(filterTintColor) },
-                        )
-                        .clip(Capsule())
-                        .clickable {
-                            filterAnchor?.let { anchor ->
-                                liquidMenu?.show(
-                                    anchorBoundsInRoot = anchor,
-                                    alignEnd = false,
-                                    items = TaskFilter.entries.map { filter ->
-                                        val count = filterCounts[filter] ?: 0
-                                        val itemLabel = if (count > 0) {
-                                            "${filter.label} ($count)"
-                                        } else {
-                                            filter.label
-                                        }
-                                        LiquidMenuItem(
-                                            label = itemLabel,
-                                            selected = filter == selectedFilter,
-                                            onClick = { viewModel.setFilter(filter) },
-                                        )
-                                    },
-                                )
-                            }
+                LiquidButton(
+                    isCapsule = true,
+                    backdrop = tasksBackdrop,
+                    onClick = {
+                        filterAnchor?.let { anchor ->
+                            liquidMenu?.show(
+                                anchorBoundsInRoot = anchor,
+                                alignEnd = false,
+                                items = TaskFilter.entries.map { filter ->
+                                    val count = filterCounts[filter] ?: 0
+                                    val itemLabel = if (count > 0) "${filter.label} ($count)" else filter.label
+                                    LiquidMenuItem(
+                                        label = itemLabel,
+                                        selected = filter == selectedFilter,
+                                        onClick = { viewModel.setFilter(filter) },
+                                    )
+                                },
+                            )
                         }
-                        .padding(start = 16.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    },
+                    modifier = Modifier.onGloballyPositioned { filterAnchor = it.boundsInRoot() },
                 ) {
                     Text(
                         text = filterChipText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isFiltered) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isFiltered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
                     )
+                    Spacer(modifier = Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "筛选任务状态",
-                        tint = if (isFiltered) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
+                        tint = if (isFiltered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp),
                     )
                 }
 
-                // Right floating glass capsule: Grouped toolbar actions
+                // Right floating glass action buttons (individual Liquid Glass buttons like detail page)
                 Row(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .drawBackdrop(
-                            backdrop = tasksBackdrop,
-                            shape = { Capsule() },
-                            effects = {
-                                vibrancy()
-                                blur(10f.dp.toPx())
-                                lens(14f.dp.toPx(), 20f.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                            shadow = { Shadow(alpha = 0.18f) },
-                            onDrawSurface = { drawRect(glassSurfaceColor) },
-                        )
-                        .clip(Capsule())
-                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(
-                        onClick = { viewModel.enterSelectionMode() },
+                    LiquidButton(
+                        backdrop = tasksBackdrop,
+                        contentDescription = "多选管理",
                         enabled = state.tasks.isNotEmpty(),
-                        modifier = Modifier.size(38.dp),
+                        onClick = { viewModel.enterSelectionMode() },
                     ) {
-                        val checklistEnabled = state.tasks.isNotEmpty()
-                        Icon(
-                            imageVector = Icons.Rounded.Checklist,
-                            contentDescription = "多选管理",
-                            tint = if (checklistEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Checklist,
+                                contentDescription = null,
+                                tint = if (state.tasks.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    IconButton(
+
+                    var sortAnchorLocal by remember { mutableStateOf<Rect?>(null) }
+                    LiquidButton(
+                        backdrop = tasksBackdrop,
+                        contentDescription = "排序",
+                        enabled = state.tasks.size > 1,
                         onClick = {
-                            sortAnchor?.let { anchor ->
+                            sortAnchorLocal?.let { anchor ->
                                 liquidMenu?.show(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = true,
                                     items = TaskSortOrder.entries.map { order ->
-                                        LiquidMenuItem(
-                                            label = order.label,
-                                            selected = order == state.sortOrder,
-                                            onClick = { viewModel.setSortOrder(order) },
-                                        )
+                                        LiquidMenuItem(label = order.label, selected = order == state.sortOrder, onClick = { viewModel.setSortOrder(order) })
                                     },
                                 )
                             }
                         },
-                        enabled = state.tasks.size > 1,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
                     ) {
-                        val sortEnabled = state.tasks.size > 1
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "排序",
-                            tint = if (sortEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize().onGloballyPositioned { sortAnchorLocal = it.boundsInRoot() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = null,
+                                tint = if (state.tasks.size > 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    IconButton(
+
+                    var overflowAnchorLocal by remember { mutableStateOf<Rect?>(null) }
+                    LiquidButton(
+                        backdrop = tasksBackdrop,
+                        contentDescription = "更多操作",
+                        enabled = incompleteTasks.isNotEmpty() || completedCount > 0,
                         onClick = {
-                            overflowAnchor?.let { anchor ->
+                            overflowAnchorLocal?.let { anchor ->
                                 val menuItems = buildList {
                                     if (runningIncompleteTasks.isNotEmpty()) {
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "全部暂停",
-                                                icon = Icons.Rounded.Pause,
-                                                onClick = viewModel::pauseAll,
-                                            ),
-                                        )
+                                        add(LiquidMenuItem(label = "全部暂停", icon = Icons.Rounded.Pause, onClick = viewModel::pauseAll))
                                     } else if (pausedOrErrorIncompleteTasks.isNotEmpty()) {
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "全部继续",
-                                                icon = Icons.Rounded.PlayArrow,
-                                                onClick = viewModel::resumeAll,
-                                            ),
-                                        )
+                                        add(LiquidMenuItem(label = "全部继续", icon = Icons.Rounded.PlayArrow, onClick = viewModel::resumeAll))
                                     }
                                     if (completedCount > 0) {
                                         add(
@@ -1349,30 +1274,22 @@ fun TasksScreen(
                                     }
                                 }
                                 if (menuItems.isNotEmpty()) {
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = anchor,
-                                        alignEnd = true,
-                                        items = menuItems,
-                                    )
+                                    liquidMenu?.show(anchorBoundsInRoot = anchor, alignEnd = true, items = menuItems)
                                 }
                             }
                         },
-                        enabled = incompleteTasks.isNotEmpty() || completedCount > 0,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .onGloballyPositioned { overflowAnchor = it.boundsInRoot() },
                     ) {
-                        val overflowEnabled = incompleteTasks.isNotEmpty() || completedCount > 0
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "更多操作",
-                            tint = if (overflowEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize().onGloballyPositioned { overflowAnchorLocal = it.boundsInRoot() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                tint = if (incompleteTasks.isNotEmpty() || completedCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1381,140 +1298,69 @@ fun TasksScreen(
         // Liquid Glass batch action dock during multi-select mode
         AnimatedVisibility(
             visible = state.isSelectionMode,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+            enter = fadeIn() + slideInVertically { it / 3 },
+            exit = fadeOut() + slideOutVertically { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = (contentPadding.calculateBottomPadding() - 12.dp).coerceAtLeast(16.dp)),
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
             val hasSelection = state.selectedTaskHashes.isNotEmpty()
-            Row(
+            val batchBarBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+            Box(
                 modifier = Modifier
-                    .translucentGlassPill(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = viewModel::resumeSelected,
-                    enabled = hasSelection,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("继续", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
-                }
-                TextButton(
-                    onClick = viewModel::pauseSelected,
-                    enabled = hasSelection,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("暂停", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
-                }
-                TextButton(
-                    onClick = {
-                        batchDeleteLocalFiles = false
-                        showBatchDeleteDialog = true
-                    },
-                    enabled = hasSelection,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .drawBackdrop(
+                        backdrop = tasksBackdrop,
+                        shape = { Capsule() },
+                        effects = {
+                            vibrancy()
+                            blur(14f.dp.toPx())
+                            lens(16f.dp.toPx(), 24f.dp.toPx())
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.7f) },
+                        shadow = { Shadow(alpha = 0.22f) },
+                        onDrawSurface = { drawRect(batchBarBg) },
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("删除", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                    BatchActionItem(
+                        icon = Icons.Rounded.PlayArrow,
+                        label = "继续",
+                        enabled = hasSelection,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = viewModel::resumeSelected,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BatchActionItem(
+                        icon = Icons.Rounded.Pause,
+                        label = "暂停",
+                        enabled = hasSelection,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = viewModel::pauseSelected,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BatchActionItem(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "删除",
+                        enabled = hasSelection,
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            batchDeleteLocalFiles = false
+                            showBatchDeleteDialog = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
-
-        // Non-displacing bottom floating overlay for notices or launcher errors
-        val overlayMessage = when {
-            state.streamStatus.isError -> {
-                if (state.streamStatus.statusSubtitle.isNotBlank()) {
-                    "${state.streamStatus.statusTitle}：${state.streamStatus.statusSubtitle}"
-                } else {
-                    state.streamStatus.statusTitle
-                }
-            }
-            !state.noticeBanner.isNullOrBlank() -> state.noticeBanner.orEmpty()
-            else -> null
         }
-        AnimatedVisibility(
-            visible = overlayMessage != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = contentPadding.calculateBottomPadding() - 8.dp),
-        ) {
-            overlayMessage?.let { msg ->
-                Surface(
-                    shape = CircleShape,
-                    color = if (state.streamStatus.isError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.inverseSurface
-                    },
-                    contentColor = if (state.streamStatus.isError) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.inverseOnSurface
-                    },
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (state.streamStatus.isError) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = {
-                                if (state.streamStatus.isError) {
-                                    viewModel.dismissErrorBanner()
-                                } else {
-                                    viewModel.dismissNotice()
-                                }
-                            },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "关闭提示",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     deleteCandidate?.let { candidate ->
         AlertDialog(
@@ -1746,6 +1592,7 @@ fun TasksScreen(
     }
 }
 
+
 private fun formatProgressPercent(progress: Float): String {
     val pct = (progress * 100f).coerceIn(0f, 100f)
     return when {
@@ -1814,100 +1661,26 @@ private fun SwipeableTaskItem(
     onEditCloudMirror: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val dismissState = rememberSwipeToDismissBoxState(
-        initialValue = SwipeToDismissBoxValue.Settled,
-        positionalThreshold = { totalDistance -> totalDistance * 0.35f },
+    // Left-swipe-to-delete removed: delete via card More menu or multi-select batch bar.
+    TaskCard(
+        task = task,
+        isQueued = isQueued,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        expanded = expanded,
+        isLaunchingPlay = isLaunchingPlay,
+        pendingPlayFileIndex = pendingPlayFileIndex,
+        modifier = modifier,
+        onToggleExpand = onToggleExpand,
+        onEnterSelectionMode = onEnterSelectionMode,
+        onToggleSelection = onToggleSelection,
+        onPause = onPause,
+        onResume = onResume,
+        onPlayFile = onPlayFile,
+        onCopyLink = onCopyLink,
+        onEditCloudMirror = onEditCloudMirror,
+        onRequestDelete = onRequestDelete,
     )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier.fillMaxWidth(),
-        gesturesEnabled = !isSelectionMode,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = !isSelectionMode,
-        onDismiss = { dismissValue ->
-            if (dismissValue == SwipeToDismissBoxValue.EndToStart) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onRequestDelete()
-                scope.launch { dismissState.reset() }
-            }
-        },
-        backgroundContent = {
-            val isLeftSwipe = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            val isThresholdReached = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-            val bgColor by animateColorAsState(
-                targetValue = when {
-                    !isLeftSwipe -> Color.Transparent
-                    isThresholdReached -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.errorContainer
-                },
-                label = "swipe_delete_bg",
-            )
-            val fgColor = if (isThresholdReached) {
-                MaterialTheme.colorScheme.onError
-            } else {
-                MaterialTheme.colorScheme.onErrorContainer
-            }
-            val iconScale by animateFloatAsState(
-                targetValue = if (isThresholdReached) 1.15f else 0.92f,
-                label = "swipe_delete_icon_scale",
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(MaterialTheme.shapes.large)
-                    .background(bgColor)
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (isLeftSwipe) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = if (isThresholdReached) "松手删除" else "左滑删除",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fgColor,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "删除任务",
-                            tint = fgColor,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .scale(iconScale),
-                        )
-                    }
-                }
-            }
-        },
-    ) {
-        TaskCard(
-            task = task,
-            isQueued = isQueued,
-            isSelectionMode = isSelectionMode,
-            isSelected = isSelected,
-            expanded = expanded,
-            isLaunchingPlay = isLaunchingPlay,
-            pendingPlayFileIndex = pendingPlayFileIndex,
-            onToggleExpand = onToggleExpand,
-            onEnterSelectionMode = onEnterSelectionMode,
-            onToggleSelection = onToggleSelection,
-            onPause = onPause,
-            onResume = onResume,
-            onPlayFile = onPlayFile,
-            onCopyLink = onCopyLink,
-            onEditCloudMirror = onEditCloudMirror,
-            onRequestDelete = onRequestDelete,
-        )
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -2063,51 +1836,51 @@ private fun TaskCard(
                         }
                     }
                     if (isSelectionMode) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = { onToggleSelection() },
-                            modifier = Modifier.size(30.dp),
-                        )
-                    } else {
-                        IconButton(
-                            onClick = {
-                                menuAnchor?.let { anchor ->
-                                    val menuItems = buildList {
-                                        if (task.providerType == DownloadProviderType.TORRENT) {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "绑定加速源",
-                                                    icon = Icons.Rounded.Bolt,
-                                                    onClick = onEditCloudMirror,
-                                                ),
-                                            )
-                                        }
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "复制链接",
-                                                icon = Icons.Rounded.ContentCopy,
-                                                onClick = onCopyLink,
-                                            ),
-                                        )
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "删除任务",
-                                                icon = Icons.Rounded.DeleteOutline,
-                                                isDestructive = true,
-                                                onClick = onRequestDelete,
-                                            ),
-                                        )
-                                    }
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = anchor,
-                                        alignEnd = true,
-                                        items = menuItems,
-                                    )
-                                }
-                            },
+                        Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .onGloballyPositioned { menuAnchor = it.boundsInRoot() },
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                )
+                                .border(
+                                    width = if (isSelected) 0.dp else 2.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(7.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .onGloballyPositioned { menuAnchor = it.boundsInRoot() }
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    menuAnchor?.let { anchor ->
+                                        val menuItems = buildList {
+                                            if (task.providerType == DownloadProviderType.TORRENT) {
+                                                add(LiquidMenuItem(label = "绑定加速源", icon = Icons.Rounded.Bolt, onClick = onEditCloudMirror))
+                                            }
+                                            add(LiquidMenuItem(label = "复制链接", icon = Icons.Rounded.ContentCopy, onClick = onCopyLink))
+                                            add(LiquidMenuItem(label = "删除任务", icon = Icons.Rounded.DeleteOutline, isDestructive = true, onClick = onRequestDelete))
+                                        }
+                                        liquidMenu?.show(anchorBoundsInRoot = anchor, alignEnd = true, items = menuItems)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
@@ -2600,5 +2373,34 @@ private fun SubtaskProgressRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun BatchActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fg = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    Row(
+        modifier = modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(text = label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, softWrap = false)
     }
 }

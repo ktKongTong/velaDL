@@ -6,6 +6,9 @@ import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
@@ -16,6 +19,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +59,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Anchor
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
@@ -90,15 +95,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -175,16 +180,10 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.TorrentEngineRouter
-import com.mgp.app.ui.components.AppToastController
-import com.mgp.app.ui.components.liquid.LiquidMenuItem
-import com.mgp.app.ui.components.LocalAppToastController
-import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
-import com.mgp.app.ui.components.PosterThumbnail
-import com.mgp.app.ui.components.liquid.translucentGlassPill
 import com.mgp.app.ui.screens.search.DetailStatPill
 import com.mgp.app.ui.screens.search.PluginDetailSheetContent
 import com.mgp.app.ui.screens.search.PluginDetailUiState
-import com.mgp.app.ui.screens.search.PluginFilterSheetContent
+import com.mgp.app.ui.screens.search.buildPluginFilterMenuItems
 import com.mgp.app.ui.screens.search.PluginResultCard
 import com.mgp.app.ui.screens.search.formatPublishedDateTime
 import com.mgp.app.ui.screens.search.mediaSourceLabel
@@ -206,6 +205,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
+import com.mgp.app.ui.components.liquid.LiquidButton
+import com.mgp.app.ui.components.liquid.LiquidMenuController
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
+import com.mgp.app.ui.components.liquid.LiquidSearchBarSurface
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.ui.components.AppBottomSheet
+import com.mgp.app.ui.components.AppSheetVariant
+import com.mgp.app.ui.components.AppToastController
+import com.mgp.app.ui.components.EmptyIllustrationKind
+import com.mgp.app.ui.components.LocalAppToastController
+import com.mgp.app.ui.components.PluginSourceIcon
+import com.mgp.app.ui.components.PosterThumbnail
+import com.mgp.app.ui.components.PrismEmptyState
 
 enum class SearchSortOrder(val label: String) {
     DEFAULT("综合"),
@@ -268,6 +280,7 @@ class SearchViewModel(
     private val parsedTitlesFlow = MutableStateFlow<Map<String, ParsedReleaseTitle>>(emptyMap())
     private val resolvedMediaFlow = MutableStateFlow<Map<String, MediaInfo>>(emptyMap())
     private val pluginFilterFlow = MutableStateFlow(PluginFilterState())
+    val pluginFilterStateFlow: StateFlow<PluginFilterState> = pluginFilterFlow
     private val pluginDetailFlow = MutableStateFlow(PluginDetailUiState())
     private var pluginDetailJob: Job? = null
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
@@ -636,9 +649,6 @@ class SearchViewModel(
             currentEnrichOrigin = targetSources.firstOrNull {
                 pluginRegistry.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
             }?.baseUrl
-            if (!fromPullToRefresh) {
-                pluginFilterFlow.value = PluginFilterState()
-            }
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)
             val outcome = searchRepository.searchPage(query, targetSources, cursors = emptyMap())
@@ -846,7 +856,6 @@ fun SearchScreen(
 
     var isSearchFocused by remember { mutableStateOf(false) }
     var detailResult by remember { mutableStateOf<MagnetResult?>(null) }
-    var showPluginFilterSheet by remember { mutableStateOf(false) }
 
     fun triggerSearch(text: String) {
         keyboard?.hide()
@@ -1032,13 +1041,28 @@ fun SearchScreen(
     ) {
         val canPullRefresh = (state.hasSearched || state.lastQuery.isNotBlank()) &&
             !(state.isSearching && !state.isRefreshing && state.results.isEmpty())
+        val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = viewModel::refreshSearch,
+            state = pullRefreshState,
             enabled = canPullRefresh,
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(resultsBackdrop),
+            indicator = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = floatingHeaderTopPadding),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullRefreshState,
+                        isRefreshing = state.isRefreshing,
+                    )
+                }
+            },
         ) {
             when {
                 state.isSearching && !state.isRefreshing && state.results.isEmpty() -> {
@@ -1069,11 +1093,11 @@ fun SearchScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .nestedScroll(dismissKeyboardOnScroll),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
                         contentPadding = PaddingValues(
                             start = 20.dp,
                             end = 20.dp,
-                            top = floatingHeaderTopPadding,
+                            top = floatingHeaderTopPadding + 8.dp,
                             bottom = contentPadding.calculateBottomPadding(),
                         ),
                     ) {
@@ -1106,7 +1130,7 @@ fun SearchScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .clickable(onClick = viewModel::clearHistory)
+                                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = viewModel::clearHistory)
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
@@ -1147,56 +1171,34 @@ fun SearchScreen(
                             }
                         }
 
-                        if (state.results.isNotEmpty()) {
-                            item(key = "result_summary_strip") {
-                                ResultSummaryStrip(
-                                    resultCount = sortedResults.size,
-                                    totalCount = state.results.size,
-                                    isFiltered = activePluginManifest != null && state.pluginFilterState.hasActiveFilter,
-                                )
-                            }
-                        }
-
                         if (sortedResults.isEmpty()) {
                             item(key = "empty_state") {
                                 val hasSourceErrors = state.hasSearched && state.sourceErrors.isNotEmpty()
-                                Card(
-                                    shape = MaterialTheme.shapes.large,
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(440.dp),
                                 ) {
-                                    Column(modifier = Modifier.padding(20.dp)) {
-                                        Text(
-                                            text = if (state.hasSearched) "未找到匹配资源" else "准备就绪",
-                                            style = MaterialTheme.typography.titleMedium,
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = if (hasSourceErrors) {
-                                                "部分数据源请求失败（${state.sourceErrors.joinToString("；")}），可调整镜像域名或切换启用状态。"
-                                            } else if (state.hasSearched) {
-                                                "可尝试更换关键词，或点击右下角 + 直接粘贴磁力链接。"
-                                            } else {
-                                                "输入关键词搜索当前数据源，或点击右下角 + 添加磁力链接 / 导入 .torrent 文件。"
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        if (hasSourceErrors) {
-                                            Spacer(modifier = Modifier.height(12.dp))
-                                            FilledTonalButton(
-                                                onClick = onNavigateToSettings,
-                                                shape = CircleShape,
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("前往设置搜索源", maxLines = 1, softWrap = false)
+                                    PrismEmptyState(
+                                        kind = if (state.hasSearched) EmptyIllustrationKind.SearchNone else EmptyIllustrationKind.SearchReady,
+                                        label = when {
+                                            hasSourceErrors -> "搜索源连接异常"
+                                            state.hasSearched -> "未找到相关资源"
+                                            else -> "开始搜索"
+                                        },
+                                        action = if (hasSourceErrors) {
+                                            {
+                                                FilledTonalButton(
+                                                    onClick = onNavigateToSettings,
+                                                    shape = CircleShape,
+                                                ) {
+                                                    Text("检查搜索源设置", maxLines = 1, softWrap = false)
+                                                }
                                             }
-                                        }
-                                    }
+                                        } else {
+                                            null
+                                        },
+                                    )
                                 }
                             }
                         } else {
@@ -1360,39 +1362,28 @@ fun SearchScreen(
         )
 
         // Floating Liquid Glass search bar + filter icons capsule refracting scrolling results underneath
-        val searchBarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .drawBackdrop(
-                        backdrop = resultsBackdrop,
-                        shape = { Capsule() },
-                        effects = {
-                            vibrancy()
-                            blur(10f.dp.toPx())
-                            lens(14f.dp.toPx(), 20f.dp.toPx())
-                        },
-                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                        shadow = { Shadow(alpha = 0.18f) },
-                        onDrawSurface = { drawRect(searchBarContainerColor) },
-                    )
-                    .clip(Capsule()),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(modifier = Modifier.weight(1f)) {
+            LiquidSearchBarSurface(
+                backdrop = resultsBackdrop,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxHeight()
                         .onGloballyPositioned { searchSourceAnchor = it.boundsInRoot() }
-                        .clickable(enabled = enabledSources.isNotEmpty()) {
+                        .clickable(
+                            enabled = enabledSources.isNotEmpty(),
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
                             keyboard?.hide()
                             focusManager.clearFocus()
                             searchSourceAnchor?.let { anchor ->
@@ -1400,9 +1391,21 @@ fun SearchScreen(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = false,
                                     items = enabledSources.map { source ->
+                                        val loadedPlugin = viewModel.pluginRegistry.get(source.id)
                                         LiquidMenuItem(
                                             label = source.name,
-                                            icon = searchSourceIcon(source, viewModel.pluginRegistry),
+                                            icon = if (loadedPlugin?.iconFile != null) null else searchSourceIcon(source, viewModel.pluginRegistry),
+                                            leadingContent = if (loadedPlugin?.iconFile != null) {
+                                                {
+                                                    com.mgp.app.ui.components.PluginSourceIcon(
+                                                        plugin = loadedPlugin,
+                                                        modifier = Modifier.size(18.dp),
+                                                        contentDescription = null,
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                             selected = state.selectedSearchSourceId == source.id,
                                             onClick = { viewModel.setSearchSource(source.id) },
                                         )
@@ -1414,16 +1417,27 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = searchSourceIcon(activeSearchSource, viewModel.pluginRegistry),
-                        contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
-                        tint = if (activeSearchSource != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp),
-                    )
+                    val activeLoadedPlugin = remember(activeSearchSource, viewModel.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle().value) {
+                        activeSearchSource?.let { viewModel.pluginRegistry.get(it.id) }
+                    }
+                    if (activeLoadedPlugin?.iconFile != null) {
+                        com.mgp.app.ui.components.PluginSourceIcon(
+                            plugin = activeLoadedPlugin,
+                            contentDescription = "搜索源：${activeSearchSource?.name}",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = searchSourceIcon(activeSearchSource, viewModel.pluginRegistry),
+                            contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
+                            tint = if (activeSearchSource != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
@@ -1481,33 +1495,44 @@ fun SearchScreen(
                         )
                         .onFocusChanged { isSearchFocused = it.isFocused },
                 )
-                if (state.isSearching) {
-                    IconButton(
-                        onClick = viewModel::cancelSearchIfRunning,
+                // Keyword search shows a cancellable loading button; pull-to-refresh uses only the pull indicator below the bar.
+                if (state.isSearching && !state.isRefreshing) {
+                    Box(
                         modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(36.dp),
+                            .padding(end = 4.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = viewModel::cancelSearchIfRunning,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = "停止搜索",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "停止搜索",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                        )
                     }
                 } else if (viewModel.queryState.text.isNotEmpty()) {
-                    IconButton(
-                        onClick = { viewModel.queryState.clearText() },
+                    Box(
                         modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(36.dp),
+                            .padding(end = 4.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { viewModel.queryState.clearText() },
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Clear,
@@ -1516,35 +1541,40 @@ fun SearchScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
             }
+            }
+
+            val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
+            val activeFilterCount = if (hasPluginFilters) state.pluginFilterState.activeCount else 0
+            val showToolbarButtons = activePluginManifest != null || state.results.isNotEmpty()
+            var filterAnchor by remember { mutableStateOf<Rect?>(null) }
+            val liveFilterState by viewModel.pluginFilterStateFlow.collectAsStateWithLifecycle()
 
             AnimatedVisibility(
-                visible = state.results.isNotEmpty(),
-                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End, clip = false),
-                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End, clip = false),
+                visible = showToolbarButtons,
+                enter = fadeIn(animationSpec = tween(200)) +
+                    expandHorizontally(
+                        expandFrom = Alignment.End,
+                        clip = false,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                    ),
+                exit = fadeOut(animationSpec = tween(150)) +
+                    shrinkHorizontally(
+                        shrinkTowards = Alignment.End,
+                        clip = false,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                    ),
             ) {
                 Row(
-                    modifier = Modifier
-                        .padding(start = 10.dp)
-                        .height(48.dp)
-                        .drawBackdrop(
-                            backdrop = resultsBackdrop,
-                            shape = { Capsule() },
-                            effects = {
-                                vibrancy()
-                                blur(10f.dp.toPx())
-                                lens(14f.dp.toPx(), 20f.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                            shadow = { Shadow(alpha = 0.18f) },
-                            onDrawSurface = { drawRect(searchBarContainerColor) },
-                        )
-                        .clip(Capsule())
-                        .padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(start = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
+                    LiquidButton(
+                        backdrop = resultsBackdrop,
+                        contentDescription = "排序：${state.sortOrder.label}",
                         onClick = {
                             keyboard?.hide()
                             focusManager.clearFocus()
@@ -1562,67 +1592,125 @@ fun SearchScreen(
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "排序：${state.sortOrder.label}",
-                            tint = if (state.sortOrder != SearchSortOrder.DEFAULT) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = null,
+                                tint = if (state.sortOrder != SearchSortOrder.DEFAULT) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
 
-                    val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
-                    val activeFilterCount = if (hasPluginFilters) state.pluginFilterState.activeCount else 0
-                    if (hasPluginFilters) {
-                        val isFilterActive = activeFilterCount > 0
-                        IconButton(
-                            onClick = {
-                                keyboard?.hide()
-                                focusManager.clearFocus()
-                                showPluginFilterSheet = true
-                            },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FilterAlt,
-                                    contentDescription = "筛选 ${activePluginManifest.name}",
-                                    tint = if (isFilterActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
+                    AnimatedVisibility(
+                        visible = hasPluginFilters,
+                        enter = fadeIn(animationSpec = tween(220)) +
+                            scaleIn(
+                                initialScale = 0.86f,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                            ) +
+                            expandHorizontally(
+                                expandFrom = Alignment.End,
+                                clip = false,
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
+                            ),
+                        exit = fadeOut(animationSpec = tween(150)) +
+                            scaleOut(
+                                targetScale = 0.86f,
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
+                            ) +
+                            shrinkHorizontally(
+                                shrinkTowards = Alignment.End,
+                                clip = false,
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
+                            ),
+                    ) {
+                        val filterManifest = activePluginManifest ?: return@AnimatedVisibility
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                                LiquidButton(
+                                    backdrop = resultsBackdrop,
+                                    contentDescription = "筛选 ${filterManifest.name}",
+                                    onClick = {
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
+                                        filterAnchor?.let { anchor ->
+                                            fun buildItems(filterState: PluginFilterState): List<LiquidMenuItem> {
+                                                val base = buildPluginFilterMenuItems(
+                                                    manifest = filterManifest,
+                                                    allPluginItems = activePluginItems,
+                                                    filterStateProvider = { filterState },
+                                                    onSelectSingle = viewModel::setPluginSingleFilter,
+                                                    onToggleMulti = viewModel::togglePluginMultiFilter,
+                                                    onToggleSwitch = viewModel::togglePluginSwitchFilter,
+                                                )
+                                                if (!filterState.hasActiveFilter) return base
+                                                return base + LiquidMenuItem(
+                                                    label = "重置筛选",
+                                                    icon = Icons.Rounded.RestartAlt,
+                                                    dividerBefore = true,
+                                                    onClick = viewModel::clearPluginFilters,
+                                                )
+                                            }
+                                            liquidMenu?.show(
+                                                anchorBoundsInRoot = anchor,
+                                                alignEnd = true,
+                                                items = buildItems(liveFilterState),
+                                                itemsProvider = { buildItems(liveFilterState) },
+                                            )
+                                        }
                                     },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                if (activeFilterCount > 0) {
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 5.dp, y = (-4).dp)
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
+                                            .fillMaxSize()
+                                            .onGloballyPositioned { filterAnchor = it.boundsInRoot() },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = activeFilterCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                lineHeight = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = "tnum",
-                                            ),
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            maxLines = 1,
-                                            softWrap = false,
+                                        Icon(
+                                            imageVector = Icons.Rounded.FilterAlt,
+                                            contentDescription = null,
+                                            tint = if (activeFilterCount > 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.size(20.dp),
                                         )
+                                        if (activeFilterCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 7.dp, end = 7.dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = activeFilterCount.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 9.sp,
+                                                        lineHeight = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = "tnum",
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1630,7 +1718,6 @@ fun SearchScreen(
                     }
                 }
             }
-        }
 
         // Floating Liquid Glass recent-search panel sitting on the same layer as the search bar
         AnimatedVisibility(
@@ -1685,7 +1772,7 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable {
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                                 viewModel.clearHistory()
                             }
                             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1736,11 +1823,17 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(
-                                onClick = {
-                                    viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
-                                },
-                                modifier = Modifier.size(36.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.NorthWest,
@@ -1756,48 +1849,19 @@ fun SearchScreen(
         }
     }
 
-    val filterManifest = activePluginManifest
-    if (showPluginFilterSheet && filterManifest != null && filterManifest.filters.isNotEmpty()) {
-        val filterSheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        )
-        ModalBottomSheet(
-            onDismissRequest = { showPluginFilterSheet = false },
-            sheetState = filterSheetState,
-        ) {
-            PluginFilterSheetContent(
-                manifest = filterManifest,
-                allPluginItems = activePluginItems,
-                resultCount = sortedResults.size,
-                filterState = state.pluginFilterState,
-                onSelectSingle = viewModel::setPluginSingleFilter,
-                onToggleMulti = viewModel::togglePluginMultiFilter,
-                onToggleSwitch = viewModel::togglePluginSwitchFilter,
-                onClearAll = viewModel::clearPluginFilters,
-                onDismiss = { showPluginFilterSheet = false },
-            )
-        }
-    }
-
     detailResult?.let { item ->
         val itemSource = state.sources.firstOrNull { it.name == item.sourceName }
         val itemManifest = itemSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
         val itemPluginData = item.pluginItem
         if (itemPluginData != null && itemManifest?.capabilities?.detail == true) {
-            val sheetState = rememberBottomSheetState(
-                initialValue = SheetValue.Hidden,
-                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-            )
             val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ModalBottomSheet(
+            AppBottomSheet(
                 onDismissRequest = {
                     detailResult = null
                     viewModel.clearPluginDetail()
                 },
-                sheetState = sheetState,
+                variant = AppSheetVariant.ImmersiveDetail,
                 containerColor = sheetContainerColor,
-                dragHandle = null,
             ) {
                 PluginDetailSheetContent(
                     item = itemPluginData,
@@ -1830,10 +1894,6 @@ fun SearchScreen(
             return@let
         }
 
-        val sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        )
         val isAdded = isResultInTasks(item)
         val isEnqueuing = item.id in state.enqueuingResultIds
         val shareableLink = item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
@@ -1842,11 +1902,10 @@ fun SearchScreen(
         val hasBackdropCover = !detailMedia?.coverUrl.isNullOrBlank()
         val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
 
-        ModalBottomSheet(
+        AppBottomSheet(
             onDismissRequest = { detailResult = null },
-            sheetState = sheetState,
+            variant = AppSheetVariant.ImmersiveDetail,
             containerColor = sheetContainerColor,
-            dragHandle = null,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (hasBackdropCover) {
@@ -1868,10 +1927,11 @@ fun SearchScreen(
                             .align(Alignment.TopCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    0f to sheetContainerColor.copy(alpha = 0.28f),
-                                    0.42f to sheetContainerColor.copy(alpha = 0.68f),
-                                    0.78f to sheetContainerColor.copy(alpha = 0.94f),
-                                    1f to sheetContainerColor,
+                                    0.0f to sheetContainerColor.copy(alpha = 0.18f),
+                                    0.28f to sheetContainerColor.copy(alpha = 0.32f),
+                                    0.55f to sheetContainerColor.copy(alpha = 0.78f),
+                                    0.78f to sheetContainerColor.copy(alpha = 0.95f),
+                                    1.0f to sheetContainerColor,
                                 ),
                             ),
                     )
@@ -1883,27 +1943,7 @@ fun SearchScreen(
                         .padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Drag handle overlaid cleanly on top of the backdrop
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp, bottom = if (hasBackdropCover) 28.dp else 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(34.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (hasBackdropCover) {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                    },
-                                ),
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(if (hasBackdropCover) 40.dp else 22.dp))
 
                     Column(
                         modifier = Modifier
@@ -2012,7 +2052,7 @@ fun SearchScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { copyResultLink(item) },
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { copyResultLink(item) },
                             ) {
                                 Text(
                                     text = shareableLink,
@@ -2088,32 +2128,6 @@ fun SearchScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ResultSummaryStrip(
-    resultCount: Int,
-    totalCount: Int,
-    isFiltered: Boolean,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = if (isFiltered) {
-                "$resultCount / $totalCount 条结果"
-            } else {
-                "$resultCount 条结果"
-            },
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 

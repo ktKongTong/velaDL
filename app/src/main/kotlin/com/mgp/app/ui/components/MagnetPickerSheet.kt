@@ -32,20 +32,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +93,6 @@ private fun isStillTypingSupportedPrefix(trimmed: String): Boolean =
         "http://".startsWith(trimmed, ignoreCase = true) ||
         "https://".startsWith(trimmed, ignoreCase = true)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MagnetPickerSheet(
     state: MagnetSheetState,
@@ -113,22 +108,23 @@ fun MagnetPickerSheet(
 ) {
     if (state is MagnetSheetState.Hidden) return
 
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
+    val sheetTitle = when (state) {
+        MagnetSheetState.Hidden -> ""
+        is MagnetSheetState.InputMagnet -> "添加下载链接"
+        is MagnetSheetState.Loading -> if (state.isTorrentFile) "解析种子文件" else "解析磁力元数据"
+        is MagnetSheetState.Error -> "解析未完成"
+        is MagnetSheetState.Ready -> "选择要下载的文件"
+    }
 
-    ModalBottomSheet(
+    AppBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        title = sheetTitle,
+        contentScrollable = state !is MagnetSheetState.Ready,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp),
         ) {
             when (state) {
                 is MagnetSheetState.InputMagnet -> {
@@ -150,11 +146,6 @@ fun MagnetPickerSheet(
                         else if (isMagnet) onParseMagnet(trimmed)
                     }
 
-                    Text(
-                        text = "添加下载链接",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "支持 magnet:? 磁力链接、HTTPS/HTTP 直链，或导入本地 .torrent 文件。",
                         style = MaterialTheme.typography.bodyMedium,
@@ -233,11 +224,6 @@ fun MagnetPickerSheet(
                 }
 
                 is MagnetSheetState.Loading -> {
-                    Text(
-                        text = if (state.isTorrentFile) "正在解析种子文件" else "正在解析磁力元数据",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -276,11 +262,6 @@ fun MagnetPickerSheet(
                 }
 
                 is MagnetSheetState.Error -> {
-                    Text(
-                        text = "解析未完成",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium,
@@ -328,11 +309,6 @@ fun MagnetPickerSheet(
                     val allDisplayedSelected = displayedFiles.isNotEmpty() &&
                         displayedFiles.all { it.index in state.selectedIndices }
 
-                    Text(
-                        text = "解析种子内容",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = state.metadata.title,
                         style = MaterialTheme.typography.titleMedium,

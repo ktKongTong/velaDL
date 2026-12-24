@@ -1,5 +1,6 @@
 package com.mgp.app.ui.screens.search
 
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,7 +68,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,8 +105,9 @@ import com.mgp.app.domain.plugin.PluginResourceItem
 import com.mgp.app.domain.plugin.PluginSearchItem
 import com.mgp.app.domain.plugin.PluginUiAction
 import com.mgp.app.domain.plugin.buildDynamicFilterOptions
-import com.mgp.app.ui.components.PosterThumbnail
 import java.util.Locale
+import com.mgp.app.ui.components.liquid.LiquidMenuItem
+import com.mgp.app.ui.components.PosterThumbnail
 
 data class PluginDetailUiState(
     val isLoading: Boolean = false,
@@ -159,15 +160,14 @@ fun PluginResultCard(
     val posterHeight = if (clampedAspect > 1.0f) 116.dp else 152.dp
     val posterWidth = (posterHeight.value * clampedAspect).coerceIn(84f, 160f).dp
 
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
+    // Borderless, cardless layout: items are separated purely by vertical whitespace,
+    // with a four-sided rounded poster on the left when available.
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
             .combinedClickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
                 onClick = onCardClick,
                 onLongClick = onLongClick,
             ),
@@ -181,11 +181,13 @@ fun PluginResultCard(
                 PosterThumbnail(
                     coverUrl = coverUrl,
                     contentDescription = eyebrow ?: card.title,
-                    shape = RectangleShape,
+                    shape = RoundedCornerShape(14.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier
                         .width(posterWidth)
-                        .fillMaxHeight(),
+                        .height(posterHeight),
                 )
+                Spacer(modifier = Modifier.width(14.dp))
                 PluginResultCardBody(
                     card = card,
                     eyebrow = eyebrow,
@@ -197,7 +199,7 @@ fun PluginResultCard(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(vertical = 2.dp),
                 )
             }
         } else {
@@ -211,7 +213,7 @@ fun PluginResultCard(
                 fillHeight = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(vertical = 2.dp),
             )
         }
     }
@@ -481,294 +483,6 @@ private fun PluginMetaBadge(item: PluginMetaItem) {
 }
 
 @Composable
-fun PluginFilterSheetContent(
-    manifest: PluginManifest,
-    allPluginItems: List<PluginSearchItem>,
-    resultCount: Int,
-    filterState: PluginFilterState,
-    onSelectSingle: (String, String?) -> Unit,
-    onToggleMulti: (String, String) -> Unit,
-    onToggleSwitch: (String) -> Unit,
-    onClearAll: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var pickingSpec by remember { mutableStateOf<PluginFilterFieldSpec?>(null) }
-    val activePick = pickingSpec
-    if (activePick != null) {
-        val dynamicOptions = remember(allPluginItems, activePick) {
-            if (activePick.dynamicOptions) {
-                buildDynamicFilterOptions(allPluginItems, activePick)
-            } else {
-                activePick.options.map { PluginDynamicOption(it.value, it.label, count = -1) }
-            }
-        }
-        val selected = filterState.singleValues[activePick.id]
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = { pickingSpec = null },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "选择${activePick.label}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                PluginSelectableRow(
-                    title = activePick.allLabel,
-                    trailingCount = null,
-                    selected = selected == null,
-                    onClick = {
-                        onSelectSingle(activePick.id, null)
-                        pickingSpec = null
-                    },
-                )
-                dynamicOptions.forEach { opt ->
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                    PluginSelectableRow(
-                        title = opt.label,
-                        trailingCount = opt.count.takeIf { it >= 0 },
-                        selected = selected == opt.value,
-                        onClick = {
-                            onSelectSingle(activePick.id, opt.value)
-                            pickingSpec = null
-                        },
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    val segmentedSpecs = manifest.filters.filter {
-        it.type == "segmented_single" || it.type == "segmented_multi"
-    }
-    val rowSpecs = manifest.filters.filter {
-        it.type == "drill_in_single" || it.type == "switch"
-    }
-    val anyActive = filterState.hasActiveFilter
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "筛选 ${manifest.name}",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (anyActive) {
-                TextButton(
-                    onClick = onClearAll,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                ) {
-                    Text("重置")
-                }
-            }
-        }
-
-        segmentedSpecs.forEach { spec ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val multiSelected = filterState.multiValues[spec.id].orEmpty()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = spec.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (spec.type == "segmented_multi" && multiSelected.size > 1) {
-                        Text(
-                            text = if (spec.matchMode == "any") "任一包含" else "同时包含",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    spec.options.forEach { option ->
-                        val selected = if (spec.type == "segmented_single") {
-                            filterState.singleValues[spec.id] == option.value
-                        } else {
-                            option.value in multiSelected
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                )
-                                .clickable {
-                                    if (spec.type == "segmented_single") {
-                                        onSelectSingle(spec.id, if (selected) null else option.value)
-                                    } else {
-                                        onToggleMulti(spec.id, option.value)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (rowSpecs.isNotEmpty()) {
-            val visibleRowSpecs = rowSpecs.filter { spec ->
-                if (spec.type == "drill_in_single" && spec.dynamicOptions) {
-                    buildDynamicFilterOptions(allPluginItems, spec).isNotEmpty() ||
-                        filterState.singleValues[spec.id] != null
-                } else {
-                    true
-                }
-            }
-            if (visibleRowSpecs.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        visibleRowSpecs.forEachIndexed { idx, spec ->
-                            if (idx > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                )
-                            }
-                            if (spec.type == "drill_in_single") {
-                                val currentVal = filterState.singleValues[spec.id]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { pickingSpec = spec }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = spec.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(start = 12.dp),
-                                    ) {
-                                        Text(
-                                            text = currentVal ?: "全部",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (currentVal != null) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                val checked = spec.id in filterState.toggleValues
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onToggleSwitch(spec.id) }
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = spec.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Switch(
-                                        checked = checked,
-                                        onCheckedChange = { onToggleSwitch(spec.id) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = onDismiss,
-            shape = CircleShape,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("显示 $resultCount 条结果", maxLines = 1, softWrap = false)
-        }
-    }
-}
-
-@Composable
 private fun PluginSelectableRow(
     title: String,
     trailingCount: Int?,
@@ -866,10 +580,11 @@ fun PluginDetailSheetContent(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            0f to sheetContainerColor.copy(alpha = 0.25f),
-                            0.42f to sheetContainerColor.copy(alpha = 0.68f),
-                            0.78f to sheetContainerColor.copy(alpha = 0.94f),
-                            1f to sheetContainerColor,
+                            0.0f to sheetContainerColor.copy(alpha = 0.18f),
+                            0.28f to sheetContainerColor.copy(alpha = 0.32f),
+                            0.55f to sheetContainerColor.copy(alpha = 0.78f),
+                            0.78f to sheetContainerColor.copy(alpha = 0.95f),
+                            1.0f to sheetContainerColor,
                         ),
                     ),
             )
@@ -880,26 +595,7 @@ fun PluginDetailSheetContent(
                 .fillMaxWidth()
                 .padding(bottom = 24.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = if (hasCover) 36.dp else 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(34.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (hasCover) {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                        ),
-                )
-            }
+            Spacer(modifier = Modifier.height(if (hasCover) 38.dp else 24.dp))
 
             Column(
                 modifier = Modifier
@@ -1333,6 +1029,90 @@ private fun PluginGalleryViewerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+
+/**
+ * Maps plugin filter specs to multi-level Liquid Glass menu items (FLClash style):
+ * - single-choice fields become drill-in sub menus (selecting a leaf closes the menu);
+ * - multi-choice fields become drill-in sub menus with `keepsOpen` checkmark rows;
+ * - switch fields become top-level `keepsOpen` checkmark rows.
+ */
+fun buildPluginFilterMenuItems(
+    manifest: PluginManifest,
+    allPluginItems: List<PluginSearchItem>,
+    filterStateProvider: () -> PluginFilterState,
+    onSelectSingle: (String, String?) -> Unit,
+    onToggleMulti: (String, String) -> Unit,
+    onToggleSwitch: (String) -> Unit,
+): List<LiquidMenuItem> = manifest.filters.map { spec ->
+    val options: List<Pair<String, Pair<String, Int>>> = when {
+        spec.type == "switch" -> emptyList()
+        spec.dynamicOptions -> buildDynamicFilterOptions(allPluginItems, spec).map { opt ->
+            opt.value to (opt.label to opt.count)
+        }
+        else -> spec.options.map { opt ->
+            opt.value to (opt.label to -1)
+        }
+    }
+
+    when (spec.type) {
+        "switch" -> {
+            LiquidMenuItem(
+                label = spec.label,
+                selectedProvider = { spec.id in filterStateProvider().toggleValues },
+                keepsOpen = true,
+                onClick = { onToggleSwitch(spec.id) },
+            )
+        }
+        "segmented_multi" -> {
+            val visibleOptions = if (spec.dynamicOptions && options.isEmpty()) {
+                listOf("__none__" to ("暂无选项" to -1))
+            } else {
+                options
+            }
+            LiquidMenuItem(
+                label = spec.label,
+                subItems = visibleOptions.map { (value, labelCount) ->
+                    val (label, count) = labelCount
+                    val isPlaceholder = value == "__none__"
+                    LiquidMenuItem(
+                        label = if (count >= 0) "$label ($count)" else label,
+                        enabled = !isPlaceholder,
+                        keepsOpen = !isPlaceholder,
+                        selectedProvider = if (isPlaceholder) null else ({ value in filterStateProvider().multiValues[spec.id].orEmpty() }),
+                        onClick = { onToggleMulti(spec.id, value) },
+                    )
+                },
+            )
+        }
+        else -> {
+            // segmented_single, drill_in_single
+            val subItems = buildList {
+                add(
+                    LiquidMenuItem(
+                        label = spec.allLabel,
+                        selectedProvider = { filterStateProvider().singleValues[spec.id] == null },
+                        onClick = { onSelectSingle(spec.id, null) },
+                    ),
+                )
+                options.forEach { (value, labelCount) ->
+                    val (label, count) = labelCount
+                    add(
+                        LiquidMenuItem(
+                            label = if (count >= 0) "$label ($count)" else label,
+                            selectedProvider = { filterStateProvider().singleValues[spec.id] == value },
+                            onClick = { onSelectSingle(spec.id, value) },
+                        ),
+                    )
+                }
+            }
+            LiquidMenuItem(
+                label = spec.label,
+                subItems = subItems,
+            )
         }
     }
 }
