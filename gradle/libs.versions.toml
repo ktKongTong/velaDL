@@ -21,6 +21,7 @@ ktor = "3.6.3"
 libtorrent4j = "2.1.0-39"
 backdrop = "2.0.2"
 kyantShapes = "1.2.1"
+materialColorUtilities = "6.1.0"
 quickjsKt = "1.1.4"
 junit = "4.13.2"
 
@@ -73,6 +74,7 @@ libtorrent4j-android-x86 = { group = "org.libtorrent4j", name = "libtorrent4j-an
 kyant-backdrop = { group = "io.github.kyant0", name = "backdrop", version.ref = "backdrop" }
 kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt", version.ref = "quickjsKt" }
+material-color-utilities = { group = "com.materialkolor", name = "material-color-utilities", version.ref = "materialColorUtilities" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

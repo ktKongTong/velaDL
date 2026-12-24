@@ -116,6 +116,7 @@ dependencies {
     implementation(libs.libtorrent4j.android.arm64)
 
     implementation(libs.kyant.backdrop)
+    implementation(libs.material.color.utilities)
     implementation(libs.kyant.shapes)
     implementation(libs.quickjs.kt)
 

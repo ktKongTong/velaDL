@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +40,7 @@ enum class MgpThemePreset(
     val swatchColor: Color,
 ) {
     DYNAMIC("dynamic", "默认", Color(0xFF4F82A6)),
+    BACKGROUND("background", "跟随背景", Color(0xFF4F82A6)),
     OCEAN("ocean", "海蓝", Color(0xFF18638A)),
     INDIGO("indigo", "靛蓝", Color(0xFF4355B9)),
     FOREST("forest", "森绿", Color(0xFF2E6A4E)),
@@ -85,6 +87,9 @@ object ThemePresetStore {
     private val _backgroundDim = MutableStateFlow(DEFAULT_BG_DIM)
     val backgroundDim: StateFlow<Float> = _backgroundDim.asStateFlow()
 
+    private val _backgroundSeedColor = MutableStateFlow<Color?>(null)
+    val backgroundSeedColor: StateFlow<Color?> = _backgroundSeedColor.asStateFlow()
+
     @Volatile
     private var initialized = false
 
@@ -96,7 +101,9 @@ object ThemePresetStore {
             _preset.value = MgpThemePreset.fromId(prefs.getString(KEY_PRESET, null))
             _darkMode.value = MgpDarkMode.fromId(prefs.getString(KEY_DARK_MODE, null))
             val savedPath = prefs.getString(KEY_BG_PATH, null)
-            _customBackgroundPath.value = savedPath?.takeIf { File(it).exists() }
+            val validBgPath = savedPath?.takeIf { File(it).exists() }
+            _customBackgroundPath.value = validBgPath
+            _backgroundSeedColor.value = validBgPath?.let { extractDominantSeedColor(it) }
             _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
             initialized = true
         }
@@ -104,6 +111,11 @@ object ThemePresetStore {
 
     fun select(context: Context, next: MgpThemePreset) {
         ensureLoaded(context)
+        if (next == MgpThemePreset.BACKGROUND && _customBackgroundPath.value == null) return
+        if (next == MgpThemePreset.BACKGROUND) {
+            val path = _customBackgroundPath.value
+            if (path != null) _backgroundSeedColor.value = extractDominantSeedColor(path)
+        }
         _preset.value = next
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -140,6 +152,7 @@ object ThemePresetStore {
         }
         val oldPath = _customBackgroundPath.value
         _customBackgroundPath.value = destFile.absolutePath
+        _backgroundSeedColor.value = extractDominantSeedColor(destFile.absolutePath)
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_BG_PATH, destFile.absolutePath)
@@ -155,6 +168,14 @@ object ThemePresetStore {
         val appCtx = context.applicationContext
         val oldPath = _customBackgroundPath.value
         _customBackgroundPath.value = null
+        _backgroundSeedColor.value = null
+        if (_preset.value == MgpThemePreset.BACKGROUND) {
+            _preset.value = MgpThemePreset.DYNAMIC
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PRESET, MgpThemePreset.DYNAMIC.id)
+                .apply()
+        }
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_BG_PATH)
@@ -272,8 +293,49 @@ val MgpTypography = Typography(
     ),
 )
 
+/**
+ * Extracts a representative seed color from a background image file using Material's CIE/quantizer
+ * (`QuantizerCelebi`) and picks the highest-ranked colorful pixel cluster (preferring moderate chroma
+ * and mid-tone over near-black or near-white pixels).
+ */
+private fun extractDominantSeedColor(filePath: String): Color? = runCatching {
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+    val bmp = android.graphics.BitmapFactory.decodeFile(filePath, opts) ?: return null
+    val w = bmp.width.coerceAtMost(128)
+    val h = bmp.height.coerceAtMost(128)
+    val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+    val pixels = IntArray(w * h)
+    scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+    bmp.recycle()
+    scaled.recycle()
+    pickSeedColorFromPixels(pixels)
+}.getOrNull()
+
+internal fun pickSeedColorFromPixels(pixels: IntArray): Color? {
+    if (pixels.isEmpty()) return null
+    val result = com.materialkolor.quantize.QuantizerCelebi.quantize(pixels, 8)
+    if (result.isEmpty()) return null
+    val total = result.values.sum().coerceAtLeast(1).toDouble()
+    val ranked = result.entries.sortedByDescending { entry ->
+        val hct = com.materialkolor.hct.Hct.fromInt(entry.key)
+        val pop = entry.value / total
+        // Weight frequency plus prefer colors that have perceptual chroma and readable mid-tone
+        val chromaWeight = when {
+            hct.chroma < 8.0 -> 0.15
+            else -> (hct.chroma / 48.0).coerceAtMost(1.2)
+        }
+        val toneWeight = when {
+            hct.tone in 30.0..75.0 -> 1.0
+            else -> 0.45
+        }
+        pop * chromaWeight * toneWeight
+    }
+    val chosen = ranked.firstOrNull()?.key ?: result.keys.first()
+    return Color(chosen)
+}
+
 private fun presetDarkColorScheme(preset: MgpThemePreset): ColorScheme = when (preset) {
-    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN -> FallbackDarkColorScheme
+    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN, MgpThemePreset.BACKGROUND -> FallbackDarkColorScheme
     MgpThemePreset.INDIGO -> FallbackDarkColorScheme.copy(
         primary = Color(0xFFB4C5FF),
         onPrimary = Color(0xFF0E2978),
@@ -317,7 +379,7 @@ private fun presetDarkColorScheme(preset: MgpThemePreset): ColorScheme = when (p
 }
 
 private fun presetLightColorScheme(preset: MgpThemePreset): ColorScheme = when (preset) {
-    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN -> FallbackLightColorScheme
+    MgpThemePreset.DYNAMIC, MgpThemePreset.OCEAN, MgpThemePreset.BACKGROUND -> FallbackLightColorScheme
     MgpThemePreset.INDIGO -> FallbackLightColorScheme.copy(
         primary = Color(0xFF4355B9),
         onPrimary = Color(0xFFFFFFFF),
@@ -371,6 +433,7 @@ fun MgpTheme(
     LaunchedEffect(context) { ThemePresetStore.ensureLoaded(context) }
     val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
+    val bgSeedColor by ThemePresetStore.backgroundSeedColor.collectAsStateWithLifecycle()
 
     val resolvedDark = when (selectedDarkMode) {
         MgpDarkMode.SYSTEM -> darkTheme
@@ -391,6 +454,10 @@ fun MgpTheme(
         dynamicColor &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
+        selectedPreset == MgpThemePreset.BACKGROUND && bgSeedColor != null ->
+            seedColorScheme(bgSeedColor!!, resolvedDark)
+        selectedPreset == MgpThemePreset.BACKGROUND && !resolvedDark -> FallbackLightColorScheme
+        selectedPreset == MgpThemePreset.BACKGROUND -> FallbackDarkColorScheme
         useDynamic && resolvedDark -> dynamicDarkColorScheme(context)
         useDynamic && !resolvedDark -> dynamicLightColorScheme(context)
         resolvedDark -> presetDarkColorScheme(selectedPreset)
@@ -402,5 +469,53 @@ fun MgpTheme(
         shapes = MgpShapes,
         typography = MgpTypography,
         content = content,
+    )
+}
+
+/** Builds a full Material 3 [ColorScheme] from a seed color via Material's tonal-spot spec. */
+fun seedColorScheme(seed: Color, dark: Boolean): ColorScheme {
+    val scheme = com.materialkolor.scheme.SchemeTonalSpot(
+        com.materialkolor.hct.Hct.fromInt(seed.toArgb()),
+        dark,
+        0.0,
+        com.materialkolor.dynamiccolor.ColorSpec.SpecVersion.SPEC_2021,
+        com.materialkolor.dynamiccolor.DynamicScheme.Platform.PHONE,
+    )
+    return (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = Color(scheme.primary),
+        onPrimary = Color(scheme.onPrimary),
+        primaryContainer = Color(scheme.primaryContainer),
+        onPrimaryContainer = Color(scheme.onPrimaryContainer),
+        inversePrimary = Color(scheme.inversePrimary),
+        secondary = Color(scheme.secondary),
+        onSecondary = Color(scheme.onSecondary),
+        secondaryContainer = Color(scheme.secondaryContainer),
+        onSecondaryContainer = Color(scheme.onSecondaryContainer),
+        tertiary = Color(scheme.tertiary),
+        onTertiary = Color(scheme.onTertiary),
+        tertiaryContainer = Color(scheme.tertiaryContainer),
+        onTertiaryContainer = Color(scheme.onTertiaryContainer),
+        background = Color(scheme.background),
+        onBackground = Color(scheme.onBackground),
+        surface = Color(scheme.surface),
+        onSurface = Color(scheme.onSurface),
+        surfaceVariant = Color(scheme.surfaceVariant),
+        onSurfaceVariant = Color(scheme.onSurfaceVariant),
+        surfaceDim = Color(scheme.surfaceDim),
+        surfaceBright = Color(scheme.surfaceBright),
+        surfaceContainerLowest = Color(scheme.surfaceContainerLowest),
+        surfaceContainerLow = Color(scheme.surfaceContainerLow),
+        surfaceContainer = Color(scheme.surfaceContainer),
+        surfaceContainerHigh = Color(scheme.surfaceContainerHigh),
+        surfaceContainerHighest = Color(scheme.surfaceContainerHighest),
+        inverseSurface = Color(scheme.inverseSurface),
+        inverseOnSurface = Color(scheme.inverseOnSurface),
+        outline = Color(scheme.outline),
+        outlineVariant = Color(scheme.outlineVariant),
+        surfaceTint = Color(scheme.surfaceTint),
+        error = Color(scheme.error),
+        onError = Color(scheme.onError),
+        errorContainer = Color(scheme.errorContainer),
+        onErrorContainer = Color(scheme.onErrorContainer),
     )
 }
