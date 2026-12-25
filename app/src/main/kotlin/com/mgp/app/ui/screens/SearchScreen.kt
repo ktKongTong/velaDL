@@ -124,6 +124,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -209,6 +210,7 @@ import com.mgp.app.ui.components.liquid.LiquidButton
 import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.liquid.LiquidSearchBarSurface
+import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
 import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
 import com.mgp.app.ui.components.AppBottomSheet
 import com.mgp.app.ui.components.AppSheetVariant
@@ -998,10 +1000,10 @@ fun SearchScreen(
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val topInset = contentPadding.calculateTopPadding()
-    val resultsBackdrop = rememberLayerBackdrop {
-        drawRect(backgroundColor)
-        drawContent()
-    }
+    val wallpaperBackdrop = LocalWallpaperBackdrop.current
+    val resultsListBackdrop = rememberLayerBackdrop { drawContent() }
+    // Combine wallpaper and transparent result list so top glass refracts both without self-sampling.
+    val resultsBackdrop = rememberCombinedBackdrop(wallpaperBackdrop, resultsListBackdrop)
     val enabledSources = remember(state.sources) { state.sources.filter { it.enabled } }
     val activeSearchSource = remember(enabledSources, state.selectedSearchSourceId) {
         enabledSources.firstOrNull { it.id == state.selectedSearchSourceId }
@@ -1049,7 +1051,7 @@ fun SearchScreen(
             enabled = canPullRefresh,
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(resultsBackdrop),
+                .layerBackdrop(resultsListBackdrop),
             indicator = {
                 Box(
                     modifier = Modifier
@@ -1344,22 +1346,6 @@ fun SearchScreen(
                     },
             )
         }
-
-        // Soft vertical scrim behind status bar & floating search pill
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topInset + 56.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            backgroundColor.copy(alpha = 0.78f),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
-        )
 
         // Floating Liquid Glass search bar + filter icons capsule refracting scrolling results underneath
         Row(

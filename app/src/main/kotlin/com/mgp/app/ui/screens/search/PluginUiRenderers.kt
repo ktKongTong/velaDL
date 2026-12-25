@@ -391,6 +391,13 @@ private fun PluginCardCtaButton(
     if (isDetailCta) {
         FilledTonalButton(
             onClick = onClick,
+            elevation = ButtonDefaults.elevatedButtonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                focusedElevation = 0.dp,
+                hoveredElevation = 0.dp,
+                disabledElevation = 0.dp,
+            ),
             shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
             modifier = Modifier.height(30.dp),
@@ -412,6 +419,13 @@ private fun PluginCardCtaButton(
         Button(
             onClick = onClick,
             enabled = !isEnqueuing,
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                focusedElevation = 0.dp,
+                hoveredElevation = 0.dp,
+                disabledElevation = 0.dp,
+            ),
             shape = CircleShape,
             colors = if (isAdded) {
                 ButtonDefaults.filledTonalButtonColors()
@@ -910,6 +924,13 @@ private fun PluginResourceRow(
                     Button(
                         onClick = onActionClick,
                         enabled = !isEnqueuing,
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp,
+                            disabledElevation = 0.dp,
+                        ),
                         shape = CircleShape,
                         colors = if (isAdded) {
                             ButtonDefaults.filledTonalButtonColors()

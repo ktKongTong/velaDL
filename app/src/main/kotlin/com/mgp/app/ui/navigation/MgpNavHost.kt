@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -54,15 +53,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -70,11 +71,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -112,6 +117,9 @@ import com.mgp.app.ui.components.AppToastHost
 import com.mgp.app.ui.components.AppToastWindowRegistry
 import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.components.MagnetPickerSheet
+
+/** Shell-level backdrop containing only the custom wallpaper and scrim (no glass controls). */
+internal val LocalWallpaperBackdrop = staticCompositionLocalOf<Backdrop> { emptyBackdrop() }
 
 enum class MgpDestination(
     val route: String,
@@ -228,10 +236,15 @@ fun MgpAppShell(
 
     val liquidMenuController = remember { LiquidMenuController() }
     val appToastController: AppToastController = org.koin.compose.koinInject()
+    // Records transparent page content only; combined with wallpaperBackdrop for dock glass sampling.
     val rootBackdrop = rememberLayerBackdrop {
+        drawContent()
+    }
+    val wallpaperBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
     }
+    val dockBackdrop = rememberCombinedBackdrop(wallpaperBackdrop, rootBackdrop)
 
     val statusPadding = WindowInsets.statusBars.asPaddingValues()
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -243,6 +256,7 @@ fun MgpAppShell(
     CompositionLocalProvider(
         LocalLiquidMenuController provides liquidMenuController,
         LocalAppToastController provides appToastController,
+        LocalWallpaperBackdrop provides wallpaperBackdrop,
     ) {
         Box(
             modifier = Modifier
@@ -252,7 +266,7 @@ fun MgpAppShell(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(rootBackdrop),
+                    .layerBackdrop(wallpaperBackdrop),
             ) {
                 val bg = customBgBitmap
                 if (bg != null) {
@@ -268,6 +282,12 @@ fun MgpAppShell(
                             .background(backgroundColor.copy(alpha = customBgDim)),
                     )
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(rootBackdrop),
+            ) {
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 2,
@@ -371,22 +391,6 @@ fun MgpAppShell(
             exit = slideOutVertically(animationSpec = tween(220)) { it } + fadeOut(animationSpec = tween(180)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-        // Soft vertical gradient scrim to prevent scrolled dark text from clashing with glass labels
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxWidth()
-                .height(navBarBottomPadding + 102.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            backgroundColor.copy(alpha = 0.82f),
-                        ),
-                    ),
-                ),
-        )
-
         // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass 64dp FAB icon button
         Row(
             modifier = Modifier
@@ -400,23 +404,18 @@ fun MgpAppShell(
             LiquidBottomTabs(
                 selectedTabIndex = selectedTab.ordinal,
                 onTabSelected = { index -> selectTab(MgpDestination.entries[index]) },
-                backdrop = rootBackdrop,
+                backdrop = dockBackdrop,
                 tabsCount = MgpDestination.entries.size,
                 accentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.68f),
                 modifier = Modifier.weight(1f),
             ) {
+                val inLens = com.mgp.app.ui.components.liquid.LocalLiquidBottomTabInLens.current
                 MgpDestination.entries.forEach { destination ->
-                    val selected = destination == selectedTab
-                    val contentTint by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = tween(durationMillis = 160),
-                        label = "tab_tint_${destination.route}",
-                    )
+                    val contentTint = if (inLens) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     LiquidBottomTab(
                         onClick = { selectTab(destination) },
                     ) {
@@ -424,12 +423,12 @@ fun MgpAppShell(
                             imageVector = destination.icon,
                             contentDescription = stringResource(destination.labelRes),
                             tint = contentTint,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Text(
                             text = stringResource(destination.labelRes),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.Medium,
                             color = contentTint,
                             maxLines = 1,
                             softWrap = false,
@@ -439,37 +438,61 @@ fun MgpAppShell(
                 }
             }
 
-            val fabContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            val fabTint = MaterialTheme.colorScheme.primary
+            val fabContentColor = MaterialTheme.colorScheme.onPrimary
+            val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
             val fabInteractionSource = remember { MutableInteractionSource() }
             val fabPressed by fabInteractionSource.collectIsPressedAsState()
-            val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed) 0.93f else 1f,
-                animationSpec = spring(dampingRatio = 0.75f, stiffness = 600f),
-                label = "fab_press_scale",
+            val fabPressProgress by animateFloatAsState(
+                targetValue = if (fabPressed) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                label = "fab_press_progress",
             )
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
-                    }
+                    .size(58.dp)
                     .drawBackdrop(
-                        backdrop = rootBackdrop,
+                        backdrop = dockBackdrop,
                         shape = { Capsule() },
                         effects = {
+                            val p = fabPressProgress
                             vibrancy()
-                            blur(10f.dp.toPx())
-                            lens(18f.dp.toPx(), 24f.dp.toPx())
+                            blur(3f.dp.toPx())
+                            lens(
+                                refractionHeight = (10f + 3f * p).dp.toPx(),
+                                refractionAmount = (18f + 8f * p).dp.toPx(),
+                            )
                         },
-                        highlight = { Highlight.Default.copy(alpha = 0.7f) },
-                        shadow = { Shadow(alpha = 0.3f) },
-                        onDrawSurface = { drawRect(fabContainerColor) },
+                        highlight = {
+                            Highlight.Default.copy(alpha = 0.5f + 0.2f * fabPressProgress)
+                        },
+                        shadow = {
+                            Shadow(
+                                radius = 24.dp,
+                                offset = DpOffset(0.dp, 8.dp),
+                                alpha = (0.75f + 0.25f * fabPressProgress),
+                            )
+                        },
+                        layerBlock = {
+                            // iOS-style elastic swell (press lifts and grows, never shrinks).
+                            val p = fabPressProgress
+                            val s = 1f + 0.1f * p
+                            scaleX = s
+                            scaleY = s
+                        },
+                        onDrawSurface = {
+                            val p = fabPressProgress
+                            // Primary-tinted glass (like LiquidGlassStyle.tinted), deepens slightly on press.
+                            drawRect(fabTint.copy(alpha = (if (isLightTheme) 0.76f else 0.72f) + 0.08f * p))
+                            if (p > 0.01f) {
+                                drawRect(Color.White.copy(alpha = 0.06f * p))
+                            }
+                        },
                     )
                     .clip(Capsule())
                     .clickable(
                         interactionSource = fabInteractionSource,
-                        indication = ripple(),
+                        indication = null,
                         role = Role.Button,
                     ) {
                         tasksViewModel.openAddMagnetSheet()
@@ -479,7 +502,7 @@ fun MgpAppShell(
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "添加磁力或种子",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = fabContentColor,
                     modifier = Modifier.size(26.dp),
                 )
             }
@@ -497,7 +520,7 @@ fun MgpAppShell(
 
             LiquidMenuOverlay(
                 controller = liquidMenuController,
-                backdrop = rootBackdrop,
+                backdrop = dockBackdrop,
             )
         }
     }

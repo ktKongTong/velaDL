@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -28,9 +29,6 @@ import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.shapes.Capsule
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -55,6 +53,9 @@ fun LiquidButton(
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
     }
+    val glassStyle = LocalLiquidGlassStyle.current
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val scrimHigh = MaterialTheme.colorScheme.surfaceContainerHigh
 
     Row(
         modifier
@@ -62,10 +63,10 @@ fun LiquidButton(
                 backdrop = backdrop,
                 shape = { Capsule() },
                 effects = {
-                    vibrancy()
-                    blur(2f.dp.toPx())
-                    lens(12f.dp.toPx(), 24f.dp.toPx())
+                    glassStyle.applyEffects(this)
                 },
+                highlight = { glassStyle.highlight(isLightTheme) },
+                shadow = { glassStyle.shadow(isLightTheme) },
                 layerBlock = if (enabled) {
                     {
                         val width = size.width
@@ -90,6 +91,8 @@ fun LiquidButton(
                 onDrawSurface = {
                     if (surfaceColor.isSpecified) {
                         drawRect(surfaceColor)
+                    } else if (glassStyle.surfaceOverlayAlpha > 0f) {
+                        drawRect(glassStyle.surfaceColor(scrimHigh))
                     }
                 },
             )

@@ -150,6 +150,7 @@ fun LiquidSwitch(
         )
     }
 
+    val toggleLensScale = LocalLiquidGlassStyle.current.toggleLensScale
     Box(
         modifier
             .size(width = 52.dp, height = 32.dp)
@@ -202,8 +203,8 @@ fun LiquidSwitch(
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
                         lens(
-                            6f.dp.toPx() * progress,
-                            10f.dp.toPx() * progress,
+                            6f.dp.toPx() * progress * toggleLensScale,
+                            10f.dp.toPx() * progress * toggleLensScale,
                             chromaticAberration = true,
                         )
                     },

@@ -305,9 +305,11 @@ fun SettingsScreen(
 
             item { SettingsSectionHeader(title = "外观") }
             item {
+                val selectedLiquidIntensity by ThemePresetStore.liquidIntensity.collectAsStateWithLifecycle()
                 AppearanceSectionCard(
                     selectedDarkMode = selectedDarkMode,
                     selectedPreset = selectedThemePreset,
+                    selectedLiquidIntensity = selectedLiquidIntensity,
                     hasCustomBackground = hasCustomBg,
                     onEditDarkMode = { anchor ->
                         liquidMenu?.show(
@@ -352,6 +354,21 @@ fun SettingsScreen(
                                     onClick = {
                                         ThemePresetStore.select(context, preset)
                                         viewModel.setDynamicColor(preset == MgpThemePreset.DYNAMIC)
+                                    },
+                                )
+                            },
+                        )
+                    },
+                    onEditLiquidIntensity = { anchor ->
+                        liquidMenu?.show(
+                            anchorBoundsInRoot = anchor,
+                            alignEnd = true,
+                            items = com.mgp.app.ui.components.liquid.LiquidGlassIntensity.entries.map { intensity ->
+                                LiquidMenuItem(
+                                    label = intensity.label,
+                                    selected = selectedLiquidIntensity == intensity,
+                                    onClick = {
+                                        ThemePresetStore.selectLiquidIntensity(context, intensity)
                                     },
                                 )
                             },

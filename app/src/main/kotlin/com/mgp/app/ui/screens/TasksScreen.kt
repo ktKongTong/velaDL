@@ -92,11 +92,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -119,6 +119,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.remote.TorrentFileClient
 import com.mgp.app.domain.model.DownloadProviderType
+import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
@@ -904,12 +905,11 @@ fun TasksScreen(
     val allVisibleSelected = filteredTasks.isNotEmpty() &&
         filteredTasks.all { it.infoHash in state.selectedTaskHashes }
 
-    val backgroundColor = MaterialTheme.colorScheme.background
     val topInset = contentPadding.calculateTopPadding()
-    val tasksBackdrop = rememberLayerBackdrop {
-        drawRect(backgroundColor)
-        drawContent()
-    }
+    val wallpaperBackdrop = LocalWallpaperBackdrop.current
+    val tasksListBackdrop = rememberLayerBackdrop { drawContent() }
+    // Combine wallpaper and transparent task list so top glass refracts both without self-sampling.
+    val tasksBackdrop = rememberCombinedBackdrop(wallpaperBackdrop, tasksListBackdrop)
     val floatingTopPadding = topInset + 10.dp + 44.dp + 12.dp
     val showGroupHeader = !state.isSelectionMode &&
         (selectedFilter == TaskFilter.ALL || selectedFilter == TaskFilter.ACTIVE) &&
@@ -920,7 +920,7 @@ fun TasksScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(tasksBackdrop),
+                .layerBackdrop(tasksListBackdrop),
         ) {
             if (filteredTasks.isEmpty()) {
                 val emptyTitle = when (selectedFilter) {
@@ -1059,22 +1059,6 @@ fun TasksScreen(
                 }
             }
         }
-
-        // Soft top vertical gradient scrim behind status bar & floating toolbar
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topInset + 54.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            backgroundColor.copy(alpha = 0.78f),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
-        )
 
         // Floating macOS/iOS 26 Liquid Glass toolbar refracting scrolling task cards underneath
         val glassSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)

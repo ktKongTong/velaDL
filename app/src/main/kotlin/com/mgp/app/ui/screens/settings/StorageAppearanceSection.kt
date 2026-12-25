@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -21,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.mgp.app.ui.components.liquid.LiquidGlassIntensity
 import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
 
@@ -28,9 +30,11 @@ import com.mgp.app.ui.theme.MgpThemePreset
 internal fun AppearanceSectionCard(
     selectedDarkMode: MgpDarkMode,
     selectedPreset: MgpThemePreset,
+    selectedLiquidIntensity: LiquidGlassIntensity,
     hasCustomBackground: Boolean,
     onEditDarkMode: (Rect) -> Unit,
     onEditThemePreset: (Rect) -> Unit,
+    onEditLiquidIntensity: (Rect) -> Unit,
     onEditBackground: () -> Unit,
 ) {
     val swatchColor = if (selectedPreset == MgpThemePreset.DYNAMIC) {
@@ -41,6 +45,7 @@ internal fun AppearanceSectionCard(
 
     var darkModeAnchor by remember { mutableStateOf(Rect.Zero) }
     var themeAnchor by remember { mutableStateOf(Rect.Zero) }
+    var liquidAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "深色模式",
@@ -67,6 +72,16 @@ internal fun AppearanceSectionCard(
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                 )
             },
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "液态玻璃",
+            icon = Icons.Rounded.BlurOn,
+            value = selectedLiquidIntensity.label,
+            modifier = Modifier.onGloballyPositioned { liquidAnchor = it.boundsInRoot() },
+            onClick = { onEditLiquidIntensity(liquidAnchor) },
         )
 
         SettingsDivider(insetStartDp = 52)

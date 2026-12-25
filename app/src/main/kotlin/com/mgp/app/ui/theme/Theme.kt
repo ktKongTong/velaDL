@@ -16,6 +16,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mgp.app.ui.components.liquid.LiquidGlassIntensity
+import com.mgp.app.ui.components.liquid.LocalLiquidGlassStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +76,7 @@ object ThemePresetStore {
     private const val KEY_DARK_MODE = "dark_mode"
     private const val KEY_BG_PATH = "custom_bg_path"
     private const val KEY_BG_DIM = "custom_bg_dim"
+    private const val KEY_LIQUID_INTENSITY = "liquid_intensity"
     const val DEFAULT_BG_DIM = 0.72f
 
     private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
@@ -90,6 +94,9 @@ object ThemePresetStore {
     private val _backgroundSeedColor = MutableStateFlow<Color?>(null)
     val backgroundSeedColor: StateFlow<Color?> = _backgroundSeedColor.asStateFlow()
 
+    private val _liquidIntensity = MutableStateFlow(LiquidGlassIntensity.default)
+    val liquidIntensity: StateFlow<LiquidGlassIntensity> = _liquidIntensity.asStateFlow()
+
     @Volatile
     private var initialized = false
 
@@ -105,6 +112,7 @@ object ThemePresetStore {
             _customBackgroundPath.value = validBgPath
             _backgroundSeedColor.value = validBgPath?.let { extractDominantSeedColor(it) }
             _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
+            _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs.getString(KEY_LIQUID_INTENSITY, null))
             initialized = true
         }
     }
@@ -193,6 +201,16 @@ object ThemePresetStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putFloat(KEY_BG_DIM, clamped)
+            .apply()
+    }
+
+    fun selectLiquidIntensity(context: Context, next: LiquidGlassIntensity) {
+        ensureLoaded(context)
+        _liquidIntensity.value = next
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LIQUID_INTENSITY, next.id)
             .apply()
     }
 }
@@ -434,6 +452,7 @@ fun MgpTheme(
     val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val bgSeedColor by ThemePresetStore.backgroundSeedColor.collectAsStateWithLifecycle()
+    val liquidIntensity by ThemePresetStore.liquidIntensity.collectAsStateWithLifecycle()
 
     val resolvedDark = when (selectedDarkMode) {
         MgpDarkMode.SYSTEM -> darkTheme
@@ -444,6 +463,12 @@ fun MgpTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = context.findActivity()?.window ?: return@SideEffect
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !resolvedDark
             controller.isAppearanceLightNavigationBars = !resolvedDark
@@ -468,8 +493,12 @@ fun MgpTheme(
         colorScheme = colorScheme,
         shapes = MgpShapes,
         typography = MgpTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalLiquidGlassStyle provides liquidIntensity.style,
+            content = content,
+        )
+    }
 }
 
 /** Builds a full Material 3 [ColorScheme] from a seed color via Material's tonal-spot spec. */

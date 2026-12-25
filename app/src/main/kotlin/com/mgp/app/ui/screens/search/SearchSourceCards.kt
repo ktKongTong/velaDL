@@ -33,6 +33,13 @@ fun ResultDownloadButton(
     Button(
         onClick = onClick,
         enabled = !isEnqueuing,
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            focusedElevation = 0.dp,
+            hoveredElevation = 0.dp,
+            disabledElevation = 0.dp,
+        ),
         shape = CircleShape,
         colors = if (isAdded) {
             ButtonDefaults.filledTonalButtonColors()
