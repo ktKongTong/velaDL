@@ -9,7 +9,7 @@ import com.mgp.app.domain.resolver.ResolverContext
 import com.mgp.app.domain.resolver.ResolverDescriptor
 import com.mgp.app.domain.resolver.TorrentMetadataPort
 import com.mgp.app.engine.DownloadSpec
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

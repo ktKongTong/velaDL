@@ -6,8 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import androidx.core.content.ContextCompat
-import com.mgp.app.data.remote.extractInfoHash
-import com.mgp.app.data.remote.extractMagnetDisplayName
+import com.mgp.app.domain.model.extractInfoHash
+import com.mgp.app.domain.model.extractMagnetDisplayName
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -25,7 +25,8 @@ import com.mgp.app.engine.RangeReadable
 import com.mgp.app.engine.StreamUrlProvider
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
+import com.mgp.app.engine.resolveAndroidDownloadDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -984,23 +985,5 @@ class DownloadTaskManager internal constructor(
                     Manifest.permission.WRITE_EXTERNAL_STORAGE,
                 ) == PackageManager.PERMISSION_GRANTED
             }
-
-        internal fun resolveAndroidDownloadDirectory(
-            context: Context,
-            mode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
-        ): File = when (mode) {
-            DownloadStorageMode.PRIVATE ->
-                File(context.filesDir, "downloads").apply { mkdirs() }
-            DownloadStorageMode.PUBLIC_DOWNLOAD -> {
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val mgpDir = File(downloadsDir, "mgp")
-                if (!mgpDir.exists()) mgpDir.mkdirs()
-                if (mgpDir.exists() && mgpDir.canWrite()) {
-                    mgpDir
-                } else {
-                    File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mgp").apply { mkdirs() }
-                }
-            }
-        }
     }
 }

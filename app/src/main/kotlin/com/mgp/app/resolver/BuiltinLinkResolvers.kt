@@ -1,6 +1,6 @@
 package com.mgp.app.resolver
 
-import com.mgp.app.data.remote.extractInfoHash
+import com.mgp.app.domain.model.extractInfoHash
 import com.mgp.app.domain.resolver.DownloadInput
 import com.mgp.app.domain.resolver.LinkResolver
 import com.mgp.app.domain.resolver.RemoteTorrentFetcher

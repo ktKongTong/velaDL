@@ -1,6 +1,6 @@
 package com.mgp.app.domain.resolver
 
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 
 /**
  * Raw download input submitted to the link-resolver pipeline from any entry point

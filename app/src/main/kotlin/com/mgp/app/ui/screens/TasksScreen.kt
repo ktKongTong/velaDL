@@ -138,7 +138,7 @@ import com.mgp.app.player.PlayerLaunchResult
 import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.server.StreamServerStatus
 import com.mgp.app.service.TorrentForegroundService
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import com.mgp.app.torrent.WebSeedHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

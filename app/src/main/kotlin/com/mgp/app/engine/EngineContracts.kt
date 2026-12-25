@@ -5,7 +5,7 @@ import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.util.Locale

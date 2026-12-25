@@ -1,4 +1,4 @@
-package com.mgp.app.data.remote
+package com.mgp.app.domain.model
 
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -23,7 +23,7 @@ fun extractInfoHash(magnetUri: String): String? {
     }
 }
 
-internal fun extractMagnetDisplayName(magnetUri: String): String? {
+fun extractMagnetDisplayName(magnetUri: String): String? {
     val idx = magnetUri.indexOf("dn=", ignoreCase = true)
     if (idx < 0) return null
     val raw = magnetUri.substring(idx + 3).substringBefore('&')

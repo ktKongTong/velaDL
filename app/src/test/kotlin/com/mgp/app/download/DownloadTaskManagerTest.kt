@@ -15,7 +15,7 @@ import com.mgp.app.engine.RangeReadable
 import com.mgp.app.engine.StreamUrlProvider
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

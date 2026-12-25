@@ -55,10 +55,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mgp.app.data.remote.extractInfoHash
+import com.mgp.app.domain.model.extractInfoHash
 import com.mgp.app.domain.model.fileKindLabel
 import com.mgp.app.domain.model.formatBytes
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface MagnetSheetState {

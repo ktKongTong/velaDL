@@ -3,7 +3,8 @@ package com.mgp.app.torrent
 import android.content.Context
 import android.os.StatFs
 import android.util.Log
-import com.mgp.app.data.remote.buildMagnetUri
+import com.mgp.app.domain.model.buildMagnetUri
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
@@ -12,8 +13,8 @@ import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.isVideoFileName
 import com.mgp.app.domain.repository.SettingsRepository
-import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.engine.resolveAndroidDownloadDirectory
 import com.mgp.app.engine.DownloadEngine
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineDiagnostics
@@ -146,7 +147,7 @@ class AnacrolixEngineManager(
     }
 
     fun resolveDownloadDirectory(): File =
-        DownloadTaskManager.resolveAndroidDownloadDirectory(context, storageModeConfig)
+        resolveAndroidDownloadDirectory(context, storageModeConfig)
 
     override fun availableFreeSpaceBytes(): Long = runCatching {
         StatFs(resolveDownloadDirectory().absolutePath).availableBytes

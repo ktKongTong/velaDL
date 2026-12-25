@@ -1,5 +1,6 @@
 package com.mgp.app.data.remote
 
+import com.mgp.app.domain.model.extractInfoHash
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

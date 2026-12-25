@@ -9,8 +9,9 @@ import android.net.RouteInfo
 import android.os.Build
 import android.os.StatFs
 import android.util.Log
-import com.mgp.app.data.remote.extractInfoHash
-import com.mgp.app.data.remote.extractMagnetDisplayName
+import com.mgp.app.domain.model.extractInfoHash
+import com.mgp.app.domain.model.extractMagnetDisplayName
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
@@ -20,9 +21,9 @@ import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.isVideoFileName
 import com.mgp.app.domain.repository.SettingsRepository
-import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.engine.BuiltinEngineDescriptors
 import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.resolveAndroidDownloadDirectory
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineDiagnostics
 import com.mgp.app.engine.EngineNetworkConfig
@@ -90,15 +91,6 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.min
 import kotlin.random.Random
-
-data class ParsedTorrentMetadata(
-    val infoHash: String,
-    val title: String,
-    val magnetUri: String,
-    val totalBytes: Long,
-    val files: List<TorrentFileEntry>,
-    val torrentBytes: ByteArray?,
-)
 
 internal object NetworkListenHelper {
     fun isUsablePublicIpv6(addr: Inet6Address): Boolean {
@@ -806,7 +798,7 @@ class TorrentEngineManager(
     }
 
     fun resolveDownloadDirectory(): File =
-        DownloadTaskManager.resolveAndroidDownloadDirectory(context, storageModeConfig)
+        resolveAndroidDownloadDirectory(context, storageModeConfig)
 
     override fun availableFreeSpaceBytes(): Long = runCatching {
         StatFs(resolveDownloadDirectory().absolutePath).availableBytes

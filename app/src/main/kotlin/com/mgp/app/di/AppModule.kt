@@ -43,7 +43,7 @@ import com.mgp.app.resolver.LocalTorrentLinkResolver
 import com.mgp.app.resolver.MagnetLinkResolver
 import com.mgp.app.resolver.RemoteTorrentLinkResolver
 import com.mgp.app.server.LocalStreamServer
-import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.domain.model.ParsedTorrentMetadata
 import com.mgp.app.torrent.ExternalEngineManager
 import com.mgp.app.torrent.TorrentEngineManager
 import com.mgp.app.ui.screens.SearchViewModel
