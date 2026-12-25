@@ -86,13 +86,16 @@ object ThemePresetStore {
     private const val KEY_PRESET = "theme_preset"
     private const val KEY_DARK_MODE = "dark_mode"
     private const val KEY_BG_PATH = "custom_bg_path"
+    private const val KEY_BG_USER_PATH = "custom_user_bg_path"
     private const val KEY_BG_DIM = "custom_bg_dim"
     private const val KEY_LIQUID_INTENSITY = "liquid_intensity"
     private const val KEY_BG_SEED_ARGB = "custom_bg_seed_argb"
     private const val KEY_BG_THUMB_PATH = "custom_bg_thumb_path"
     private const val KEY_DYNAMIC_COLOR_ENABLED = "mirror_dynamic_color_enabled"
+    private const val KEY_BG_FOLLOW_DESKTOP = "bg_follow_desktop"
+    private const val KEY_DESKTOP_WALLPAPER_ID = "desktop_wallpaper_id"
     private const val THUMB_MAX_DIM = 240
-    private const val WALLPAPER_MAX_DIM = 2560
+    private const val WALLPAPER_MAX_DIM = 4096
     const val DEFAULT_BG_DIM = 0.72f
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -105,6 +108,9 @@ object ThemePresetStore {
 
     private val _customBackgroundPath = MutableStateFlow<String?>(null)
     val customBackgroundPath: StateFlow<String?> = _customBackgroundPath.asStateFlow()
+
+    private val _followDesktopBackground = MutableStateFlow(false)
+    val followDesktopBackground: StateFlow<Boolean> = _followDesktopBackground.asStateFlow()
 
     private val _backgroundDim = MutableStateFlow(DEFAULT_BG_DIM)
     val backgroundDim: StateFlow<Float> = _backgroundDim.asStateFlow()
@@ -142,6 +148,10 @@ object ThemePresetStore {
             _customBackgroundPath.value = validBgPath
             _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
             _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs.getString(KEY_LIQUID_INTENSITY, null))
+            _followDesktopBackground.value = prefs.getBoolean(KEY_BG_FOLLOW_DESKTOP, false)
+            if (prefs.getString(KEY_BG_USER_PATH, null) == null && !_followDesktopBackground.value && validBgPath != null) {
+                prefs.edit().putString(KEY_BG_USER_PATH, validBgPath).apply()
+            }
 
             if (validBgPath != null) {
                 val thumbPath = prefs.getString(KEY_BG_THUMB_PATH, null)
@@ -171,13 +181,163 @@ object ThemePresetStore {
                 }
             }
             initialized = true
-            if (validBgPath != null) {
+            if (_followDesktopBackground.value) {
+                // Sync in background if the system desktop wallpaper changed; otherwise refresh cached file.
+                syncDesktopBackgroundIfNeeded(context.applicationContext, force = false)
+            } else if (validBgPath != null) {
                 startFullResolutionLoad(validBgPath)
             }
         }
     }
 
-    /** Preloads the full-resolution wallpaper off the main thread so Compose never decodes it itself. */
+    /** Enables or disables following the system desktop wallpaper as the custom background. */
+    fun setFollowDesktopBackground(context: Context, follow: Boolean) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        _followDesktopBackground.value = follow
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BG_FOLLOW_DESKTOP, follow)
+            .apply()
+        if (follow) {
+            // Make desktop wallpaper eligible for the "follow background" color preset.
+            syncDesktopBackgroundIfNeeded(appCtx, force = true)
+        } else {
+            // Revert to the user's picked custom image (or clear if none existed).
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedCustom = prefs.getString(KEY_BG_USER_PATH, null)
+            fullResJob?.cancel()
+            completedFullPath = null
+            val validCustom = savedCustom?.takeIf { File(it).exists() }
+            if (validCustom != null) {
+                val thumbFile = defaultThumbFile(appCtx)
+                if (!thumbFile.exists()) ensureThumbnailCache(validCustom, thumbFile)
+                _customBackgroundPath.value = validCustom
+                prefs.edit().putString(KEY_BG_PATH, validCustom).apply()
+                _wallpaperBitmap.value = decodeTinyThumbnail(thumbFile.absolutePath)?.asImageBitmap()
+                startFullResolutionLoad(validCustom)
+                scope.launch {
+                    extractDominantSeedColor(validCustom)?.let { seed ->
+                        if (_customBackgroundPath.value == validCustom) {
+                            _backgroundSeedColor.value = seed
+                            prefs.edit().putInt(KEY_BG_SEED_ARGB, seed.toArgb()).apply()
+                        }
+                    }
+                }
+            } else {
+                _customBackgroundPath.value = null
+                _backgroundSeedColor.value = null
+                _wallpaperBitmap.value = null
+                if (_preset.value == MgpThemePreset.BACKGROUND) {
+                    _preset.value = MgpThemePreset.DYNAMIC
+                }
+                prefs.edit()
+                    .remove(KEY_BG_PATH)
+                    .remove(KEY_BG_THUMB_PATH)
+                    .remove(KEY_BG_SEED_ARGB)
+                    .putString(KEY_PRESET, _preset.value.id)
+                    .apply()
+                try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    /**
+     * Checks the system desktop wallpaper id; if changed (or forced), caches its image into a
+     * dedicated desktop cache file and reuses the background bitmap and seed-color pipeline.
+     */
+    fun syncDesktopBackgroundIfNeeded(context: Context, force: Boolean) {
+        ensureLoaded(context)
+        if (!_followDesktopBackground.value && !force) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            val wm = android.app.WallpaperManager.getInstance(appCtx)
+            val wallpaperId = runCatching {
+                wm.getWallpaperId(android.app.WallpaperManager.FLAG_SYSTEM)
+            }.getOrDefault(-1)
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val lastId = prefs.getInt(KEY_DESKTOP_WALLPAPER_ID, Int.MIN_VALUE)
+            val destFile = desktopCacheFile(appCtx)
+            val thumbFile = desktopThumbFile(appCtx)
+            if (!force && wallpaperId == lastId && destFile.exists() && _wallpaperBitmap.value != null) {
+                return@launch
+            }
+
+            val prepared = withContext(Dispatchers.IO) {
+                runCatching {
+                    val drawable = wm.drawable ?: return@runCatching null
+                    val bmp = drawableToBitmap(drawable) ?: return@runCatching null
+                    try {
+                        writeScaledJpeg(bmp, destFile, 4096, quality = 95)
+                        writeThumbnail(destFile.absolutePath, thumbFile)
+                        val seed = extractDominantSeedColor(destFile.absolutePath)
+                        true to seed
+                    } finally {
+                        bmp.recycle()
+                    }
+                }.getOrNull()
+            } ?: return@launch
+
+            if (!_followDesktopBackground.value) return@launch
+            val (_, resultSeed) = prepared
+            val newPath = destFile.absolutePath
+            fullResJob?.cancel()
+            completedFullPath = null
+            _customBackgroundPath.value = newPath
+            _backgroundSeedColor.value = resultSeed
+            _wallpaperBitmap.value = decodeTinyThumbnail(thumbFile.absolutePath)?.asImageBitmap()
+            // Decode full-resolution wallpaper from disk and replace the thumbnail in place.
+            startFullResolutionLoad(newPath)
+
+            prefs.edit().apply {
+                putString(KEY_BG_PATH, newPath)
+                putString(KEY_BG_THUMB_PATH, thumbFile.absolutePath)
+                putInt(KEY_DESKTOP_WALLPAPER_ID, wallpaperId)
+                if (resultSeed != null) putInt(KEY_BG_SEED_ARGB, resultSeed.toArgb()) else remove(KEY_BG_SEED_ARGB)
+            }.apply()
+        }
+    }
+
+    private fun desktopThumbFile(context: Context): File =
+        File(context.applicationContext.filesDir, "desktop_wallpaper_thumb.jpg")
+
+    private fun desktopCacheFile(context: Context): File =
+        File(context.applicationContext.filesDir, "desktop_wallpaper_cache.jpg")
+
+    private fun drawableToBitmap(drawable: android.graphics.drawable.Drawable): Bitmap? {
+        if (drawable is android.graphics.drawable.BitmapDrawable && drawable.bitmap != null) {
+            val src = drawable.bitmap
+            // Keep original resolution (desktop wallpaper is typically 3200x3200 for horizontal panning);
+            // only scale down if absurdly large (> 4096) to protect memory.
+            if (maxOf(src.width, src.height) <= 4096) {
+                return src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
+            }
+            val scale = 4096f / maxOf(src.width, src.height)
+            val w = (src.width * scale).roundToInt().coerceAtLeast(1)
+            val h = (src.height * scale).roundToInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(src, w, h, true)
+        }
+        val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 1440
+        val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 3200
+        val scale = minOf(1f, 4096f / maxOf(w, h))
+        val bw = (w * scale).roundToInt().coerceAtLeast(1)
+        val bh = (h * scale).roundToInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        drawable.setBounds(0, 0, bw, bh)
+        drawable.draw(canvas)
+        return bmp
+    }
+
+    private fun writeScaledJpeg(bmp: Bitmap, dest: File, maxDim: Int, quality: Int) {
+        val longest = maxOf(bmp.width, bmp.height)
+        val scale = (maxDim.toFloat() / longest.coerceAtLeast(1)).coerceAtMost(1f)
+        val w = (bmp.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (bmp.height * scale).roundToInt().coerceAtLeast(1)
+        val scaled = if (w == bmp.width && h == bmp.height) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+        FileOutputStream(dest).use { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }
+        if (scaled !== bmp) scaled.recycle()
+    }
     fun preloadWallpaperAsync(context: Context) {
         ensureLoaded(context)
         val path = _customBackgroundPath.value ?: return
@@ -241,6 +401,8 @@ object ThemePresetStore {
 
     suspend fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean {
         ensureLoaded(context)
+        // Picking a custom image switches background source back to custom image.
+        _followDesktopBackground.value = false
         val appCtx = context.applicationContext
         val destFile = File(appCtx.filesDir, "custom_background_${System.currentTimeMillis()}.img")
         val prepared = withContext(Dispatchers.IO) {
@@ -280,6 +442,8 @@ object ThemePresetStore {
             .edit()
             .apply {
                 putString(KEY_BG_PATH, destFile.absolutePath)
+                putString(KEY_BG_USER_PATH, destFile.absolutePath)
+                putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
                 putString(KEY_BG_THUMB_PATH, thumbPath)
                 if (seed != null) putInt(KEY_BG_SEED_ARGB, seed.toArgb()) else remove(KEY_BG_SEED_ARGB)
             }
@@ -293,29 +457,31 @@ object ThemePresetStore {
     fun clearCustomBackground(context: Context) {
         ensureLoaded(context)
         val appCtx = context.applicationContext
-        val oldPath = _customBackgroundPath.value
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val userPath = prefs.getString(KEY_BG_USER_PATH, null)
+        val currentPath = _customBackgroundPath.value
         fullResJob?.cancel()
         completedFullPath = null
+        _followDesktopBackground.value = false
         _customBackgroundPath.value = null
         _backgroundSeedColor.value = null
         _wallpaperBitmap.value = null
         if (_preset.value == MgpThemePreset.BACKGROUND) {
             _preset.value = MgpThemePreset.DYNAMIC
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_PRESET, MgpThemePreset.DYNAMIC.id)
-                .apply()
         }
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        prefs.edit()
             .remove(KEY_BG_PATH)
+            .remove(KEY_BG_USER_PATH)
             .remove(KEY_BG_THUMB_PATH)
             .remove(KEY_BG_SEED_ARGB)
+            .putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
+            .putString(KEY_PRESET, _preset.value.id)
             .apply()
-        if (oldPath != null) {
-            try { File(oldPath).delete() } catch (_: Throwable) {}
+        listOfNotNull(userPath, currentPath, desktopCacheFile(appCtx).absolutePath).distinct().forEach { p ->
+            try { File(p).delete() } catch (_: Throwable) {}
         }
         try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
+        try { desktopThumbFile(appCtx).delete() } catch (_: Throwable) {}
     }
 
     private fun defaultThumbFile(context: Context): File =
@@ -434,17 +600,44 @@ object ThemePresetStore {
         }
         val preset = _preset.value
         val seed = _backgroundSeedColor.value
-        val scheme = when {
-            preset == MgpThemePreset.BACKGROUND && seed != null -> seedColorScheme(seed, dark)
-            preset == MgpThemePreset.BACKGROUND && dark -> FallbackDarkColorScheme
-            preset == MgpThemePreset.BACKGROUND -> FallbackLightColorScheme
-            preset == MgpThemePreset.DYNAMIC && readDynamicColorEnabledSync(context) &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            dark -> presetDarkColorScheme(preset)
-            else -> presetLightColorScheme(preset)
-        }
+        val scheme = resolveColorScheme(
+            context = context,
+            preset = preset,
+            dynamicColor = readDynamicColorEnabledSync(context),
+            dark = dark,
+            bgSeedColor = seed,
+        )
         return scheme.background.toArgb()
+    }
+}
+
+/** Computes the exact primary color for a preset, matching [MgpTheme]'s color scheme resolution. */
+fun resolvePresetPrimaryForSwatch(
+    context: Context,
+    preset: MgpThemePreset,
+    dynamicColorEnabled: Boolean,
+    dark: Boolean,
+    bgSeedColor: Color?,
+): Color = resolveColorScheme(context, preset, dynamicColorEnabled, dark, bgSeedColor).primary
+
+private fun resolveColorScheme(
+    context: Context,
+    preset: MgpThemePreset,
+    dynamicColor: Boolean,
+    dark: Boolean,
+    bgSeedColor: Color?,
+): ColorScheme {
+    val useMonet = preset == MgpThemePreset.DYNAMIC &&
+        dynamicColor &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    return when {
+        preset == MgpThemePreset.BACKGROUND && bgSeedColor != null -> seedColorScheme(bgSeedColor, dark)
+        preset == MgpThemePreset.BACKGROUND && dark -> FallbackDarkColorScheme
+        preset == MgpThemePreset.BACKGROUND -> FallbackLightColorScheme
+        useMonet && dark -> dynamicDarkColorScheme(context)
+        useMonet -> dynamicLightColorScheme(context)
+        dark -> presetDarkColorScheme(preset)
+        else -> presetLightColorScheme(preset)
     }
 }
 
@@ -723,19 +916,13 @@ fun MgpTheme(
         }
     }
 
-    val useDynamic = selectedPreset == MgpThemePreset.DYNAMIC &&
-        dynamicColor &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val colorScheme = when {
-        selectedPreset == MgpThemePreset.BACKGROUND && bgSeedColor != null ->
-            seedColorScheme(bgSeedColor!!, resolvedDark)
-        selectedPreset == MgpThemePreset.BACKGROUND && !resolvedDark -> FallbackLightColorScheme
-        selectedPreset == MgpThemePreset.BACKGROUND -> FallbackDarkColorScheme
-        useDynamic && resolvedDark -> dynamicDarkColorScheme(context)
-        useDynamic && !resolvedDark -> dynamicLightColorScheme(context)
-        resolvedDark -> presetDarkColorScheme(selectedPreset)
-        else -> presetLightColorScheme(selectedPreset)
-    }
+    val colorScheme = resolveColorScheme(
+        context = context,
+        preset = selectedPreset,
+        dynamicColor = dynamicColor,
+        dark = resolvedDark,
+        bgSeedColor = bgSeedColor,
+    )
 
     MaterialTheme(
         colorScheme = colorScheme,

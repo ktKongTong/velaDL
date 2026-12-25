@@ -178,11 +178,13 @@ fun MgpAppShell(
     val sheetState by tasksViewModel.sheetState.collectAsStateWithLifecycle()
     val tasksUiStateForDock by tasksViewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
 
     DisposableEffect(lifecycleOwner, tasksViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 tasksViewModel.onAppForegroundResumed()
+                ThemePresetStore.syncDesktopBackgroundIfNeeded(context, force = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -208,7 +210,6 @@ fun MgpAppShell(
         onConsumePendingExternalInput()
     }
 
-    val context = LocalContext.current
     val backgroundColor = MaterialTheme.colorScheme.background
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
     // Pre-decoded by ThemePresetStore (thumbnail on frame 1, full-res once decoded in background).

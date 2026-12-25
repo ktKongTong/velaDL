@@ -32,12 +32,14 @@ internal fun AppearanceSectionCard(
     selectedPreset: MgpThemePreset,
     selectedLiquidIntensity: LiquidGlassIntensity,
     hasCustomBackground: Boolean,
+    followDesktopBackground: Boolean,
     onEditDarkMode: (Rect) -> Unit,
     onEditThemePreset: (Rect) -> Unit,
     onEditLiquidIntensity: (Rect) -> Unit,
     onEditBackground: () -> Unit,
 ) {
-    val swatchColor = if (selectedPreset == MgpThemePreset.DYNAMIC) {
+    val swatchColor = if (selectedPreset == MgpThemePreset.DYNAMIC || selectedPreset == MgpThemePreset.BACKGROUND) {
+        // Match the actual applied theme primary (same for dynamic, preset and background-follow themes).
         MaterialTheme.colorScheme.primary
     } else {
         selectedPreset.swatchColor
@@ -89,7 +91,11 @@ internal fun AppearanceSectionCard(
         SettingsValueRow(
             title = "自定义背景",
             icon = Icons.Rounded.Wallpaper,
-            value = if (hasCustomBackground) "已设置" else "默认",
+            value = when {
+                followDesktopBackground -> "跟随桌面"
+                hasCustomBackground -> "已设置"
+                else -> "默认"
+            },
             onClick = onEditBackground,
         )
     }

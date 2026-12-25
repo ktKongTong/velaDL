@@ -70,7 +70,9 @@ import com.mgp.app.ui.screens.settings.SettingsSectionHeader
 import com.mgp.app.ui.screens.settings.streamingStrategyShortLabel
 import com.mgp.app.ui.screens.settings.streamingStrategyShortDesc
 import com.mgp.app.ui.screens.settings.storageModeShortLabel
+import androidx.compose.ui.graphics.luminance
 import com.mgp.app.ui.theme.ThemePresetStore
+import com.mgp.app.ui.theme.resolvePresetPrimaryForSwatch
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import com.mgp.app.ui.components.liquid.LiquidMenuController
@@ -92,11 +94,13 @@ fun SettingsScreen(
     val selectedThemePreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
+    val followDesktopBg by ThemePresetStore.followDesktopBackground.collectAsStateWithLifecycle()
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
     val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
     val appToast = LocalAppToastController.current
     val liquidMenu = LocalLiquidMenuController.current
-    val dynamicPresetPrimary = MaterialTheme.colorScheme.primary
+    val isDarkThemeForSwatch = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val dynamicColorEnabledSetting = settings.dynamicColorEnabled
 
     var hasAllFilesAccess by remember { mutableStateOf(DownloadTaskManager.hasPublicStorageAccess(context)) }
     val legacyStorageLauncher = rememberLauncherForActivityResult(
@@ -313,6 +317,7 @@ fun SettingsScreen(
                     selectedPreset = selectedThemePreset,
                     selectedLiquidIntensity = selectedLiquidIntensity,
                     hasCustomBackground = hasCustomBg,
+                    followDesktopBackground = followDesktopBg,
                     onEditDarkMode = { anchor ->
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
@@ -327,17 +332,19 @@ fun SettingsScreen(
                         )
                     },
                     onEditThemePreset = { anchor ->
-                        val bgSeedColor = ThemePresetStore.backgroundSeedColor.value
+                        val seed = ThemePresetStore.backgroundSeedColor.value
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
                             alignEnd = true,
                             items = MgpThemePreset.entries.map { preset ->
                                 val isBgPreset = preset == MgpThemePreset.BACKGROUND
                                 val enabled = !isBgPreset || hasCustomBg
-                                val swatchColor = when (preset) {
-                                    MgpThemePreset.DYNAMIC -> dynamicPresetPrimary
-                                    MgpThemePreset.BACKGROUND -> bgSeedColor ?: dynamicPresetPrimary
-                                    else -> preset.swatchColor
+                                val swatchColor = if (preset == MgpThemePreset.DYNAMIC || preset == MgpThemePreset.BACKGROUND) {
+                                    resolvePresetPrimaryForSwatch(
+                                        context, preset, dynamicColorEnabledSetting, isDarkThemeForSwatch, seed,
+                                    )
+                                } else {
+                                    preset.swatchColor
                                 }
                                 LiquidMenuItem(
                                     label = preset.label,
@@ -355,7 +362,6 @@ fun SettingsScreen(
                                     },
                                     onClick = {
                                         ThemePresetStore.select(context, preset)
-                                        viewModel.setDynamicColor(preset == MgpThemePreset.DYNAMIC)
                                     },
                                 )
                             },
@@ -450,11 +456,15 @@ fun SettingsScreen(
     if (showCustomBgDialog) {
         CustomBackgroundDialog(
             hasBackground = hasCustomBg,
+            followDesktop = followDesktopBg,
             dim = customBgDim,
             onPickImage = {
                 backgroundPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                 )
+            },
+            onFollowDesktopChange = { follow ->
+                ThemePresetStore.setFollowDesktopBackground(context, follow)
             },
             onDimChange = { ThemePresetStore.setBackgroundDim(context, it) },
             onClear = {
