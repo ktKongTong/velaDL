@@ -125,10 +125,6 @@ class QuickJsPluginRuntime(
         return detail
     }
 
-    suspend fun clearDetailCache() {
-        detailCacheMutex.withLock { detailCache.clear() }
-    }
-
     private suspend fun invokeEntryFunction(
         plugin: LoadedPlugin,
         source: SearchSource,

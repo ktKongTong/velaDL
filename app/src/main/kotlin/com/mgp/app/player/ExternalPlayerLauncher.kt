@@ -3,7 +3,6 @@ package com.mgp.app.player
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.mgp.app.domain.model.guessVideoMimeType
@@ -11,51 +10,12 @@ import com.mgp.app.domain.model.isVideoFileName
 import java.io.File
 import java.util.Locale
 
-data class InstalledPlayer(
-    val packageName: String,
-    val label: String,
-)
-
 sealed interface PlayerLaunchResult {
     data object Launched : PlayerLaunchResult
     data class NotFound(val message: String = "未找到可用的外置播放器") : PlayerLaunchResult
 }
 
 object ExternalPlayerLauncher {
-
-    private val KNOWN_PLAYER_PACKAGES = listOf(
-        "org.videolan.vlc",
-        "is.xyz.mpv",
-        "com.mxtech.videoplayer.ad",
-        "com.mxtech.videoplayer.pro",
-        "com.brouken.player",
-    )
-
-    fun queryInstalledPlayers(context: Context): List<InstalledPlayer> {
-        val pm = context.packageManager
-        val probeIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse("http://127.0.0.1/video.mp4"), "video/*")
-        }
-        val resolved = pm.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        val selfPkg = context.packageName
-        return resolved
-            .asSequence()
-            .filter { it.activityInfo.packageName != selfPkg }
-            .distinctBy { it.activityInfo.packageName }
-            .map { info ->
-                InstalledPlayer(
-                    packageName = info.activityInfo.packageName,
-                    label = info.loadLabel(pm).toString().ifBlank { info.activityInfo.packageName },
-                )
-            }
-            .sortedWith(
-                compareBy<InstalledPlayer> { player ->
-                    val knownIdx = KNOWN_PLAYER_PACKAGES.indexOf(player.packageName)
-                    if (knownIdx >= 0) knownIdx else Int.MAX_VALUE
-                }.thenBy { it.label.lowercase() },
-            )
-            .toList()
-    }
 
     fun launchStream(
         context: Context,

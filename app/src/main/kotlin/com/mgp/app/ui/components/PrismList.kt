@@ -85,19 +85,6 @@ fun PrismListHeader(
     }
 }
 
-@Composable
-fun PrismListFooter(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = text,
-        style = PrismText.footnote,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-        modifier = modifier.padding(top = PrismSpacing.footerTopGap),
-    )
-}
-
 internal sealed class PrismRowEntry {
     class Standard(
         val rowModifier: Modifier = Modifier,

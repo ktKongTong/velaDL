@@ -117,7 +117,6 @@ class SettingsListTransformsTest {
         ) = Unit
 
         override suspend fun clearPluginSourceOverrides() = Unit
-        override suspend fun setMetaTubeConfig(baseUrl: String, token: String) = Unit
         override suspend fun setScraperProviderConfig(
             provider: ScraperProviderKey,
             baseUrl: String,

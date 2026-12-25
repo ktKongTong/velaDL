@@ -323,14 +323,6 @@ data class PluginFilterState(
                 toggleValues + fieldId
             },
         )
-
-    fun toRemoteParams(): Map<String, JsonElement> = buildMap {
-        singleValues.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
-        multiValues.forEach { (k, set) ->
-            if (set.isNotEmpty()) put(k, JsonArray(set.map(::JsonPrimitive)))
-        }
-        toggleValues.forEach { k -> put(k, JsonPrimitive(true)) }
-    }
 }
 
 data class PluginDynamicOption(

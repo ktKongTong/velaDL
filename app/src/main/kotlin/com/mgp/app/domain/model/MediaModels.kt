@@ -71,6 +71,3 @@ data class ParsedReleaseTitle(
             subtitleTag?.let(::add)
         }
 }
-
-fun MagnetResult.isEligibleForMediaScraping(): Boolean =
-    inlineMedia != null || !enrichStrategy.isNullOrBlank()

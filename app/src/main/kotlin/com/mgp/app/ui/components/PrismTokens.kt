@@ -107,9 +107,6 @@ fun prismSurfaceColor(level: PrismSurfaceLevel): Color {
 
 val LocalPrismSurfaceLevel = staticCompositionLocalOf { PrismSurfaceLevel.page }
 
-@Composable
-fun rememberPrismCardColor(): Color = prismSurfaceColor(LocalPrismSurfaceLevel.current)
-
 @Immutable
 data class PrismGroupShapeSpec(
     val topRadius: Dp,

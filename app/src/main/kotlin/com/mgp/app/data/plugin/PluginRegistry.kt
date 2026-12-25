@@ -122,8 +122,6 @@ class PluginRegistry(
     fun get(pluginId: String?): LoadedPlugin? =
         pluginId?.takeIf { it.isNotBlank() }?.let { id -> _pluginsFlow.value.firstOrNull { it.id == id } }
 
-    fun isBuiltIn(pluginId: String): Boolean = builtInById.containsKey(pluginId)
-
     fun resolveForSource(source: SearchSource): LoadedPlugin? = get(source.id)
 
     fun resolveSources(overrides: Map<String, PluginSourceOverride>): List<SearchSource> =
@@ -225,30 +223,6 @@ class PluginRegistry(
 
         _userPluginIdsFlow.value = _userPluginIdsFlow.value - pluginId
         _pluginsFlow.value = _pluginsFlow.value.filterNot { it.id == pluginId }
-    }
-
-    /** Restore a removed/overridden built-in plugin back to its bundled version. */
-    suspend fun restoreBuiltIn(pluginId: String): Unit = mutex.withLock {
-        val context = appContext ?: return@withLock
-        val builtIn = builtInById[pluginId] ?: return@withLock
-        File(context.filesDir, "$USER_PLUGINS_DIR/$pluginId").deleteRecursively()
-        writeRemovedBuiltIns(context, readRemovedBuiltIns(context) - pluginId)
-
-        val remainingUser = _pluginsFlow.value.filter { it.id !in builtInById }
-        val otherBuiltIn = _pluginsFlow.value.filter { it.id in builtInById && it.id != pluginId }
-        val remainingBuiltInIds = otherBuiltIn.map { p -> p.id }.toSet() + pluginId
-        _pluginsFlow.value = builtInById.values.filter { it.id in remainingBuiltInIds } + remainingUser
-        _userPluginIdsFlow.value = _userPluginIdsFlow.value - pluginId
-    }
-
-    suspend fun restoreAllBuiltIn(): Unit = mutex.withLock {
-        val context = appContext ?: return@withLock
-        val builtInIds = builtInById.keys.toSet()
-        val removed = readRemovedBuiltIns(context) - builtInIds
-        writeRemovedBuiltIns(context, removed)
-        val remainingUser = _pluginsFlow.value.filter { it.id !in builtInIds }
-        _pluginsFlow.value = builtInById.values.toList() + remainingUser
-        _userPluginIdsFlow.value = remainingUser.map { it.id }.toSet()
     }
 
     private fun extractAssetIcon(context: Context, manifest: PluginManifest): File? {

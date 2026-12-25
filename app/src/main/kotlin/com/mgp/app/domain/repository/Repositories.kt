@@ -11,11 +11,6 @@ import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
-data class SearchPage(
-    val results: List<MagnetResult>,
-    val nextCursor: String? = null,
-)
-
 data class SearchOutcome(
     val results: List<MagnetResult>,
     val errors: List<String> = emptyList(),
@@ -66,7 +61,6 @@ interface SettingsRepository {
     suspend fun clearSearchHistory()
     suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?)
     suspend fun clearPluginSourceOverrides()
-    suspend fun setMetaTubeConfig(baseUrl: String, token: String)
     suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String = "", token: String = "")
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)

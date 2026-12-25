@@ -132,7 +132,6 @@ enum class StreamingStrategy(val label: String, val description: String) {
 }
 
 data class AppSettings(
-    val downloadSubDir: String = "files/downloads",
     val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
     val dynamicColorEnabled: Boolean = true,
     val preferredPlayerPackage: String = "",

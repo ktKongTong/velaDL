@@ -90,11 +90,6 @@ class SettingsDataStore(
             ?: DownloadStorageMode.PRIVATE
 
         AppSettings(
-            downloadSubDir = if (resolvedStorageMode == DownloadStorageMode.PUBLIC_DOWNLOAD) {
-                "Download/mgp"
-            } else {
-                "files/downloads"
-            },
             storageMode = resolvedStorageMode,
             dynamicColorEnabled = prefs[Keys.dynamicColor] ?: true,
             torrentEngineId = prefs[Keys.torrentEngine]
@@ -267,13 +262,6 @@ class SettingsDataStore(
     suspend fun clearPluginSourceOverrides() {
         context.mgpDataStore.edit { prefs ->
             prefs.remove(Keys.pluginSourceOverridesJson)
-        }
-    }
-
-    suspend fun setMetaTubeConfig(baseUrl: String, token: String) {
-        context.mgpDataStore.edit { prefs ->
-            prefs[Keys.metaTubeBaseUrl] = baseUrl.trim().trimEnd('/')
-            prefs[Keys.metaTubeToken] = token.trim()
         }
     }
 

@@ -83,9 +83,6 @@ class LinkResolverRegistry(
         return prioritized
     }
 
-    fun canResolve(input: DownloadInput): Boolean =
-        matchingResolvers(input).isNotEmpty()
-
     companion object {
         fun normalizeId(raw: String): String = raw.trim().lowercase(Locale.ROOT)
     }

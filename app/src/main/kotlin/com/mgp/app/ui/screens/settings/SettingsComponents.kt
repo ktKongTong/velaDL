@@ -87,34 +87,6 @@ internal fun SettingsSectionHeader(
 }
 
 @Composable
-internal fun SettingsStatusPill(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier,
-    horizontalPadding: Int = 6,
-    verticalPadding: Int = 1,
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        modifier = modifier,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(
-                horizontal = horizontalPadding.dp,
-                vertical = verticalPadding.dp,
-            ),
-        )
-    }
-}
-
-@Composable
 internal fun SettingsDivider(
     modifier: Modifier = Modifier,
     insetStartDp: Int = 0,

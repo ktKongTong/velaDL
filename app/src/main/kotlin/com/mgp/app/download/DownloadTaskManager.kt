@@ -835,11 +835,6 @@ class DownloadTaskManager internal constructor(
             ?: false
     }
 
-    suspend fun supportsRangeStreaming(taskId: String): Boolean {
-        val task = getTaskFast(taskId) ?: return false
-        return engineFor(task) is RangeReadable
-    }
-
     fun supportsCloudMirror(task: DownloadTask): Boolean =
         engineFor(task)?.descriptor?.supports(EngineCapability.CLOUD_MIRROR) == true
 

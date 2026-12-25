@@ -68,15 +68,6 @@ class ImdbMetadataClient(
         return "连接成功（${media.title}）"
     }
 
-    suspend fun fetchMetaByImdbId(
-        imdbId: String,
-        isSeries: Boolean = false,
-    ): MediaInfo? {
-        val cleanId = imdbId.trim().lowercase(Locale.ROOT)
-        if (!IMDB_ID_REGEX.matches(cleanId)) return null
-        return fetchCinemetaMeta(cleanId, isSeries, fallback = null)
-    }
-
     private suspend fun fetchSuggestionJson(query: String): String {
         val bucket = resolveSuggestionBucket(query)
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")

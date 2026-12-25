@@ -590,12 +590,6 @@ class SettingsViewModel(
         }
     }
 
-    fun setMetaTubeConfig(baseUrl: String, token: String) {
-        viewModelScope.launch {
-            settingsRepository.setMetaTubeConfig(baseUrl, token)
-        }
-    }
-
     fun setScraperProviderConfig(
         provider: ScraperProviderKey,
         baseUrl: String = "",
@@ -710,10 +704,3 @@ internal fun isValidHttpUrl(raw: String): Boolean {
         trimmed.startsWith("http://", ignoreCase = true)) &&
         trimmed.length > 8
 }
-
-internal val TRACKER_LIST_PRESETS: List<Pair<String, String>> = listOf(
-    "TrackersList Best" to "https://cf.trackerslist.com/best.txt",
-    "TrackersList All" to "https://cf.trackerslist.com/all.txt",
-    "ngosang Best" to "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
-    "XIU2 Best" to "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt",
-)
