@@ -5,11 +5,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +27,7 @@ import com.mgp.app.intent.PendingExternalInput
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.ui.navigation.MgpAppShell
 import com.mgp.app.ui.theme.MgpTheme
+import com.mgp.app.ui.theme.ThemePresetStore
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
@@ -40,6 +43,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Match the window background to the persisted theme before the first Compose frame draws.
+        window.setBackgroundDrawable(
+            ColorDrawable(ThemePresetStore.resolveWindowBackgroundColor(this)),
+        )
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             captureExternalIntent(intent)
@@ -47,13 +54,18 @@ class MainActivity : ComponentActivity() {
         maybeRequestNotificationsPermission()
         resumeActiveTasksOnLaunch()
 
+        val initialDynamicColor = ThemePresetStore.readDynamicColorEnabledSync(this)
         setContent {
             val settings by settingsRepository.settings.collectAsStateWithLifecycle(
-                initialValue = AppSettings(),
+                initialValue = AppSettings(dynamicColorEnabled = initialDynamicColor),
             )
+            val effectiveDynamicColor = settings.dynamicColorEnabled
+            LaunchedEffect(effectiveDynamicColor) {
+                ThemePresetStore.mirrorDynamicColorEnabled(this@MainActivity, effectiveDynamicColor)
+            }
             MgpTheme(
                 darkTheme = isSystemInDarkTheme(),
-                dynamicColor = settings.dynamicColorEnabled,
+                dynamicColor = effectiveDynamicColor,
             ) {
                 MgpAppShell(
                     pendingExternalInput = pendingExternalInput,

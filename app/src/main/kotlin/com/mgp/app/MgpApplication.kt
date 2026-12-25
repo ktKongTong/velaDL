@@ -1,8 +1,17 @@
 package com.mgp.app
 
 import android.app.Application
+import android.util.Log
+import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.di.appModule
+import com.mgp.app.ui.theme.ThemePresetStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 
 class MgpApplication : Application() {
@@ -11,6 +20,21 @@ class MgpApplication : Application() {
         startKoin {
             androidContext(this@MgpApplication)
             modules(appModule)
+        }
+        // Load lightweight theme preferences synchronously before any Activity composes,
+        // and decode full-res wallpaper and plugins on background threads (never block frame 1).
+        ThemePresetStore.ensureLoaded(this)
+        ThemePresetStore.preloadWallpaperAsync(this)
+
+        val koin = GlobalContext.get()
+        val registry = koin.get<PluginRegistry>()
+        val json = koin.get<Json>()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                registry.ensureInitialized(this@MgpApplication, json)
+            }.onFailure { e ->
+                Log.w("MgpApplication", "Background plugin initialization failed; will retry on demand: ${e.message}")
+            }
         }
     }
 }

@@ -71,6 +71,7 @@ import com.mgp.app.ui.screens.settings.streamingStrategyShortLabel
 import com.mgp.app.ui.screens.settings.streamingStrategyShortDesc
 import com.mgp.app.ui.screens.settings.storageModeShortLabel
 import com.mgp.app.ui.theme.ThemePresetStore
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
@@ -103,11 +104,12 @@ fun SettingsScreen(
     ) { _ ->
         hasAllFilesAccess = DownloadTaskManager.hasPublicStorageAccess(context)
     }
+    val screenScope = androidx.compose.runtime.rememberCoroutineScope()
     val backgroundPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            ThemePresetStore.setCustomBackgroundFromUri(context, uri)
+            screenScope.launch { ThemePresetStore.setCustomBackgroundFromUri(context, uri) }
         }
     }
 

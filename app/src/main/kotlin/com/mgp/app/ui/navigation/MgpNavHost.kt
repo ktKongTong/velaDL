@@ -79,7 +79,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -211,40 +210,17 @@ fun MgpAppShell(
 
     val context = LocalContext.current
     val backgroundColor = MaterialTheme.colorScheme.background
-    val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
-    var customBgBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-
-    LaunchedEffect(customBgPath) {
-        val path = customBgPath
-        customBgBitmap = if (path.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(path, bounds)
-                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                    var sample = 1
-                    while (maxDim / sample > 2048) sample *= 2
-                    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-                        ?.asImageBitmap()
-                }.getOrNull()
-            }
-        }
-    }
+    // Pre-decoded by ThemePresetStore (thumbnail on frame 1, full-res once decoded in background).
+    val customBgBitmap by ThemePresetStore.wallpaperBitmap.collectAsStateWithLifecycle()
 
     val liquidMenuController = remember { LiquidMenuController() }
     val appToastController: AppToastController = org.koin.compose.koinInject()
-    // Records transparent page content only; combined with wallpaperBackdrop for dock glass sampling.
-    val rootBackdrop = rememberLayerBackdrop {
-        drawContent()
-    }
     val wallpaperBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
     }
-    val dockBackdrop = rememberCombinedBackdrop(wallpaperBackdrop, rootBackdrop)
+    val dockBackdrop = wallpaperBackdrop
 
     val statusPadding = WindowInsets.statusBars.asPaddingValues()
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -283,45 +259,39 @@ fun MgpAppShell(
                     )
                 }
             }
-            Box(
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                userScrollEnabled = !isDetailInTree,
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(rootBackdrop),
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 2,
-                    userScrollEnabled = !isDetailInTree,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = -size.width * 0.3f * pushProgress.value
+                    .graphicsLayer {
+                        translationX = -size.width * 0.3f * pushProgress.value
+                    },
+            ) { page ->
+                when (MgpDestination.entries[page]) {
+                    MgpDestination.Search -> SearchScreen(
+                        contentPadding = screenPadding,
+                        onOpenMagnet = { link ->
+                            tasksViewModel.openLinkOrPreview(
+                                rawUrl = link,
+                                onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
+                            )
                         },
-                ) { page ->
-                    when (MgpDestination.entries[page]) {
-                        MgpDestination.Search -> SearchScreen(
-                            contentPadding = screenPadding,
-                            onOpenMagnet = { link ->
-                                tasksViewModel.openLinkOrPreview(
-                                    rawUrl = link,
-                                    onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
-                                )
-                            },
-                            onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
-                            onNavigateToSettings = { selectTab(MgpDestination.Settings) },
-                            viewModel = searchViewModel,
-                        )
-                        MgpDestination.Tasks -> TasksScreen(
-                            contentPadding = screenPadding,
-                            viewModel = tasksViewModel,
-                        )
-                        MgpDestination.Settings -> SettingsScreen(
-                            contentPadding = screenPadding,
-                            onOpenSources = { detailStack.add("sources") },
-                            onOpenTrackers = { detailStack.add("trackers") },
-                            viewModel = settingsViewModel,
-                        )
-                    }
+                        onNavigateToTasks = { selectTab(MgpDestination.Tasks) },
+                        onNavigateToSettings = { selectTab(MgpDestination.Settings) },
+                        viewModel = searchViewModel,
+                    )
+                    MgpDestination.Tasks -> TasksScreen(
+                        contentPadding = screenPadding,
+                        viewModel = tasksViewModel,
+                    )
+                    MgpDestination.Settings -> SettingsScreen(
+                        contentPadding = screenPadding,
+                        onOpenSources = { detailStack.add("sources") },
+                        onOpenTrackers = { detailStack.add("trackers") },
+                        viewModel = settingsViewModel,
+                    )
                 }
             }
 

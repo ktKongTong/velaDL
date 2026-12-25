@@ -272,6 +272,7 @@ class SearchViewModel(
     private val appToastController: AppToastController,
 ) : ViewModel() {
     val queryState = TextFieldState()
+    private val appJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     private val isSearchingFlow = MutableStateFlow(false)
     private val isRefreshingFlow = MutableStateFlow(false)
@@ -631,6 +632,8 @@ class SearchViewModel(
             isSearchingFlow.value = true
             isRefreshingFlow.value = fromPullToRefresh
             hasSearchedFlow.value = true
+            // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
+            pluginRegistry.ensureInitialized(appContext, appJson)
             val enabledSources = settingsRepository.settings.first().sources.filter { it.enabled }
             val requestedSourceId = selectedSearchSourceIdFlow.value
             val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }

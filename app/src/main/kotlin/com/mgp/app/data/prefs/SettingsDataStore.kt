@@ -18,6 +18,7 @@ import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -134,7 +135,7 @@ class SettingsDataStore(
             tmdbBaseUrl = prefs[Keys.tmdbBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.themoviedb.org/3",
             tmdbApiKey = prefs[Keys.tmdbApiKey] ?: "",
         )
-    }
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
 
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
         context.mgpDataStore.edit { it[Keys.dynamicColor] = enabled }

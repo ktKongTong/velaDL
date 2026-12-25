@@ -3,6 +3,8 @@ package com.mgp.app.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -17,10 +19,11 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -32,10 +35,18 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mgp.app.ui.components.liquid.LiquidGlassIntensity
 import com.mgp.app.ui.components.liquid.LocalLiquidGlassStyle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.roundToInt
 
 enum class MgpThemePreset(
     val id: String,
@@ -77,7 +88,14 @@ object ThemePresetStore {
     private const val KEY_BG_PATH = "custom_bg_path"
     private const val KEY_BG_DIM = "custom_bg_dim"
     private const val KEY_LIQUID_INTENSITY = "liquid_intensity"
+    private const val KEY_BG_SEED_ARGB = "custom_bg_seed_argb"
+    private const val KEY_BG_THUMB_PATH = "custom_bg_thumb_path"
+    private const val KEY_DYNAMIC_COLOR_ENABLED = "mirror_dynamic_color_enabled"
+    private const val THUMB_MAX_DIM = 240
+    private const val WALLPAPER_MAX_DIM = 2560
     const val DEFAULT_BG_DIM = 0.72f
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
     val preset: StateFlow<MgpThemePreset> = _preset.asStateFlow()
@@ -97,9 +115,21 @@ object ThemePresetStore {
     private val _liquidIntensity = MutableStateFlow(LiquidGlassIntensity.default)
     val liquidIntensity: StateFlow<LiquidGlassIntensity> = _liquidIntensity.asStateFlow()
 
+    /** Decoded wallpaper ready to draw on frame 1 (thumbnail first, replaced by full-res once decoded). */
+    private val _wallpaperBitmap = MutableStateFlow<ImageBitmap?>(null)
+    val wallpaperBitmap: StateFlow<ImageBitmap?> = _wallpaperBitmap.asStateFlow()
+
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var fullResJob: Job? = null
+
+    /**
+     * Loads lightweight preferences synchronously (SharedPreferences + persisted seed color + tiny
+     * thumbnail) so the very first Compose frame already has the saved theme and background.
+     * Never decodes a full-resolution bitmap or runs color quantization on the caller thread.
+     */
     fun ensureLoaded(context: Context) {
         if (initialized) return
         synchronized(this) {
@@ -110,19 +140,86 @@ object ThemePresetStore {
             val savedPath = prefs.getString(KEY_BG_PATH, null)
             val validBgPath = savedPath?.takeIf { File(it).exists() }
             _customBackgroundPath.value = validBgPath
-            _backgroundSeedColor.value = validBgPath?.let { extractDominantSeedColor(it) }
             _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
             _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs.getString(KEY_LIQUID_INTENSITY, null))
+
+            if (validBgPath != null) {
+                val thumbPath = prefs.getString(KEY_BG_THUMB_PATH, null)
+                    ?: defaultThumbFile(context).absolutePath
+                val thumbFile = File(thumbPath)
+                val hasSeedCache = prefs.contains(KEY_BG_SEED_ARGB)
+                if (!thumbFile.exists() || !hasSeedCache) {
+                    // Runs in Application.onCreate (before Compose first frame). Decodes near 128px only,
+                    // writes the persistent cache so subsequent cold starts read prefs with zero bitmap IO.
+                    ensureThumbnailCache(validBgPath, thumbFile)
+                    val seed = extractDominantSeedColor(validBgPath)
+                    if (seed != null) {
+                        _backgroundSeedColor.value = seed
+                    }
+                    prefs.edit().apply {
+                        putString(KEY_BG_THUMB_PATH, thumbFile.absolutePath)
+                        if (seed != null) putInt(KEY_BG_SEED_ARGB, seed.toArgb())
+                    }.apply()
+                }
+                if (thumbFile.exists()) {
+                    decodeTinyThumbnail(thumbFile.absolutePath)?.let {
+                        _wallpaperBitmap.value = it.asImageBitmap()
+                    }
+                }
+                if (prefs.contains(KEY_BG_SEED_ARGB) && _backgroundSeedColor.value == null) {
+                    _backgroundSeedColor.value = Color(prefs.getInt(KEY_BG_SEED_ARGB, 0))
+                }
+            }
             initialized = true
+            if (validBgPath != null) {
+                startFullResolutionLoad(validBgPath)
+            }
         }
     }
+
+    /** Preloads the full-resolution wallpaper off the main thread so Compose never decodes it itself. */
+    fun preloadWallpaperAsync(context: Context) {
+        ensureLoaded(context)
+        val path = _customBackgroundPath.value ?: return
+        startFullResolutionLoad(path)
+    }
+
+    private fun startFullResolutionLoad(path: String) {
+        if (completedFullPath == path && _wallpaperBitmap.value != null) return
+        fullResJob?.cancel()
+        fullResJob = scope.launch {
+            val bitmap = decodeSampledBitmap(path, WALLPAPER_MAX_DIM) ?: return@launch
+            if (_customBackgroundPath.value == path) {
+                _wallpaperBitmap.value = bitmap.asImageBitmap()
+                completedFullPath = path
+            }
+        }
+    }
+
+    @Volatile
+    private var completedFullPath: String? = null
 
     fun select(context: Context, next: MgpThemePreset) {
         ensureLoaded(context)
         if (next == MgpThemePreset.BACKGROUND && _customBackgroundPath.value == null) return
         if (next == MgpThemePreset.BACKGROUND) {
+            val cached = _backgroundSeedColor.value
             val path = _customBackgroundPath.value
-            if (path != null) _backgroundSeedColor.value = extractDominantSeedColor(path)
+            if (cached != null) {
+                _backgroundSeedColor.value = cached
+            } else if (path != null) {
+                scope.launch {
+                    val seed = extractDominantSeedColor(path)
+                    if (seed != null && _customBackgroundPath.value == path) {
+                        _backgroundSeedColor.value = seed
+                        context.applicationContext
+                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt(KEY_BG_SEED_ARGB, seed.toArgb())
+                            .apply()
+                    }
+                }
+            }
         }
         _preset.value = next
         context.applicationContext
@@ -142,28 +239,50 @@ object ThemePresetStore {
             .apply()
     }
 
-    fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean {
+    suspend fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean {
         ensureLoaded(context)
         val appCtx = context.applicationContext
         val destFile = File(appCtx.filesDir, "custom_background_${System.currentTimeMillis()}.img")
-        val ok = runCatching {
-            appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return@runCatching false
-            destFile.exists() && destFile.length() > 0L
-        }.getOrDefault(false)
-        if (!ok) {
-            try { destFile.delete() } catch (_: Throwable) {}
-            return false
-        }
+        val prepared = withContext(Dispatchers.IO) {
+            val ok = runCatching {
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: return@runCatching false
+                destFile.exists() && destFile.length() > 0L
+            }.getOrDefault(false)
+            if (!ok) {
+                try { destFile.delete() } catch (_: Throwable) {}
+                return@withContext null
+            }
+
+            val thumbFile = defaultThumbFile(appCtx)
+            writeThumbnail(destFile.absolutePath, thumbFile)
+            val seed = extractDominantSeedColor(destFile.absolutePath)
+            val fullBitmap = decodeSampledBitmap(destFile.absolutePath, WALLPAPER_MAX_DIM)?.asImageBitmap()
+            Triple(thumbFile.absolutePath, seed, fullBitmap)
+        } ?: return false
+
+        val (thumbPath, seed, fullBitmap) = prepared
+        fullResJob?.cancel()
+        completedFullPath = destFile.absolutePath
         val oldPath = _customBackgroundPath.value
         _customBackgroundPath.value = destFile.absolutePath
-        _backgroundSeedColor.value = extractDominantSeedColor(destFile.absolutePath)
+        _backgroundSeedColor.value = seed
+        if (fullBitmap != null) {
+            _wallpaperBitmap.value = fullBitmap
+        } else {
+            decodeSampledBitmap(thumbPath, THUMB_MAX_DIM)?.let { _wallpaperBitmap.value = it.asImageBitmap() }
+        }
+
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_BG_PATH, destFile.absolutePath)
+            .apply {
+                putString(KEY_BG_PATH, destFile.absolutePath)
+                putString(KEY_BG_THUMB_PATH, thumbPath)
+                if (seed != null) putInt(KEY_BG_SEED_ARGB, seed.toArgb()) else remove(KEY_BG_SEED_ARGB)
+            }
             .apply()
         if (oldPath != null && oldPath != destFile.absolutePath) {
             try { File(oldPath).delete() } catch (_: Throwable) {}
@@ -175,8 +294,11 @@ object ThemePresetStore {
         ensureLoaded(context)
         val appCtx = context.applicationContext
         val oldPath = _customBackgroundPath.value
+        fullResJob?.cancel()
+        completedFullPath = null
         _customBackgroundPath.value = null
         _backgroundSeedColor.value = null
+        _wallpaperBitmap.value = null
         if (_preset.value == MgpThemePreset.BACKGROUND) {
             _preset.value = MgpThemePreset.DYNAMIC
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -187,9 +309,80 @@ object ThemePresetStore {
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_BG_PATH)
+            .remove(KEY_BG_THUMB_PATH)
+            .remove(KEY_BG_SEED_ARGB)
             .apply()
         if (oldPath != null) {
             try { File(oldPath).delete() } catch (_: Throwable) {}
+        }
+        try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
+    }
+
+    private fun defaultThumbFile(context: Context): File =
+        File(context.applicationContext.filesDir, "custom_background_thumb.jpg")
+
+    /** Decodes the pre-shrunk thumbnail JPEG directly without extra bitmap passes (~1ms). */
+    private fun decodeTinyThumbnail(path: String): Bitmap? = runCatching {
+        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+        })
+    }.getOrNull()
+
+    private fun ensureThumbnailCache(sourcePath: String, thumbFile: File) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(sourcePath, bounds)
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxSide <= 0) return
+            var sample = 1
+            while (maxSide / sample > THUMB_MAX_DIM * 2) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val src = BitmapFactory.decodeFile(sourcePath, opts) ?: return
+            try {
+                val longest = maxOf(src.width, src.height).coerceAtLeast(1)
+                val scale = (THUMB_MAX_DIM.toFloat() / longest).coerceAtMost(1f)
+                val w = (src.width * scale).roundToInt().coerceAtLeast(1)
+                val h = (src.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
+                FileOutputStream(thumbFile).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                }
+                if (scaled !== src) scaled.recycle()
+            } finally {
+                src.recycle()
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(path: String, maxDim: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (maxSide <= 0) return null
+        var sample = 1
+        while (maxSide / sample > maxDim * 2) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, opts)
+    }.getOrNull()
+
+    private fun writeThumbnail(sourcePath: String, thumbFile: File) {
+        val src = decodeSampledBitmap(sourcePath, THUMB_MAX_DIM) ?: return
+        try {
+            val longest = maxOf(src.width, src.height).coerceAtLeast(1)
+            val scale = (THUMB_MAX_DIM.toFloat() / longest).coerceAtMost(1f)
+            val w = (src.width * scale).roundToInt().coerceAtLeast(1)
+            val h = (src.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
+            FileOutputStream(thumbFile).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            if (scaled !== src) scaled.recycle()
+        } catch (_: Throwable) {
+        } finally {
+            src.recycle()
         }
     }
 
@@ -212,6 +405,46 @@ object ThemePresetStore {
             .edit()
             .putString(KEY_LIQUID_INTENSITY, next.id)
             .apply()
+    }
+
+    /** Synchronous mirror of DataStore's dynamicColorEnabled so frame 1 never flashes dynamic color. */
+    fun readDynamicColorEnabledSync(context: Context, defaultValue: Boolean = true): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, defaultValue)
+    }
+
+    fun mirrorDynamicColorEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DYNAMIC_COLOR_ENABLED, enabled)
+            .apply()
+    }
+
+    /** Resolves the window background color synchronously so the cold-start splash matches the first frame. */
+    fun resolveWindowBackgroundColor(context: Context): Int {
+        ensureLoaded(context)
+        val nightMask = context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val systemDark = nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dark = when (_darkMode.value) {
+            MgpDarkMode.SYSTEM -> systemDark
+            MgpDarkMode.LIGHT -> false
+            MgpDarkMode.DARK -> true
+        }
+        val preset = _preset.value
+        val seed = _backgroundSeedColor.value
+        val scheme = when {
+            preset == MgpThemePreset.BACKGROUND && seed != null -> seedColorScheme(seed, dark)
+            preset == MgpThemePreset.BACKGROUND && dark -> FallbackDarkColorScheme
+            preset == MgpThemePreset.BACKGROUND -> FallbackLightColorScheme
+            preset == MgpThemePreset.DYNAMIC && readDynamicColorEnabledSync(context) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            dark -> presetDarkColorScheme(preset)
+            else -> presetLightColorScheme(preset)
+        }
+        return scheme.background.toArgb()
     }
 }
 
@@ -317,15 +550,29 @@ val MgpTypography = Typography(
  * and mid-tone over near-black or near-white pixels).
  */
 private fun extractDominantSeedColor(filePath: String): Color? = runCatching {
-    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-    val bmp = android.graphics.BitmapFactory.decodeFile(filePath, opts) ?: return null
-    val w = bmp.width.coerceAtMost(128)
-    val h = bmp.height.coerceAtMost(128)
-    val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(filePath, bounds)
+    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+    if (maxSide <= 0) return null
+    // Decode directly near 128px instead of decoding a multi-megapixel bitmap and downscaling.
+    var sample = 1
+    while (maxSide / sample > 256) sample *= 2
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val bmp = BitmapFactory.decodeFile(filePath, opts) ?: return null
+    val w = bmp.width.coerceAtMost(128).coerceAtLeast(1)
+    val h = bmp.height.coerceAtMost(128).coerceAtLeast(1)
+    val scaled = if (w == bmp.width && h == bmp.height) {
+        bmp
+    } else {
+        Bitmap.createScaledBitmap(bmp, w, h, true)
+    }
     val pixels = IntArray(w * h)
     scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+    if (scaled !== bmp) scaled.recycle()
     bmp.recycle()
-    scaled.recycle()
     pickSeedColorFromPixels(pixels)
 }.getOrNull()
 
@@ -448,7 +695,8 @@ fun MgpTheme(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    LaunchedEffect(context) { ThemePresetStore.ensureLoaded(context) }
+    // Synchronous lightweight load so the first frame uses the persisted theme and seed color.
+    ThemePresetStore.ensureLoaded(context)
     val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val bgSeedColor by ThemePresetStore.backgroundSeedColor.collectAsStateWithLifecycle()

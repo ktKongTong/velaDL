@@ -93,7 +93,9 @@ class SettingsViewModel(
     private val isBatchProbingFlow = MutableStateFlow(false)
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
-    private val networkDiagFlow = MutableStateFlow(torrentEngineManager.networkDiagnosticsSummary())
+    // Default placeholder avoids synchronous ConnectivityManager Binder IPC during ViewModel construction;
+    // real diagnostics are refreshed asynchronously in refreshDhtStatus().
+    private val networkDiagFlow = MutableStateFlow(com.mgp.app.torrent.EngineNetworkDiagnostics())
     private var batchProbeJob: Job? = null
     private var trackerSyncJob: Job? = null
 

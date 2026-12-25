@@ -5,19 +5,36 @@ import android.util.Log
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginSourceOverride
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
 
 data class LoadedPlugin(
     val manifest: PluginManifest,
-    val scriptSource: String,
+    private val scriptSourceValue: String? = null,
     val iconFile: File? = null,
+    private val scriptLoader: (() -> String)? = null,
 ) {
+    private val cachedScript: String by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        scriptSourceValue ?: scriptLoader?.invoke().orEmpty()
+    }
+
+    val scriptSource: String get() = cachedScript
+
+    constructor(
+        manifest: PluginManifest,
+        scriptSource: String,
+        iconFile: File? = null,
+    ) : this(manifest = manifest, scriptSourceValue = scriptSource, iconFile = iconFile, scriptLoader = null)
+
     val id: String get() = manifest.id
 
     fun toSearchSource(override: PluginSourceOverride? = null): SearchSource {
@@ -65,6 +82,41 @@ class PluginRegistry(
     private var jsonCodec: Json? = null
     private var builtInById: Map<String, LoadedPlugin> = plugins.associateBy { it.id }
 
+    @Volatile
+    private var initJob: Deferred<Boolean>? = null
+
+    /** Non-blocking lazy initialization: loads manifests and user plugins on Dispatchers.IO once. */
+    suspend fun ensureInitialized(context: Context, json: Json): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        val winner = synchronized(this) {
+            val current = initJob
+            if (current != null) {
+                current
+            } else {
+                initJob = deferred
+                deferred
+            }
+        }
+        if (winner === deferred) {
+            try {
+                mutex.withLock {
+                    appContext = context.applicationContext
+                    jsonCodec = json
+                    if (_pluginsFlow.value.isEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            loadInternal(context.applicationContext, json)
+                        }
+                    }
+                }
+                deferred.complete(true)
+            } catch (t: Throwable) {
+                deferred.completeExceptionally(t)
+                synchronized(this) { if (initJob === deferred) initJob = null }
+            }
+        }
+        return winner.await()
+    }
+
     fun all(): List<LoadedPlugin> = _pluginsFlow.value
 
     fun get(pluginId: String?): LoadedPlugin? =
@@ -96,8 +148,17 @@ class PluginRegistry(
     suspend fun initialize(context: Context, json: Json) = mutex.withLock {
         appContext = context.applicationContext
         jsonCodec = json
+        withContext(Dispatchers.IO) {
+            loadInternal(context.applicationContext, json)
+        }
+        (initJob as? CompletableDeferred<Boolean>)?.complete(true)
+    }
+
+    private fun loadInternal(context: Context, json: Json) {
         val rawBuiltIn = loadFromAssets(context, json)
-        val builtIn = rawBuiltIn.map { lp -> lp.copy(iconFile = extractAssetIcon(context, lp.manifest)) }
+        val builtIn = rawBuiltIn.map { lp ->
+            lp.copy(iconFile = extractAssetIcon(context, lp.manifest))
+        }
         builtInById = builtIn.associateBy { it.id }
 
         val removed = readRemovedBuiltIns(context)
@@ -109,14 +170,14 @@ class PluginRegistry(
         val dirs = uDir.listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
         for (dir in dirs) {
             runCatching {
-                val manifestText = File(dir, "manifest.json").readText(Charsets.UTF_8)
-                val scriptText = File(dir, "main.js").readText(Charsets.UTF_8)
-                val manifest = json.decodeFromString(PluginManifest.serializer(), manifestText)
+                val manifestFile = File(dir, "manifest.json")
+                val scriptFile = File(dir, "main.js")
+                val manifest = json.decodeFromString(PluginManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
                 if (manifest.id == dir.name && manifest.id.isNotBlank()) {
                     merged[manifest.id] = LoadedPlugin(
                         manifest = manifest,
-                        scriptSource = scriptText,
                         iconFile = PluginPackageInstaller.resolveIconFile(dir, manifest),
+                        scriptLoader = { scriptFile.readText(Charsets.UTF_8) },
                     )
                     userIds += manifest.id
                 }
@@ -245,13 +306,21 @@ class PluginRegistry(
                 val manifestText = runCatching {
                     assets.open("$ASSETS_ROOT/$dir/manifest.json").bufferedReader().use { it.readText() }
                 }.getOrNull() ?: continue
-                val scriptText = runCatching {
-                    assets.open("$ASSETS_ROOT/$dir/main.js").bufferedReader().use { it.readText() }
-                }.getOrNull() ?: continue
+                val scriptPath = "$ASSETS_ROOT/$dir/main.js"
+                val hasScript = runCatching {
+                    assets.open(scriptPath).use { it.available() > 0 }
+                }.getOrDefault(false)
+                if (!hasScript) continue
                 try {
                     val manifest = json.decodeFromString(PluginManifest.serializer(), manifestText)
                     if (manifest.id.isNotBlank()) {
-                        loaded += LoadedPlugin(manifest = manifest, scriptSource = scriptText)
+                        loaded += LoadedPlugin(
+                            manifest = manifest,
+                            iconFile = null,
+                            scriptLoader = {
+                                assets.open(scriptPath).bufferedReader().use { it.readText() }
+                            },
+                        )
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Skipping plugin '$dir': ${t::class.simpleName}: ${t.message}")

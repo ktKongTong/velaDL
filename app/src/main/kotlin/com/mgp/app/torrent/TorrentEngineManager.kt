@@ -564,7 +564,11 @@ class TorrentEngineManager(
 
     override val providerType = DownloadProviderType.TORRENT
 
-    private val sessionManager = SessionManager()
+    // Lazy: loading libtorrent4j native libraries and creating SessionManager is expensive (~0.4s),
+    // and must never happen during app startup before the first frame is drawn.
+    private val sessionManager: SessionManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SessionManager()
+    }
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
