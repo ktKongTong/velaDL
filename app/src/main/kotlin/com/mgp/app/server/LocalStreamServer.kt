@@ -18,6 +18,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -417,7 +418,9 @@ class LocalStreamServer(
         )
         if (mirrorUrls.isEmpty()) return null
 
+        // Keep direct remote mirror playback independent of the search/metadata proxy.
         val mirrorClient = okHttpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()

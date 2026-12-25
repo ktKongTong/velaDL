@@ -55,6 +55,7 @@ class SettingsDataStore(
         val syncedTrackersJson = stringPreferencesKey("synced_trackers_json")
         val trackerListUpdatedAt = longPreferencesKey("tracker_list_updated_at")
         val customTrackersJson = stringPreferencesKey("custom_trackers_json")
+        val searchProxyUrl = stringPreferencesKey("search_proxy_url")
         val metaTubeBaseUrl = stringPreferencesKey("metatube_base_url")
         val metaTubeToken = stringPreferencesKey("metatube_token")
         val bangumiBaseUrl = stringPreferencesKey("bangumi_base_url")
@@ -126,6 +127,7 @@ class SettingsDataStore(
             syncedTrackers = syncedTrackers,
             trackerListUpdatedAtMs = prefs[Keys.trackerListUpdatedAt] ?: 0L,
             customTrackers = customTrackers,
+            searchProxyUrl = prefs[Keys.searchProxyUrl] ?: "",
             searchHistory = history,
             sources = sources,
             metaTubeBaseUrl = prefs[Keys.metaTubeBaseUrl] ?: "",
@@ -307,6 +309,10 @@ class SettingsDataStore(
 
     suspend fun setDhtBootstrapNodes(nodes: String) {
         context.mgpDataStore.edit { it[Keys.dhtBootstrapNodes] = nodes.trim() }
+    }
+
+    suspend fun setSearchProxyUrl(url: String) {
+        context.mgpDataStore.edit { it[Keys.searchProxyUrl] = url.trim() }
     }
 
     suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {

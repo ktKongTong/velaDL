@@ -70,6 +70,7 @@ interface SettingsRepository {
     suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String = "", token: String = "")
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)
+    suspend fun setSearchProxyUrl(url: String)
     suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {
         setDhtBootstrapNodes(transform(settings.first().dhtBootstrapNodes))
     }

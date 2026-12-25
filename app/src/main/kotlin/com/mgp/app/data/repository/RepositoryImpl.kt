@@ -261,6 +261,9 @@ class SettingsRepositoryImpl(
     override suspend fun setDhtBootstrapNodes(nodes: String) =
         dataStore.setDhtBootstrapNodes(nodes)
 
+    override suspend fun setSearchProxyUrl(url: String) =
+        dataStore.setSearchProxyUrl(url)
+
     override suspend fun updateDhtBootstrapNodes(transform: (String) -> String) =
         dataStore.updateDhtBootstrapNodes(transform)
 

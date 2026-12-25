@@ -11,6 +11,8 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.AppProxyConfig
+import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.data.remote.metadata.TmdbMetadataClient
@@ -85,6 +87,7 @@ class SettingsViewModel(
     private val downloadTaskManager: DownloadTaskManager,
     private val httpClient: HttpClient,
     private val json: Json,
+    private val proxySelector: DynamicAppProxySelector,
 ) : ViewModel() {
     fun appContextPublic(): android.content.Context = appContext
 
@@ -600,6 +603,14 @@ class SettingsViewModel(
     ) {
         viewModelScope.launch {
             settingsRepository.setScraperProviderConfig(provider, baseUrl, token)
+        }
+    }
+
+    fun setSearchProxyUrl(url: String) {
+        val normalized = AppProxyConfig.parse(url)?.toUrlString() ?: ""
+        proxySelector.updateFromUrl(normalized)
+        viewModelScope.launch {
+            settingsRepository.setSearchProxyUrl(normalized)
         }
     }
 

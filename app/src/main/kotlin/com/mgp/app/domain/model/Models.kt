@@ -155,6 +155,7 @@ data class AppSettings(
     val syncedTrackers: List<String> = emptyList(),
     val trackerListUpdatedAtMs: Long = 0L,
     val customTrackers: List<String> = emptyList(),
+    val searchProxyUrl: String = "",
     val searchHistory: List<String> = emptyList(),
     val sources: List<SearchSource> = emptyList(),
     val metaTubeBaseUrl: String = "",

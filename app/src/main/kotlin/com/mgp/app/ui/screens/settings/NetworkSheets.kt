@@ -2,9 +2,16 @@ package com.mgp.app.ui.screens.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Text
+import com.mgp.app.data.remote.AppProxyConfig
+import com.mgp.app.data.remote.AppProxyMode
+import com.mgp.app.ui.components.PrismSpacing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -114,6 +121,89 @@ internal fun DhtBootstrapSheet(
                     value = input,
                     placeholder = "host:port，支持逗号分隔",
                     onValueChange = { input = it },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SearchProxySheet(
+    currentUrl: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initial = remember(currentUrl) { AppProxyConfig.parse(currentUrl) ?: AppProxyConfig.DIRECT }
+    var mode by remember(initial) { mutableStateOf(initial.mode) }
+    var address by remember(initial) {
+        mutableStateOf(
+            if (initial.isEnabled) "${initial.host}:${initial.port}" else "",
+        )
+    }
+
+    val parsed = remember(mode, address) {
+        if (mode == AppProxyMode.DIRECT) {
+            AppProxyConfig.DIRECT
+        } else {
+            AppProxyConfig.parse(address, fallbackMode = mode)
+        }
+    }
+    val canSave = mode == AppProxyMode.DIRECT || (parsed != null && parsed.isEnabled)
+    val errorText = if (mode != AppProxyMode.DIRECT && address.isNotBlank() && parsed == null) {
+        "请输入有效的 host:port（如 127.0.0.1:7890）"
+    } else {
+        null
+    }
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        onLeadingClick = onDismiss,
+        title = "代理",
+        actions = listOf(
+            AppSheetAction(
+                icon = Icons.Rounded.Check,
+                description = "保存",
+                enabled = canSave,
+                onClick = {
+                    if (canSave) {
+                        onSave(parsed?.toUrlString().orEmpty())
+                    }
+                },
+            ),
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PrismSpacing.pageMargin, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppProxyMode.entries.forEach { entry ->
+                FilterChip(
+                    selected = mode == entry,
+                    onClick = { mode = entry },
+                    label = { Text(entry.label) },
+                )
+            }
+        }
+        PrismSection(
+            title = null,
+            isFirst = false,
+            footer = errorText ?: if (mode != AppProxyMode.DIRECT) "例如 127.0.0.1:7890" else null,
+        ) {
+            if (mode != AppProxyMode.DIRECT) {
+                textFieldRow(
+                    title = "代理地址",
+                    value = address,
+                    placeholder = "127.0.0.1:7890",
+                    onValueChange = { address = it },
+                )
+            } else {
+                actionRow(
+                    title = "当前模式",
+                    value = "直连（不使用代理）",
+                    showChevron = false,
+                    onClick = null,
                 )
             }
         }

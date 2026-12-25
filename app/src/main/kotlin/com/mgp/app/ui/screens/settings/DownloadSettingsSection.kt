@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VpnKey
+import com.mgp.app.data.remote.AppProxyConfig
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,11 +51,15 @@ internal fun GeneralSectionCard(
     settings: AppSettings,
     activeEngineDescriptor: EngineDescriptor?,
     onOpenSources: () -> Unit,
+    onEditSearchProxy: () -> Unit,
     onEditStreamingStrategy: (Rect) -> Unit,
 ) {
     val supportsStreamingStrategy = activeEngineDescriptor?.supports(
         EngineCapability.STREAMING_STRATEGY,
     ) ?: false
+    val proxySummary = remember(settings.searchProxyUrl) {
+        (AppProxyConfig.parse(settings.searchProxyUrl) ?: AppProxyConfig.DIRECT).toSummaryLabel()
+    }
 
     var streamingAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
@@ -64,6 +70,14 @@ internal fun GeneralSectionCard(
             onClick = onOpenSources,
         )
 
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "代理",
+            icon = Icons.Rounded.VpnKey,
+            value = proxySummary,
+            onClick = onEditSearchProxy,
+        )
 
         SettingsDivider(insetStartDp = 52)
 
@@ -171,9 +185,6 @@ internal fun NetworkDiscoverySectionCard(
     val supportsTcpPriority = activeEngineDescriptor?.supports(
         EngineCapability.TCP_PRIORITY,
     ) ?: false
-    val supportsIpv6Policy = activeEngineDescriptor?.supports(
-        EngineCapability.IPV6_POLICY,
-    ) ?: false
     var maxConnAnchor by remember { mutableStateOf(Rect.Zero) }
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
     val bootstrapCount = settings.dhtBootstrapNodes
@@ -194,7 +205,6 @@ internal fun NetworkDiscoverySectionCard(
         SettingsToggleRow(
             title = "启用 IPv6",
             icon = Icons.Rounded.Public,
-            subtitle = if (supportsIpv6Policy) null else "当前引擎仅支持开关，无双栈探测",
             checked = ipv6Enabled,
             onCheckedChange = onToggleIpv6,
         )

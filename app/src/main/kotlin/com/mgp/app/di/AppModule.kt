@@ -11,6 +11,7 @@ import com.mgp.app.data.plugin.ImageRequestPolicy
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.remote.TorrentFileClient
 import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.data.remote.createAppHttpClient
@@ -70,8 +71,10 @@ val appModule = module {
         }
     }
 
+    single { DynamicAppProxySelector() }
     single {
         OkHttpClient.Builder()
+            .proxySelector(get<DynamicAppProxySelector>())
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -220,5 +223,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

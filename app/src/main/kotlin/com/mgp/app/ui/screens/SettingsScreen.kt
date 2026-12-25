@@ -62,6 +62,7 @@ import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.data.prefs.ScraperProviderKey
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
 import com.mgp.app.ui.screens.settings.RateLimitSliderSheet
+import com.mgp.app.ui.screens.settings.SearchProxySheet
 import com.mgp.app.ui.screens.settings.DOWNLOAD_RATE_STEPS
 import com.mgp.app.ui.screens.settings.UPLOAD_RATE_STEPS
 import com.mgp.app.ui.screens.settings.SettingsSectionHeader
@@ -141,6 +142,7 @@ fun SettingsScreen(
     var editingScraperProvider by remember { mutableStateOf<ScraperProviderKey?>(null) }
     var rateLimitSheetTarget by remember { mutableStateOf<String?>(null) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
+    var showSearchProxySheet by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel) {
         viewModel.ensureTrackerSubscriptionsLoaded()
     }
@@ -188,6 +190,7 @@ fun SettingsScreen(
                     settings = settings,
                     activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
                     onOpenSources = onOpenSources,
+                    onEditSearchProxy = { showSearchProxySheet = true },
                     onEditStreamingStrategy = { anchor ->
                         val strategyItems = StreamingStrategy.entries.map { strategy ->
                             LiquidMenuItem(
@@ -452,6 +455,17 @@ fun SettingsScreen(
                 viewModel.updateDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             },
             onDismiss = { showDhtBootstrapSheet = false },
+        )
+    }
+    if (showSearchProxySheet) {
+        SearchProxySheet(
+            currentUrl = settings.searchProxyUrl,
+            onSave = { proxyUrl ->
+                viewModel.setSearchProxyUrl(proxyUrl)
+                showSearchProxySheet = false
+                appToast?.show(if (proxyUrl.isBlank()) "已切换为直连" else "已保存代理设置")
+            },
+            onDismiss = { showSearchProxySheet = false },
         )
     }
     if (showCustomBgDialog) {

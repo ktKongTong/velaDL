@@ -125,6 +125,7 @@ class SettingsListTransformsTest {
         ) = Unit
 
         override suspend fun setDhtEnabled(enabled: Boolean) = Unit
+        override suspend fun setSearchProxyUrl(url: String) = Unit
         override suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) = Unit
         override suspend fun saveCustomTrackers(trackers: List<String>) = Unit
     }
