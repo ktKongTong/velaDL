@@ -48,6 +48,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -117,6 +118,7 @@ dependencies {
 
     implementation(libs.kyant.backdrop)
     implementation(libs.material.color.utilities)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.kyant.shapes)
     implementation(libs.quickjs.kt)
 
