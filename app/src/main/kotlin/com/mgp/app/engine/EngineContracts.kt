@@ -34,8 +34,6 @@ value class EngineId(val value: String) {
         val EXTERNAL: EngineId = EngineId(EXTERNAL_VALUE)
 
         fun normalizeRaw(raw: String): String = raw.trim().lowercase(Locale.ROOT)
-
-        fun normalized(raw: String): EngineId = EngineId(normalizeRaw(raw))
     }
 }
 

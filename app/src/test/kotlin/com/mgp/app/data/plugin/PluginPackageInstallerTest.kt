@@ -1,6 +1,5 @@
 package com.mgp.app.data.plugin
 
-import com.mgp.app.domain.plugin.PluginManifest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

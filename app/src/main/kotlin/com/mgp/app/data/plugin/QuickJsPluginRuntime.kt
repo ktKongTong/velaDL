@@ -238,14 +238,13 @@ class QuickJsPluginRuntime(
         val headers = (request["headers"] as? JsonObject)?.let { parseHeadersObject(it) }.orEmpty()
 
         validatePluginUrl(url, allowedHosts)
-        val requestUrl = url
         val requestMethod = when (method) {
             "GET" -> HttpMethod.Get
             "POST" -> HttpMethod.Post
             else -> throw IllegalArgumentException("不支持的请求方法: $method")
         }
         val fetched = httpClient.prepareRequest {
-            url(requestUrl)
+            url(url)
             this.method = requestMethod
             timeout {
                 connectTimeoutMillis = PLUGIN_CONNECT_TIMEOUT_MS

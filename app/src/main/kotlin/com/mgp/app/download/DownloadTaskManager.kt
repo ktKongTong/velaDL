@@ -782,11 +782,6 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun resolveMediaFile(taskId: String, fileIndex: Int): File? {
-        val task = getTaskFast(taskId) ?: return null
-        return engineFor(task)?.resolveMediaFile(task, fileIndex)
-    }
-
     /**
      * Returns the on-disk [File] only when the target file is verified fully downloaded
      * (never for sparse/in-progress BitTorrent files, which must still be streamed).
@@ -841,8 +836,7 @@ class DownloadTaskManager internal constructor(
 
     /**
      * Returns an engine-hosted direct local playback URL when the task's bound engine implements
-     * [StreamUrlProvider], allowing external players to bypass `LocalStreamServer` when no proxy
-     * workaround is active.
+     * [StreamUrlProvider], allowing external players to bypass `LocalStreamServer`.
      */
     fun resolveDirectStreamUrl(task: DownloadTask, fileIndex: Int): String? =
         (engineFor(task) as? StreamUrlProvider)
@@ -902,11 +896,6 @@ class DownloadTaskManager internal constructor(
                 (engine as? TorrentCapability)?.setWebSeedMirror(id, normalized)
             }
         }
-    }
-
-    suspend fun boostFileForPlayback(taskId: String, fileIndex: Int) {
-        val task = taskRepository.getTask(taskId.lowercase()) ?: return
-        (engineFor(task) as? RangeReadable)?.prepareFile(task, fileIndex)
     }
 
     private fun notifyProvidersPlaybackPriority(taskId: String?, throttleBackground: Boolean) {

@@ -353,7 +353,7 @@ class DownloadTaskManagerTest {
             "6666666666666666666666666666666666666666",
         )
         hashes.forEachIndexed { idx, hash ->
-            manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=Task$idx").getOrThrow()
+            assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=Task$idx").isSuccess)
         }
 
         // Default concurrency limit is 5, so the 6th task queues cleanly without starting provider

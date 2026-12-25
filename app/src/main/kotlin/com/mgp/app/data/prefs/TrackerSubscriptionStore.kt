@@ -47,22 +47,8 @@ object TrackerSubscriptionStore {
             val loaded = raw?.let {
                 runCatching { json.decodeFromString<List<TrackerSubscription>>(it) }.getOrNull()
             }
-            val initial = if (loaded != null) {
-                loaded
-            } else {
-                val seedUrl = legacyUrl.trim().ifBlank { AppSettings.DEFAULT_TRACKER_LIST_URL }
-                listOf(
-                    TrackerSubscription(
-                        id = "default_best",
-                        url = seedUrl,
-                        label = if (seedUrl == AppSettings.DEFAULT_TRACKER_LIST_URL) "TrackersList Best" else "",
-                        trackers = legacySyncedTrackers,
-                        lastSyncedAtMs = legacyUpdatedAtMs,
-                    ),
-                )
-            }
-            // Self-heal: an earlier race seeded a default URL with empty trackers before DataStore emitted.
             val healed = if (loaded != null) {
+                // Self-heal: an earlier race seeded a default URL with empty trackers before DataStore emitted.
                 loaded.map { sub ->
                     val looksLikeStaleSeed = legacySyncedTrackers.isNotEmpty() && sub.trackers.isEmpty() &&
                         (sub.url == AppSettings.DEFAULT_TRACKER_LIST_URL || sub.id == "default_best")
@@ -86,7 +72,16 @@ object TrackerSubscriptionStore {
                     }
                 }
             } else {
-                initial
+                val seedUrl = legacyUrl.trim().ifBlank { AppSettings.DEFAULT_TRACKER_LIST_URL }
+                listOf(
+                    TrackerSubscription(
+                        id = "default_best",
+                        url = seedUrl,
+                        label = if (seedUrl == AppSettings.DEFAULT_TRACKER_LIST_URL) "TrackersList Best" else "",
+                        trackers = legacySyncedTrackers,
+                        lastSyncedAtMs = legacyUpdatedAtMs,
+                    ),
+                )
             }
             _subscriptions.value = healed
             if (raw == null || healed != loaded) {

@@ -142,16 +142,6 @@ class PluginRegistry(
         return merged
     }
 
-    /** Load built-in plugins plus any user-installed plugins persisted on disk. */
-    suspend fun initialize(context: Context, json: Json) = mutex.withLock {
-        appContext = context.applicationContext
-        jsonCodec = json
-        withContext(Dispatchers.IO) {
-            loadInternal(context.applicationContext, json)
-        }
-        (initJob as? CompletableDeferred<Boolean>)?.complete(true)
-    }
-
     private fun loadInternal(context: Context, json: Json) {
         val rawBuiltIn = loadFromAssets(context, json)
         val builtIn = rawBuiltIn.map { lp ->
@@ -272,7 +262,7 @@ class PluginRegistry(
         private const val BUILTIN_ICON_DIR = "plugin_icons"
         private const val REMOVED_BUILT_IN_FILE = "removed_builtin_plugins.txt"
 
-        fun loadFromAssets(context: Context, json: Json): List<LoadedPlugin> {
+        private fun loadFromAssets(context: Context, json: Json): List<LoadedPlugin> {
             val assets = context.assets
             val dirs = runCatching { assets.list(ASSETS_ROOT).orEmpty().sorted() }.getOrDefault(emptyList())
             val loaded = mutableListOf<LoadedPlugin>()

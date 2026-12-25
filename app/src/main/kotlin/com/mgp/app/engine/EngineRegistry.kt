@@ -44,13 +44,6 @@ class EngineRegistry(
         }
     }
 
-    fun unregister(engineId: String): DownloadEngine? {
-        val normalized = EngineId.normalizeRaw(engineId)
-        synchronized(lock) {
-            return engines.remove(normalized)
-        }
-    }
-
     fun get(engineId: String): DownloadEngine? {
         val normalized = EngineId.normalizeRaw(engineId)
         if (normalized.isEmpty()) return null
@@ -58,8 +51,6 @@ class EngineRegistry(
             return engines[normalized]
         }
     }
-
-    fun get(engineId: EngineId): DownloadEngine? = get(engineId.value)
 
     fun require(engineId: String): DownloadEngine =
         get(engineId) ?: throw IllegalStateException(
@@ -192,11 +183,6 @@ class EngineRegistry(
 
     fun activeDiagnostics(): EngineDiagnostics =
         defaultTorrentEngine()?.diagnostics() ?: EngineDiagnostics(engineId = defaultTorrentEngineId)
-
-    fun activeDhtStatus(): Pair<Boolean, Long> {
-        val diag = activeDiagnostics()
-        return diag.dhtRunning to diag.dhtNodes
-    }
 
     fun availableFreeSpaceBytes(): Long =
         defaultTorrentEngine()?.availableFreeSpaceBytes()

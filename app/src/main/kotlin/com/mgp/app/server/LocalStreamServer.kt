@@ -66,6 +66,15 @@ class LocalStreamServer(
     private var executor: ExecutorService? = null
     private val activeStreamSeq = ConcurrentHashMap<String, AtomicLong>()
 
+    // Keep direct remote mirror playback independent of the search/metadata proxy.
+    private val mirrorHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     @Volatile
     private var sessionToken: String = ""
 
@@ -118,11 +127,6 @@ class LocalStreamServer(
         }
 
         return next
-    }
-
-    fun isValidToken(token: String): Boolean {
-        val current = sessionToken
-        return current.isNotBlank() && token == current
     }
 
     fun buildStreamUrl(infoHash: String, fileIndex: Int, fileName: String): String {
@@ -418,20 +422,13 @@ class LocalStreamServer(
         )
         if (mirrorUrls.isEmpty()) return null
 
-        // Keep direct remote mirror playback independent of the search/metadata proxy.
-        val mirrorClient = okHttpClient.newBuilder()
-            .proxy(Proxy.NO_PROXY)
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .build()
-
         for (url in mirrorUrls) {
             val req = Request.Builder()
                 .url(url)
                 .header("Range", "bytes=$start-$end")
                 .header("User-Agent", "mgp/1.0 (Android)")
                 .build()
-            val call = mirrorClient.newCall(req)
+            val call = mirrorHttpClient.newCall(req)
             try {
                 val resp = call.execute()
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
