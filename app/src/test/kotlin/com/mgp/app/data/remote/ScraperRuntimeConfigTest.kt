@@ -64,12 +64,12 @@ class ScraperRuntimeConfigTest {
     }
 
     @Test
-    fun `caller mikan origin is preserved as search source config`() = runBlocking {
+    fun `caller source origin is preserved as search source config`() = runBlocking {
         val provider = FakeProvider(media)
         val resolver = DefaultMediaMetadataResolver(listOf(provider)) { ScraperRuntimeConfig() }
 
-        resolver.resolve(result, parsed, mikanOrigin = "https://mikan.override")
-        assertEquals("https://mikan.override", provider.lastContext!!.mikanOrigin)
+        resolver.resolve(result, parsed, sourceOrigin = "https://mikan.override")
+        assertEquals("https://mikan.override", provider.lastContext!!.sourceOrigin)
     }
 
     @Test

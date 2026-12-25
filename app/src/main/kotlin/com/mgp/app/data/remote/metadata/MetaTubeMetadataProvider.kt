@@ -12,7 +12,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -61,30 +60,8 @@ class MetaTubeApiClient(
     internal companion object {
         private val PREFERRED_PROVIDERS = listOf("JavBus", "FANZA", "JAV321", "MGStage", "AVBASE")
 
-        internal fun normalizeBaseUrl(raw: String): String? {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return null
-            val candidate = if (trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
-            ) {
-                trimmed
-            } else {
-                "https://$trimmed"
-            }
-            val parsed = candidate.toHttpUrlOrNull() ?: return null
-            val portPart = if ((parsed.scheme == "https" && parsed.port == 443) ||
-                (parsed.scheme == "http" && parsed.port == 80)
-            ) {
-                ""
-            } else {
-                ":${parsed.port}"
-            }
-            val pathPart = parsed.encodedPath.trimEnd('/').takeIf { it.isNotEmpty() && it != "/" }.orEmpty()
-            return "${parsed.scheme}://${parsed.host}$portPart$pathPart"
-        }
-
-        internal fun extractAdultCode(rawTitle: String): String? =
-            AdultReleaseCodeExtractor.extract(rawTitle)
+        internal fun normalizeBaseUrl(raw: String): String? =
+            normalizeHttpOrigin(raw, includePath = true, addDefaultScheme = true)
 
         internal fun parseProvidersCount(json: Json, raw: String): Int {
             val trimmed = raw.trim()

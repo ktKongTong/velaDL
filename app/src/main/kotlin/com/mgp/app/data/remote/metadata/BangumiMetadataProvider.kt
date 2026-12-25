@@ -26,20 +26,11 @@ private const val DEFAULT_BANGUMI_ORIGIN = "https://api.bgm.tv"
 class BangumiApiClient(
     private val api: BangumiApi,
     private val json: Json,
-    private val baseUrlProvider: suspend () -> String = { "https://api.bgm.tv" },
+    private val baseUrlProvider: suspend () -> String = { DEFAULT_BANGUMI_ORIGIN },
     private val tokenProvider: suspend () -> String = { "" },
 ) {
-    private suspend fun currentBaseUrl(): String {
-        val raw = baseUrlProvider().trim().trimEnd('/')
-        val withScheme = if (raw.isBlank()) {
-            "https://api.bgm.tv"
-        } else if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
-            raw
-        } else {
-            "https://$raw"
-        }
-        return withScheme.trimEnd('/')
-    }
+    private suspend fun currentBaseUrl(): String =
+        normalizeScraperOrigin(baseUrlProvider(), DEFAULT_BANGUMI_ORIGIN)
 
     private suspend fun authHeader(): String? =
         tokenProvider().trim().takeIf { it.isNotBlank() }?.let { t ->

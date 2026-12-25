@@ -29,7 +29,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 calls.incrementAndGet()
                 delay(50L)
@@ -83,7 +83,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 calls.incrementAndGet()
                 return MetadataLookupResult.NotFound
@@ -166,7 +166,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 calls.incrementAndGet()
                 return MetadataLookupResult.Found(frierenMedia)
@@ -200,7 +200,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 val now = active.incrementAndGet()
                 maxActive.updateAndGet { prev -> maxOf(prev, now) }
@@ -236,7 +236,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 return if (calls.incrementAndGet() == 1) {
                     MetadataLookupResult.TransientError
@@ -276,7 +276,7 @@ class SearchMediaEnricherTest {
             override suspend fun resolve(
                 result: MagnetResult,
                 parsed: ParsedReleaseTitle,
-                mikanOrigin: String?,
+                sourceOrigin: String?,
             ): MetadataLookupResult {
                 calls.incrementAndGet()
                 return if (parsed.season == 2) {

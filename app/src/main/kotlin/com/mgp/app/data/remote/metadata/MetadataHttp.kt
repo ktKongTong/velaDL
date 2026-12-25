@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
@@ -56,6 +57,50 @@ class MetadataHttpClients(baseClient: OkHttpClient) {
         metadataRetrofit(httpClient, "https://v3-cinemeta.strem.io/").create(CinemetaApi::class.java)
     val metaTube: MetaTubeApi =
         metadataRetrofit(httpClient, "https://placeholder.invalid/").create(MetaTubeApi::class.java)
+}
+
+internal fun normalizeHttpOrigin(
+    raw: String,
+    includePath: Boolean = true,
+    addDefaultScheme: Boolean = true,
+): String? {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return null
+    val candidate = if (!addDefaultScheme ||
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    val parsed = candidate.toHttpUrlOrNull() ?: return null
+    val portPart = if ((parsed.scheme == "https" && parsed.port == 443) ||
+        (parsed.scheme == "http" && parsed.port == 80)
+    ) {
+        ""
+    } else {
+        ":${parsed.port}"
+    }
+    val pathPart = if (includePath) {
+        parsed.encodedPath.trimEnd('/').takeIf { it.isNotEmpty() && it != "/" }.orEmpty()
+    } else {
+        ""
+    }
+    return "${parsed.scheme}://${parsed.host}$portPart$pathPart"
+}
+
+internal fun normalizeScraperOrigin(raw: String, fallback: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return fallback
+    return normalizeHttpOrigin(trimmed, includePath = true, addDefaultScheme = true)
+        ?: if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
 }
 
 internal fun upgradeToHttps(raw: String?): String? {

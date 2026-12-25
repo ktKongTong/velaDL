@@ -11,7 +11,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 
 private const val DEFAULT_MIKAN_ORIGIN = "https://mikanani.me"
@@ -80,15 +79,8 @@ class MikanMetadataClient(
         private val NUMERIC_HEX_ENTITY_REGEX = Regex("""&#x([0-9A-Fa-f]+);""")
         private val NUMERIC_DEC_ENTITY_REGEX = Regex("""&#(\d+);""")
 
-        fun normalizeOrigin(urlOrOrigin: String): String {
-            val parsed = urlOrOrigin.trim().toHttpUrlOrNull() ?: return DEFAULT_MIKAN_ORIGIN
-            return "${parsed.scheme}://${parsed.host}" +
-                if ((parsed.scheme == "https" && parsed.port != 443) || (parsed.scheme == "http" && parsed.port != 80)) {
-                    ":${parsed.port}"
-                } else {
-                    ""
-                }
-        }
+        fun normalizeOrigin(urlOrOrigin: String): String =
+            normalizeHttpOrigin(urlOrOrigin, includePath = false, addDefaultScheme = false) ?: DEFAULT_MIKAN_ORIGIN
 
         internal fun parseBangumiIdFromEpisodeHtml(html: String): String? =
             BANGUMI_HREF_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
@@ -125,14 +117,8 @@ class MikanMetadataClient(
 
         private fun resolveMikanUrl(raw: String?, origin: String): String? {
             val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
-            return when {
-                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-                trimmed.startsWith("http://", ignoreCase = true) ->
-                    trimmed.replaceFirst("http://", "https://", ignoreCase = true)
-                trimmed.startsWith("//") -> "https:$trimmed"
-                trimmed.startsWith("/") -> "$origin$trimmed"
-                else -> "$origin/$trimmed"
-            }
+            return upgradeToHttps(trimmed)
+                ?: if (trimmed.startsWith("/")) "$origin$trimmed" else "$origin/$trimmed"
         }
 
         private fun decodeHtmlEntities(text: String): String {
@@ -198,7 +184,7 @@ class MikanMetadataProvider(
         }
 
         // Fallback: Mikan Episode -> Mikan Bangumi -> Bangumi subject by exact ID (or Mikan HTML fallback).
-        val origin = context.mikanOrigin?.takeIf { it.isNotBlank() }?.let(MikanMetadataClient::normalizeOrigin)
+        val origin = context.sourceOrigin?.takeIf { it.isNotBlank() }?.let(MikanMetadataClient::normalizeOrigin)
             ?: DEFAULT_MIKAN_ORIGIN
         val hash = result.infoHash.trim().lowercase(Locale.ROOT)
         if (hash.length == 40) {

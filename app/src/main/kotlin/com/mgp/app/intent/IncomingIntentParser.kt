@@ -3,6 +3,7 @@ package com.mgp.app.intent
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
+import com.mgp.app.resolver.UrlPatternMatcher
 
 /**
  * Pure JVM intent extraction result for incoming external links and torrent files.
@@ -88,7 +89,7 @@ object IncomingIntentParser {
         if (raw.startsWith("http://", ignoreCase = true) ||
             raw.startsWith("https://", ignoreCase = true)
         ) {
-            return if (isTorrentMime(mimeType) || isTorrentUrlPath(raw)) {
+            return if (isTorrentMime(mimeType) || UrlPatternMatcher.isTorrentUrlPath(raw)) {
                 ParsedIntentAction.RemoteTorrent(raw)
             } else {
                 ParsedIntentAction.PrefillText(raw)
@@ -112,7 +113,7 @@ object IncomingIntentParser {
         val stream = streamUriString?.trim().orEmpty()
         if (stream.isNotEmpty() &&
             (isTorrentMime(mimeType) ||
-                isTorrentUrlPath(stream) ||
+                UrlPatternMatcher.isTorrentUrlPath(stream) ||
                 mimeType.equals("application/octet-stream", ignoreCase = true) ||
                 mimeType == "*/*")
         ) {
@@ -128,7 +129,7 @@ object IncomingIntentParser {
             ?.value
             ?.trimEnd('.', ',', ';')
         if (!firstUrl.isNullOrBlank()) {
-            return if (isTorrentUrlPath(firstUrl)) {
+            return if (UrlPatternMatcher.isTorrentUrlPath(firstUrl)) {
                 ParsedIntentAction.RemoteTorrent(firstUrl)
             } else {
                 ParsedIntentAction.PrefillText(firstUrl)
@@ -150,9 +151,4 @@ object IncomingIntentParser {
 
     private fun isTorrentMime(mimeType: String?): Boolean =
         mimeType.equals("application/x-bittorrent", ignoreCase = true)
-
-    private fun isTorrentUrlPath(rawUrl: String): Boolean {
-        val pathPart = rawUrl.substringBefore('?').substringBefore('#')
-        return pathPart.endsWith(".torrent", ignoreCase = true)
-    }
 }

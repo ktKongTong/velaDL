@@ -7,7 +7,7 @@ import com.mgp.app.domain.model.ParsedReleaseTitle
  * Optional per-request context passed to [MetadataProvider] implementations.
  */
 data class MetadataLookupContext(
-    val mikanOrigin: String? = null,
+    val sourceOrigin: String? = null,
     val scraperConfig: ScraperRuntimeConfig = ScraperRuntimeConfig(),
 )
 

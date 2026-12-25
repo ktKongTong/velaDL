@@ -281,16 +281,16 @@ class MediaMetadataProvidersTest {
 
     @Test
     fun metaTubeApiClient_extractsCodesAndParsesSearchAndProviders() {
-        assertEquals("SSIS-001", MetaTubeApiClient.extractAdultCode("[FHD] SSIS-001 1080p.mp4"))
-        assertEquals("FC2-PPV-1234567", MetaTubeApiClient.extractAdultCode("FC2 PPV 1234567 uncensored"))
-        assertEquals("010123-001", MetaTubeApiClient.extractAdultCode("1Pondo 010123_001 1080p"))
-        assertEquals("IPX-416", MetaTubeApiClient.extractAdultCode("IPX-416-U"))
-        assertEquals("ABP-893", MetaTubeApiClient.extractAdultCode("hhd800.com@ABP-893_UNCENSORED_LEAKED.mp4"))
-        assertEquals("SSNI-643", MetaTubeApiClient.extractAdultCode("xxfhd.com_原版首发_SSNI-643.mp4"))
-        assertEquals("SMBD-44", MetaTubeApiClient.extractAdultCode("SMBD-44 無碼 S Model 44"))
-        assertEquals("DSVR-2028", MetaTubeApiClient.extractAdultCode("DSVR-2028.8K"))
-        assertEquals("T28-464", MetaTubeApiClient.extractAdultCode("T28-464 Uncensored Leaked"))
-        assertEquals("010123-612", MetaTubeApiClient.extractAdultCode("98491_3xplanet_1pondo_010123_612.mp4"))
+        assertEquals("SSIS-001", AdultReleaseCodeExtractor.extract("[FHD] SSIS-001 1080p.mp4"))
+        assertEquals("FC2-PPV-1234567", AdultReleaseCodeExtractor.extract("FC2 PPV 1234567 uncensored"))
+        assertEquals("010123-001", AdultReleaseCodeExtractor.extract("1Pondo 010123_001 1080p"))
+        assertEquals("IPX-416", AdultReleaseCodeExtractor.extract("IPX-416-U"))
+        assertEquals("ABP-893", AdultReleaseCodeExtractor.extract("hhd800.com@ABP-893_UNCENSORED_LEAKED.mp4"))
+        assertEquals("SSNI-643", AdultReleaseCodeExtractor.extract("xxfhd.com_原版首发_SSNI-643.mp4"))
+        assertEquals("SMBD-44", AdultReleaseCodeExtractor.extract("SMBD-44 無碼 S Model 44"))
+        assertEquals("DSVR-2028", AdultReleaseCodeExtractor.extract("DSVR-2028.8K"))
+        assertEquals("T28-464", AdultReleaseCodeExtractor.extract("T28-464 Uncensored Leaked"))
+        assertEquals("010123-612", AdultReleaseCodeExtractor.extract("98491_3xplanet_1pondo_010123_612.mp4"))
         assertEquals("SMBD-44", AdultReleaseCodeExtractor.extract("SMBD-44.mp4"))
         assertEquals("SMBD-44", AdultReleaseCodeExtractor.extract("SMBD-44.8K.mkv"))
         assertEquals("FC2-PPV-1234567", AdultReleaseCodeExtractor.extract("FC2-PPV-1234567_UNCENSORED"))
@@ -304,11 +304,11 @@ class MediaMetadataProvidersTest {
         assertNull(AdultReleaseCodeExtractor.extract("NEWS-2024.1080p.HDTV.x264"))
         assertNull(AdultReleaseCodeExtractor.extract("RFC-2616 HTTP Specification"))
         assertNull(AdultReleaseCodeExtractor.extract("ISO-27001 Documentation"))
-        assertNull(MetaTubeApiClient.extractAdultCode("Ubuntu 24.04.1 LTS Desktop amd64.iso"))
-        assertNull(MetaTubeApiClient.extractAdultCode("KMS-2038 & Digital & Online Activation Suite"))
-        assertNull(MetaTubeApiClient.extractAdultCode("Xbox-DEV-2026-10-Microsoft-GDKX-10.0.26100.9661"))
-        assertNull(MetaTubeApiClient.extractAdultCode("Red Dead Redemption - [XBOX-360] [RF]"))
-        assertNull(MetaTubeApiClient.extractAdultCode("Captain Marleau - S02E01 - HDTV-720p.mkv"))
+        assertNull(AdultReleaseCodeExtractor.extract("Ubuntu 24.04.1 LTS Desktop amd64.iso"))
+        assertNull(AdultReleaseCodeExtractor.extract("KMS-2038 & Digital & Online Activation Suite"))
+        assertNull(AdultReleaseCodeExtractor.extract("Xbox-DEV-2026-10-Microsoft-GDKX-10.0.26100.9661"))
+        assertNull(AdultReleaseCodeExtractor.extract("Red Dead Redemption - [XBOX-360] [RF]"))
+        assertNull(AdultReleaseCodeExtractor.extract("Captain Marleau - S02E01 - HDTV-720p.mkv"))
         assertEquals(
             "https://example.com",
             MetaTubeApiClient.normalizeBaseUrl("example.com/"),

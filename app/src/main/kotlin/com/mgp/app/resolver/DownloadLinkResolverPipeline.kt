@@ -56,6 +56,9 @@ class DownloadLinkResolverPipeline(
     /**
      * Converts a single [ResolvedDownload] (after optional `.torrent` fetching) into a
      * normalized [DownloadSpec] ready for `DownloadTaskManager.enqueue(spec)`.
+     *
+     * Kept temporarily during Wave 1 so UI callers keep compiling; Wave 2 migrates callers to
+     * `com.mgp.app.download.toDownloadSpec` and `com.mgp.app.download.resolveToSpec`.
      */
     suspend fun toDownloadSpec(
         resolved: ResolvedDownload,
@@ -116,22 +119,18 @@ class DownloadLinkResolverPipeline(
         context: ResolverContext,
     ): Result<ResolvedDownload> {
         if (resolved is ResolvedDownload.Torrent && resolved.bytes == null && !resolved.url.isNullOrBlank()) {
-            return remoteTorrentFetcher.fetchTorrentBytes(
-                url = resolved.url.trim(),
+            return remoteTorrentFetcher.fetchValidatedTorrentBytes(
+                url = resolved.url,
                 headers = resolved.headers,
                 maxBytes = context.maxTorrentBytes,
-            ).mapCatching { bytes ->
-                require(bytes.isNotEmpty()) { "远程 .torrent 文件为空" }
-                require(bytes.size <= context.maxTorrentBytes) {
-                    "远程 .torrent 文件过大（上限 ${context.maxTorrentBytes / (1024 * 1024)} MB）"
-                }
+            ).map { bytes ->
                 resolved.copy(bytes = bytes)
             }
         }
         return Result.success(resolved)
     }
 
-    private suspend fun toTorrentMetadata(
+    internal suspend fun toTorrentMetadata(
         resolved: ResolvedDownload,
         context: ResolverContext,
     ): Result<ParsedTorrentMetadata> = when (resolved) {
@@ -143,8 +142,8 @@ class DownloadLinkResolverPipeline(
         is ResolvedDownload.Torrent -> {
             val bytes = resolved.bytes
                 ?: if (!resolved.url.isNullOrBlank()) {
-                    remoteTorrentFetcher.fetchTorrentBytes(
-                        url = resolved.url.trim(),
+                    remoteTorrentFetcher.fetchValidatedTorrentBytes(
+                        url = resolved.url,
                         headers = resolved.headers,
                         maxBytes = context.maxTorrentBytes,
                     ).getOrElse { return Result.failure(it) }

@@ -148,15 +148,11 @@ class RemoteTorrentLinkResolver(
         val urlInput = input as? DownloadInput.Url
             ?: return Result.failure(IllegalArgumentException("Unsupported input for RemoteTorrentLinkResolver"))
         val clean = urlInput.raw.trim()
-        return fetcher.fetchTorrentBytes(
+        return fetcher.fetchValidatedTorrentBytes(
             url = clean,
             headers = urlInput.headers,
             maxBytes = context.maxTorrentBytes,
-        ).mapCatching { bytes ->
-            require(bytes.isNotEmpty()) { "远程 .torrent 文件为空" }
-            require(bytes.size <= context.maxTorrentBytes) {
-                "远程 .torrent 文件过大（上限 ${context.maxTorrentBytes / (1024 * 1024)} MB）"
-            }
+        ).map { bytes ->
             ResolvedDownload.Torrent(
                 bytes = bytes,
                 url = clean,
@@ -208,4 +204,20 @@ class DirectHttpLinkResolver : LinkResolver {
         const val ID = "builtin:direct_http"
         const val PRIORITY = -100
     }
+}
+
+internal suspend fun RemoteTorrentFetcher.fetchValidatedTorrentBytes(
+    url: String,
+    headers: Map<String, String>,
+    maxBytes: Int,
+): Result<ByteArray> = fetchTorrentBytes(
+    url = url.trim(),
+    headers = headers,
+    maxBytes = maxBytes,
+).mapCatching { bytes ->
+    require(bytes.isNotEmpty()) { "远程 .torrent 文件为空" }
+    require(bytes.size <= maxBytes) {
+        "远程 .torrent 文件过大（上限 ${maxBytes / (1024 * 1024)} MB）"
+    }
+    bytes
 }

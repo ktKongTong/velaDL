@@ -1,5 +1,6 @@
 package com.mgp.app.resolver
 
+import com.mgp.app.download.toDownloadSpec
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.resolver.DownloadInput
 import com.mgp.app.domain.resolver.LinkResolver
@@ -198,5 +199,60 @@ class DownloadLinkResolverPipelineTest {
             context = ResolverContext(maxTorrentBytes = 1024),
         )
         assertTrue(res.isFailure)
+    }
+
+    @Test
+    fun `download spec bridge converts resolved downloads to engine specs`() = runTest {
+        val metadataPort = FakeMetadataPort()
+        val pipeline = createPipeline(metadataPort = metadataPort)
+
+        val magnetSpec = ResolvedDownload.Magnet(
+            uri = "magnet:?xt=urn:btih:$sampleHash",
+            title = "Show",
+            totalBytes = 2048L,
+        ).toDownloadSpec(pipeline, sequential = true).getOrThrow()
+        assertEquals(
+            DownloadSpec.Magnet(
+                uri = "magnet:?xt=urn:btih:$sampleHash",
+                titleHint = "Show",
+                totalBytesHint = 2048L,
+                sequential = true,
+            ),
+            magnetSpec,
+        )
+
+        val httpSpec = ResolvedDownload.DirectHttp(
+            url = "https://cdn.example.com/movie.mp4",
+            fileName = "movie.mp4",
+            headers = mapOf("Referer" to "https://cdn.example.com/"),
+            sizeBytes = 4096L,
+            streamable = true,
+        ).toDownloadSpec(pipeline).getOrThrow()
+        assertEquals(
+            DownloadSpec.Http(
+                url = "https://cdn.example.com/movie.mp4",
+                fileName = "movie.mp4",
+                headers = mapOf("Referer" to "https://cdn.example.com/"),
+                titleHint = "movie.mp4",
+                totalBytesHint = 4096L,
+                sequential = true,
+            ),
+            httpSpec,
+        )
+
+        val torrentSpec = ResolvedDownload.Torrent(
+            bytes = byteArrayOf(5, 6, 7),
+            title = "Sample",
+        ).toDownloadSpec(pipeline, selectedIndices = listOf(0), sequential = true).getOrThrow()
+        assertTrue(torrentSpec is DownloadSpec.Torrent)
+        assertEquals(listOf(0), (torrentSpec as DownloadSpec.Torrent).selectedIndices)
+        assertTrue(torrentSpec.sequential)
+        assertArrayEquals(byteArrayOf(5, 6, 7), metadataPort.parsedBytes.single())
+
+        val candidatesRes = ResolvedDownload.Candidates(
+            title = "Choices",
+            items = listOf(ResolvedDownload.DirectHttp("https://example.com/1.mp4")),
+        ).toDownloadSpec(pipeline)
+        assertTrue(candidatesRes.isFailure)
     }
 }

@@ -25,12 +25,12 @@ sealed interface MetadataLookupResult {
  */
 interface MediaMetadataResolver {
     /**
-     * Resolve metadata for a single [result] using its [parsed] title and optional [mikanOrigin].
+     * Resolve metadata for a single [result] using its [parsed] title and optional [sourceOrigin].
      */
     suspend fun resolve(
         result: MagnetResult,
         parsed: ParsedReleaseTitle,
-        mikanOrigin: String? = null,
+        sourceOrigin: String? = null,
     ): MetadataLookupResult
 
     /** Whether this resolver handles hash-keyed cache lookups for [result]. */
@@ -104,11 +104,11 @@ class DefaultMediaMetadataResolver(
     override suspend fun resolve(
         result: MagnetResult,
         parsed: ParsedReleaseTitle,
-        mikanOrigin: String?,
+        sourceOrigin: String?,
     ): MetadataLookupResult {
         val runtime = runtimeConfigProvider()
         val context = MetadataLookupContext(
-            mikanOrigin = mikanOrigin?.takeIf { it.isNotBlank() },
+            sourceOrigin = sourceOrigin?.takeIf { it.isNotBlank() },
             scraperConfig = runtime,
         )
         val chain = candidatesFor(result).filter { it.supports(result, parsed) }
@@ -183,7 +183,7 @@ class SearchMediaEnricher(
     suspend fun enrich(
         result: MagnetResult,
         parsed: ParsedReleaseTitle,
-        mikanOrigin: String? = null,
+        sourceOrigin: String? = null,
     ): MediaInfo? {
         result.inlineMedia?.let { return it }
 
@@ -231,7 +231,7 @@ class SearchMediaEnricher(
 
         return try {
             val lookup = semaphore.withPermit {
-                resolver.resolve(result, parsed, mikanOrigin)
+                resolver.resolve(result, parsed, sourceOrigin)
             }
             val resolved = when (lookup) {
                 is MetadataLookupResult.Found -> lookup.info

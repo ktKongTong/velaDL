@@ -11,10 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -83,7 +80,7 @@ class TmdbMetadataClient(
             val raw = fetchJson(u, apiKey)
             val isTv = u.contains("/search/tv")
             val hit = parseSearchResults(json, raw, clean, year, isTv) ?: continue
-            val mediaId = hit["id"]?.jsonPrimitive?.contentOrNullInt() ?: continue
+            val mediaId = hit["id"].asJsonIntOrNull() ?: continue
             val kind = if (isTv) "tv" else "movie"
             // Enrich with detail endpoint for episode count and higher quality overview when available.
             val detailMedia = runCatching {
@@ -125,23 +122,12 @@ class TmdbMetadataClient(
         private const val DEFAULT_ORIGIN = "https://api.themoviedb.org/3"
         private const val IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
-        internal fun normalizeOrigin(raw: String): String? {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return DEFAULT_ORIGIN
-            val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
-            ) {
-                trimmed
+        internal fun normalizeOrigin(raw: String): String? =
+            if (raw.isBlank()) {
+                DEFAULT_ORIGIN
             } else {
-                "https://$trimmed"
+                normalizeHttpOrigin(raw, includePath = true, addDefaultScheme = true)
             }
-            val parsed = withScheme.toHttpUrlOrNull() ?: return null
-            val port = if ((parsed.scheme == "https" && parsed.port == 443) ||
-                (parsed.scheme == "http" && parsed.port == 80)
-            ) "" else ":${parsed.port}"
-            val path = parsed.encodedPath.trimEnd('/').let { if (it == "") "" else it }
-            return "${parsed.scheme}://${parsed.host}$port$path"
-        }
 
         internal fun parseSearchResults(
             json: Json,
@@ -168,7 +154,7 @@ class TmdbMetadataClient(
                 val date = (if (isTv) obj.str("first_air_date") else obj.str("release_date")).orEmpty()
                 val y = date.take(4).toIntOrNull()
                 if (year != null && y != null && kotlin.math.abs(y - year) <= 1) s += 40
-                obj["vote_count"]?.jsonPrimitive?.contentOrNullInt()?.let { vc -> s += (vc / 50).coerceAtMost(30) }
+                obj["vote_count"].asJsonIntOrNull()?.let { vc -> s += (vc / 50).coerceAtMost(30) }
                 return s
             }
             return candidates.maxByOrNull { score(it) }
@@ -178,21 +164,15 @@ class TmdbMetadataClient(
             s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u4e00-\\u9fff]+"), "")
 
         private fun JsonObject.str(key: String): String? =
-            runCatching { this[key]?.jsonPrimitive?.contentOrNull() }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
-
-        private fun kotlinx.serialization.json.JsonPrimitive.contentOrNull(): String? =
-            runCatching { content }.getOrNull()
-
-        private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullInt(): Int? =
-            runCatching { jsonPrimitive.intOrNull ?: jsonPrimitive.content.toIntOrNull() }.getOrNull()
+            this[key].asJsonStringOrNull()?.trim()?.takeIf { it.isNotBlank() }
 
         private fun parseSummaryFromSearchObj(obj: JsonObject, isTv: Boolean): MediaInfo {
-            val id = obj["id"]?.jsonPrimitive?.let { runCatching { it.intOrNull ?: it.content.toInt() }.getOrDefault(0) } ?: 0
+            val id = obj["id"].asJsonIntOrNull() ?: 0
             val title = obj.str(if (isTv) "name" else "title").orEmpty()
             val orig = obj.str(if (isTv) "original_name" else "original_title")
             val date = obj.str(if (isTv) "first_air_date" else "release_date").orEmpty()
             val poster = obj.str("poster_path")?.let { "$IMAGE_BASE$it" }
-            val rating = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }
+            val rating = obj["vote_average"].asJsonDoubleOrNull()?.takeIf { it > 0.0 }
             val overview = obj.str("overview")
             return MediaInfo(
                 mediaId = "tmdb:${if (isTv) "tv" else "movie"}:$id",
@@ -212,8 +192,7 @@ class TmdbMetadataClient(
             if (obj["status_code"] != null && obj["id"] == null) return null
             val isTv = kind == "tv"
             val base = parseSummaryFromSearchObj(obj, isTv)
-            val eps = obj["number_of_episodes"]?.jsonPrimitive?.intOrNull
-            val seasons = obj["number_of_seasons"]?.jsonPrimitive?.intOrNull
+            val eps = obj["number_of_episodes"].asJsonIntOrNull()
             val poster = obj.str("poster_path")?.let { "$IMAGE_BASE$it" } ?: base.coverUrl
             return base.copy(
                 coverUrl = poster,

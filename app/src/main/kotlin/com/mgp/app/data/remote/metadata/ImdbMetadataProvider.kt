@@ -301,14 +301,3 @@ class ImdbMetadataProvider(
             parsed.episode != null ||
             parsed.year != null
 }
-
-internal fun normalizeScraperOrigin(raw: String, fallback: String): String {
-    val trimmed = raw.trim().trimEnd('/')
-    if (trimmed.isEmpty()) return fallback
-    val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-        trimmed
-    } else {
-        "https://$trimmed"
-    }
-    return withScheme.trimEnd('/')
-}

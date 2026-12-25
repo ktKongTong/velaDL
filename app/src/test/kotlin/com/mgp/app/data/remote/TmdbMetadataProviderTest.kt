@@ -4,7 +4,6 @@ import com.mgp.app.data.media.DefaultMediaMetadataResolver
 import com.mgp.app.data.media.MetadataLookupContext
 import com.mgp.app.data.media.MetadataLookupResult
 import com.mgp.app.data.media.MetadataProvider
-import com.mgp.app.data.media.ScraperRuntimeConfig
 import com.mgp.app.data.remote.metadata.TmdbMetadataClient
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
@@ -14,7 +13,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TmdbMetadataProviderTest {
