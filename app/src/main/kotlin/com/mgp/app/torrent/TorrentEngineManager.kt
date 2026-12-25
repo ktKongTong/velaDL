@@ -854,9 +854,11 @@ class TorrentEngineManager(
             setInteger(settings_pack.int_types.tracker_receive_timeout.swigValue(), 6)
             setInteger(settings_pack.int_types.stop_tracker_timeout.swigValue(), 2)
             setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), 20)
+            // Use deep request pipelines for full-speed downloading, and balanced (not starved)
+            // pipelines during streaming/seek so single-task playback stays fast on high-RTT peers.
             setInteger(
                 settings_pack.int_types.peer_connect_timeout.swigValue(),
-                if (lowLatencyStreamingMode) 8 else 12,
+                if (lowLatencyStreamingMode) 10 else 12,
             )
             setInteger(settings_pack.int_types.connection_speed.swigValue(), 80)
             setInteger(settings_pack.int_types.active_downloads.swigValue(), 20)
@@ -891,30 +893,31 @@ class TorrentEngineManager(
             setBoolean(settings_pack.bool_types.prefer_rc4.swigValue(), false)
             setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 16)
             setInteger(settings_pack.int_types.num_optimistic_unchoke_slots.swigValue(), 4)
-            // Use deep request pipelines for normal full-speed downloading, and tight pipelines during playback/seek
+            // Use deep request pipelines for normal full-speed downloading, and balanced pipelines
+            // during playback/seek so a single streaming task doesn't starve on high-latency peers.
             setInteger(
                 settings_pack.int_types.max_out_request_queue.swigValue(),
-                if (lowLatencyStreamingMode) 96 else 1500,
+                if (lowLatencyStreamingMode) 512 else 1500,
             )
             setInteger(
                 settings_pack.int_types.max_allowed_in_request_queue.swigValue(),
-                if (lowLatencyStreamingMode) 500 else 2000,
+                if (lowLatencyStreamingMode) 1000 else 2000,
             )
             setInteger(
                 settings_pack.int_types.request_queue_time.swigValue(),
-                if (lowLatencyStreamingMode) 1 else 5,
+                if (lowLatencyStreamingMode) 2 else 5,
             )
             setInteger(
                 settings_pack.int_types.request_timeout.swigValue(),
-                if (lowLatencyStreamingMode) 5 else 30,
+                if (lowLatencyStreamingMode) 10 else 30,
             )
             setInteger(
                 settings_pack.int_types.whole_pieces_threshold.swigValue(),
-                if (lowLatencyStreamingMode) 2 else 20,
+                if (lowLatencyStreamingMode) 8 else 20,
             )
             setBoolean(
                 settings_pack.bool_types.piece_extent_affinity.swigValue(),
-                !lowLatencyStreamingMode,
+                true,
             )
             setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 60)
             setInteger(settings_pack.int_types.aio_threads.swigValue(), 8)
@@ -1240,6 +1243,7 @@ class TorrentEngineManager(
             lastStreamBurstMs = System.currentTimeMillis()
         } else if (normalized == null) {
             lastStreamBurstMs = 0L
+            setLowLatencyStreamingMode(false)
         }
         applyPlaybackPriorityPolicy(force = normalized == null)
     }
@@ -2203,9 +2207,6 @@ class TorrentEngineManager(
         val now = System.currentTimeMillis()
         lastStreamReadMs = now
         lastStreamBurstMs = now
-        if (!lowLatencyStreamingMode) {
-            setLowLatencyStreamingMode(true)
-        }
         val hash = task.infoHash.lowercase()
         if (prioritizedPlaybackHash == null) {
             prioritizedPlaybackHash = hash
