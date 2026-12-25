@@ -23,13 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mgp.app.R
 
 enum class EmptyIllustrationKind {
     /** Initial search page before query submitted. */
@@ -54,12 +53,10 @@ fun PrismEmptyState(
     fillAvailableHeight: Boolean = true,
     action: (@Composable () -> Unit)? = null,
 ) {
-    val drawableRes: Int = when (kind) {
-        EmptyIllustrationKind.SearchReady -> R.drawable.empty_search_ready
-        EmptyIllustrationKind.SearchNone -> R.drawable.empty_search_none
-        EmptyIllustrationKind.Download -> R.drawable.empty_downloads
-        EmptyIllustrationKind.Filter -> R.drawable.empty_filter
-    }
+    val colorScheme = MaterialTheme.colorScheme
+    val illustrationPainter = rememberVectorPainter(
+        image = remember(kind, colorScheme) { emptyIllustrationImageVector(kind, colorScheme) },
+    )
 
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -86,7 +83,7 @@ fun PrismEmptyState(
             verticalArrangement = Arrangement.Center,
         ) {
             Image(
-                painter = painterResource(id = drawableRes),
+                painter = illustrationPainter,
                 contentDescription = label,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
