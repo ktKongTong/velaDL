@@ -1,5 +1,6 @@
 package com.mgp.app.resolver
 
+import com.mgp.app.download.resolveToSpec
 import com.mgp.app.download.toDownloadSpec
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.resolver.DownloadInput

@@ -5,7 +5,6 @@ import com.mgp.app.domain.resolver.RemoteTorrentFetcher
 import com.mgp.app.domain.resolver.ResolvedDownload
 import com.mgp.app.domain.resolver.ResolverContext
 import com.mgp.app.domain.resolver.TorrentMetadataPort
-import com.mgp.app.engine.DownloadSpec
 import com.mgp.app.domain.model.ParsedTorrentMetadata
 
 /**
@@ -51,67 +50,6 @@ class DownloadLinkResolverPipeline(
     ): Result<ParsedTorrentMetadata> {
         val resolved = resolve(input, context).getOrElse { return Result.failure(it) }
         return toTorrentMetadata(resolved, context)
-    }
-
-    /**
-     * Converts a single [ResolvedDownload] (after optional `.torrent` fetching) into a
-     * normalized [DownloadSpec] ready for `DownloadTaskManager.enqueue(spec)`.
-     *
-     * Kept temporarily during Wave 1 so UI callers keep compiling; Wave 2 migrates callers to
-     * `com.mgp.app.download.toDownloadSpec` and `com.mgp.app.download.resolveToSpec`.
-     */
-    suspend fun toDownloadSpec(
-        resolved: ResolvedDownload,
-        sequential: Boolean = false,
-        selectedIndices: List<Int> = emptyList(),
-        context: ResolverContext = ResolverContext(),
-    ): Result<DownloadSpec> = when (resolved) {
-        is ResolvedDownload.Magnet -> Result.success(
-            DownloadSpec.Magnet(
-                uri = resolved.uri,
-                titleHint = resolved.title,
-                totalBytesHint = resolved.totalBytes,
-                sequential = sequential,
-            ),
-        )
-
-        is ResolvedDownload.DirectHttp -> Result.success(
-            DownloadSpec.Http(
-                url = resolved.url,
-                fileName = resolved.fileName,
-                headers = resolved.headers,
-                titleHint = resolved.fileName,
-                totalBytesHint = resolved.sizeBytes,
-                sequential = sequential || resolved.streamable,
-            ),
-        )
-
-        is ResolvedDownload.Torrent -> {
-            toTorrentMetadata(resolved, context).map { meta ->
-                DownloadSpec.Torrent(
-                    metadata = meta,
-                    selectedIndices = selectedIndices,
-                    sequential = sequential,
-                )
-            }
-        }
-
-        is ResolvedDownload.Candidates -> Result.failure(
-            IllegalStateException("链接解析返回了多个候选资源，需要用户先选择目标"),
-        )
-    }
-
-    /**
-     * Convenience helper resolving [input] straight into a [DownloadSpec].
-     */
-    suspend fun resolveToSpec(
-        input: DownloadInput,
-        sequential: Boolean = false,
-        selectedIndices: List<Int> = emptyList(),
-        context: ResolverContext = ResolverContext(),
-    ): Result<DownloadSpec> {
-        val resolved = resolve(input, context).getOrElse { return Result.failure(it) }
-        return toDownloadSpec(resolved, sequential, selectedIndices, context)
     }
 
     private suspend fun followUpIfNeeded(

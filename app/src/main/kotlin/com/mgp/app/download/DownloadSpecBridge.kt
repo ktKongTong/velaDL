@@ -54,8 +54,6 @@ suspend fun ResolvedDownload.toDownloadSpec(
 /**
  * Resolves [input] through this pipeline and maps the result straight into a [DownloadSpec].
  */
-// Shadowed temporarily during Wave 1 while DownloadLinkResolverPipeline keeps its member wrapper.
-@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
 suspend fun DownloadLinkResolverPipeline.resolveToSpec(
     input: DownloadInput,
     sequential: Boolean = false,

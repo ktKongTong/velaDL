@@ -22,6 +22,7 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.domain.resolver.DownloadInput
 import com.mgp.app.domain.resolver.ResolverContext
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.download.resolveToSpec
 import com.mgp.app.engine.DownloadSpec
 import com.mgp.app.resolver.DownloadLinkResolverPipeline
 import com.mgp.app.service.TorrentForegroundService

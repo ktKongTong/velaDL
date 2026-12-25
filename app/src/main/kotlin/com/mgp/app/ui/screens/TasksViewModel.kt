@@ -12,6 +12,7 @@ import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.domain.resolver.DownloadInput
 import com.mgp.app.domain.resolver.ResolverContext
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.download.resolveToSpec
 import com.mgp.app.engine.EngineRegistry
 import com.mgp.app.player.ExternalPlayerLauncher
 import com.mgp.app.player.PlayerLaunchResult
