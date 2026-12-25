@@ -461,22 +461,40 @@ private fun SourceConfigFormSheet(
                                     draft = draft + (field.key to if (next) "true" else "false")
                                 },
                             )
-                            hasOptions && !inCustom -> actionRow(
-                                title = fieldLabel(field),
-                                value = matched?.label ?: value.ifBlank { "选择" },
-                                showChevron = true,
-                                onClick = { subPage = ConfigSubPage.Options(field.key) },
-                            )
+                            hasOptions -> {
+                                actionRow(
+                                    title = fieldLabel(field),
+                                    value = if (inCustom) {
+                                        "自定义"
+                                    } else {
+                                        matched?.label ?: value.ifBlank { "选择" }
+                                    },
+                                    showChevron = true,
+                                    onClick = { subPage = ConfigSubPage.Options(field.key) },
+                                )
+                                if (inCustom) {
+                                    textFieldRow(
+                                        title = if (field.type == "url") "自定义地址" else "自定义值",
+                                        value = value,
+                                        placeholder = fieldHint(field, hasOptions = true),
+                                        isSecret = field.type == "secret",
+                                        isUrl = field.type == "url",
+                                        isError = showFormError && !isFieldValid(field, value),
+                                        onValueChange = { next ->
+                                            draft = draft + (field.key to next)
+                                        },
+                                    )
+                                }
+                            }
                             else -> textFieldRow(
                                 title = fieldLabel(field),
                                 value = value,
-                                placeholder = fieldHint(field, hasOptions),
+                                placeholder = fieldHint(field, hasOptions = false),
                                 isSecret = field.type == "secret",
                                 isUrl = field.type == "url",
                                 isError = showFormError && !isFieldValid(field, value),
                                 onValueChange = { next ->
                                     draft = draft + (field.key to next)
-                                    if (hasOptions) customKeys = customKeys + field.key
                                 },
                             )
                         }
