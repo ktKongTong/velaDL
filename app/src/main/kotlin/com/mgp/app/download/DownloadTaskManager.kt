@@ -18,9 +18,11 @@ import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.engine.DownloadEngine
 import com.mgp.app.engine.DownloadSpec
+import com.mgp.app.engine.EngineCapability
 import com.mgp.app.engine.EngineRegistry
 import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.StreamUrlProvider
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
 import com.mgp.app.torrent.ParsedTorrentMetadata
@@ -838,6 +840,19 @@ class DownloadTaskManager internal constructor(
         return engineFor(task) is RangeReadable
     }
 
+    fun supportsCloudMirror(task: DownloadTask): Boolean =
+        engineFor(task)?.descriptor?.supports(EngineCapability.CLOUD_MIRROR) == true
+
+    /**
+     * Returns an engine-hosted direct local playback URL when the task's bound engine implements
+     * [StreamUrlProvider], allowing external players to bypass `LocalStreamServer` when no proxy
+     * workaround is active.
+     */
+    fun resolveDirectStreamUrl(task: DownloadTask, fileIndex: Int): String? =
+        (engineFor(task) as? StreamUrlProvider)
+            ?.localStreamUrl(task, fileIndex)
+            ?.takeIf { it.isNotBlank() }
+
     suspend fun readRange(
         taskId: String,
         fileIndex: Int,
@@ -886,7 +901,10 @@ class DownloadTaskManager internal constructor(
             if (cached != null && cached.infoHash.equals(id, ignoreCase = true)) {
                 streamingTaskCache.set(updated)
             }
-            (engineFor(updated) as? TorrentCapability)?.setWebSeedMirror(id, normalized)
+            val engine = engineFor(updated)
+            if (engine != null && engine.descriptor.supports(EngineCapability.CLOUD_MIRROR)) {
+                (engine as? TorrentCapability)?.setWebSeedMirror(id, normalized)
+            }
         }
     }
 

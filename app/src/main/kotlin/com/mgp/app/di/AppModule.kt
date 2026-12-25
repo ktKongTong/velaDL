@@ -43,6 +43,7 @@ import com.mgp.app.resolver.MagnetLinkResolver
 import com.mgp.app.resolver.RemoteTorrentLinkResolver
 import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.torrent.ParsedTorrentMetadata
+import com.mgp.app.torrent.ExternalEngineManager
 import com.mgp.app.torrent.TorrentEngineManager
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
@@ -169,10 +170,12 @@ val appModule = module {
     single { SearchMediaEnricher(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
+    single { ExternalEngineManager(androidContext(), get()) }
     // anacrolix not registered until libgojni.so packages libc++_shared.so.
     single {
         EngineRegistry().apply {
             register(get<TorrentEngineManager>())
+            register(get<ExternalEngineManager>())
         }
     }
     single<TorrentMetadataPort> {

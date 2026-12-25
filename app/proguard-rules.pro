@@ -4,6 +4,7 @@
 -keep class go.** { *; }
 -dontwarn go.**
 
+
 # kotlinx.serialization (official rules)
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.SerializationKt

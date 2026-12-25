@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.ConnectivityManager
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.mgp.app.domain.model.guessVideoMimeType
@@ -58,23 +57,6 @@ object ExternalPlayerLauncher {
             .toList()
     }
 
-    fun isSystemHttpProxyActive(context: Context): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val defaultProxy = runCatching { cm.defaultProxy }.getOrNull()
-        if (defaultProxy != null && !defaultProxy.host.isNullOrBlank() && defaultProxy.port > 0) {
-            return true
-        }
-        // If mgp itself is bypassed by a VPN (e.g. FlClash), defaultProxy is null in mgp's process
-        // while external players like VLC still inherit the VPN network's HttpProxy.
-        @Suppress("DEPRECATION")
-        val networks = runCatching { cm.allNetworks }.getOrNull().orEmpty()
-        return networks.any { net ->
-            val lp = runCatching { cm.getLinkProperties(net) }.getOrNull()
-            val proxy = lp?.httpProxy
-            proxy != null && !proxy.host.isNullOrBlank() && proxy.port > 0
-        }
-    }
-
     fun launchStream(
         context: Context,
         streamUrl: String,
@@ -93,32 +75,6 @@ object ExternalPlayerLauncher {
             preferredPackage = preferredPackage,
             chooserTitle = "选择外置播放器",
             grantContentUri = null,
-        )
-    }
-
-    /**
-     * Streams an in-progress media file via [StreamContentProvider] (`content://` seekable proxy FD)
-     * so external players like VLC bypass interfering system/VPN HTTP proxies (e.g. 127.0.0.1:7890).
-     */
-    fun launchStreamContent(
-        context: Context,
-        contentUri: Uri,
-        fileName: String,
-        preferredPackage: String,
-    ): PlayerLaunchResult {
-        val mimeType = guessVideoMimeType(fileName)
-        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, mimeType)
-            putExtra("title", fileName)
-            clipData = ClipData.newRawUri(fileName, contentUri)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        return dispatchViewIntent(
-            context = context,
-            viewIntent = viewIntent,
-            preferredPackage = preferredPackage,
-            chooserTitle = "选择外置播放器",
-            grantContentUri = contentUri,
         )
     }
 

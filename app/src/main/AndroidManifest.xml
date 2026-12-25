@@ -4,6 +4,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -44,7 +45,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mgp">
 
-        <activity
+<activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
@@ -129,12 +130,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <provider
-            android:name=".server.StreamContentProvider"
-            android:authorities="${applicationId}.stream"
-            android:exported="false"
-            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

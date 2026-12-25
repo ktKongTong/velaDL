@@ -445,6 +445,9 @@ class TasksViewModel(
         noticeBannerFlow.value = null
     }
 
+    fun supportsCloudMirror(task: DownloadTask): Boolean =
+        downloadTaskManager.supportsCloudMirror(task)
+
     fun notifyLinkCopied() {
         showNotice("已复制下载链接", autoDismissMs = 2_000L)
     }
@@ -488,41 +491,22 @@ class TasksViewModel(
                     )
                 } else {
                     val seq = settingsRepository.settings.first().sequentialStreaming
-                    val useContentProxy = ExternalPlayerLauncher.isSystemHttpProxyActive(appContext)
-                    if (useContentProxy) {
-                        val contentUri = withContext(Dispatchers.IO) {
-                            TorrentForegroundService.ensureRunning(appContext)
-                            downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
-                            localStreamServer.buildContentStreamUri(
-                                context = appContext,
+                    val streamUrl = withContext(Dispatchers.IO) {
+                        TorrentForegroundService.ensureRunning(appContext)
+                        downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
+                        downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
+                            ?: localStreamServer.buildStreamUrl(
                                 infoHash = task.infoHash,
                                 fileIndex = targetFile.index,
                                 fileName = targetFile.name,
                             )
-                        }
-                        ExternalPlayerLauncher.launchStreamContent(
-                            context = appContext,
-                            contentUri = contentUri,
-                            fileName = targetFile.name,
-                            preferredPackage = preferredPkg,
-                        )
-                    } else {
-                        val streamUrl = withContext(Dispatchers.IO) {
-                            TorrentForegroundService.ensureRunning(appContext)
-                            downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
-                            localStreamServer.buildStreamUrl(
-                                infoHash = task.infoHash,
-                                fileIndex = targetFile.index,
-                                fileName = targetFile.name,
-                            )
-                        }
-                        ExternalPlayerLauncher.launchStream(
-                            context = appContext,
-                            streamUrl = streamUrl,
-                            fileName = targetFile.name,
-                            preferredPackage = preferredPkg,
-                        )
                     }
+                    ExternalPlayerLauncher.launchStream(
+                        context = appContext,
+                        streamUrl = streamUrl,
+                        fileName = targetFile.name,
+                        preferredPackage = preferredPkg,
+                    )
                 }
 
                 when (result) {
@@ -1050,6 +1034,7 @@ fun TasksScreen(
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_link", task.magnetUri))
                                 viewModel.notifyLinkCopied()
                             },
+                            supportsCloudMirror = viewModel.supportsCloudMirror(task),
                             onEditCloudMirror = { cloudMirrorCandidate = task },
                             onRequestDelete = {
                                 deleteLocalFilesChecked = false
@@ -1643,6 +1628,7 @@ private fun SwipeableTaskItem(
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
     onCopyLink: () -> Unit,
+    supportsCloudMirror: Boolean,
     onEditCloudMirror: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
@@ -1663,6 +1649,7 @@ private fun SwipeableTaskItem(
         onResume = onResume,
         onPlayFile = onPlayFile,
         onCopyLink = onCopyLink,
+        supportsCloudMirror = supportsCloudMirror,
         onEditCloudMirror = onEditCloudMirror,
         onRequestDelete = onRequestDelete,
     )
@@ -1686,6 +1673,7 @@ private fun TaskCard(
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
     onCopyLink: () -> Unit,
+    supportsCloudMirror: Boolean,
     onEditCloudMirror: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
@@ -1856,7 +1844,7 @@ private fun TaskCard(
                                 ) {
                                     menuAnchor?.let { anchor ->
                                         val menuItems = buildList {
-                                            if (task.protocolFamily == ProtocolFamily.TORRENT) {
+                                            if (supportsCloudMirror) {
                                                 add(LiquidMenuItem(label = "绑定加速源", icon = Icons.Rounded.Bolt, onClick = onEditCloudMirror))
                                             }
                                             add(LiquidMenuItem(label = "复制链接", icon = Icons.Rounded.ContentCopy, onClick = onCopyLink))

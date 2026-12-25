@@ -6,11 +6,13 @@ import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.engine.DownloadEngine
 import com.mgp.app.engine.DownloadSpec
+import com.mgp.app.engine.EngineCapability
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineId
 import com.mgp.app.engine.EngineRegistry
 import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.StreamUrlProvider
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
 import com.mgp.app.torrent.ParsedTorrentMetadata
@@ -59,6 +61,7 @@ class DownloadTaskManagerTest {
     private class FakeProvider(
         val protocolFamily: ProtocolFamily,
         engineId: String = if (protocolFamily == ProtocolFamily.HTTP) "fake_http" else EngineId.LIBTORRENT_VALUE,
+        capabilities: Set<EngineCapability> = setOf(EngineCapability.CLOUD_MIRROR),
     ) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, TorrentCapability {
         override val descriptor = EngineDescriptor(
             id = EngineId(engineId),
@@ -66,7 +69,7 @@ class DownloadTaskManagerTest {
             displayName = engineId,
             shortLabel = engineId,
             description = engineId,
-            capabilities = emptySet(),
+            capabilities = capabilities,
         )
         override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
         val started = mutableListOf<Pair<String, Boolean>>()
@@ -519,5 +522,42 @@ class DownloadTaskManagerTest {
 
         assertEquals("fake_http", res.task.engineId)
         assertEquals(headers, http.startedHeaders[res.task.infoHash])
+    }
+
+    @Test
+    fun streamUrlProvider_and_cloudMirrorCapability_areGatedByBoundEngine() = runTest {
+        val repo = InMemoryTaskRepository()
+        val hash = "5555555555555555555555555555555555555555"
+        val externalLike = object : DownloadEngine, StreamUrlProvider {
+            override val descriptor = EngineDescriptor(
+                id = EngineId("external"),
+                supportedProtocols = setOf(ProtocolFamily.TORRENT, ProtocolFamily.HTTP),
+                displayName = "External",
+                shortLabel = "External",
+                description = "Fake External",
+                capabilities = setOf(EngineCapability.CONCURRENT_LIMIT),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
+            override fun canHandle(uri: String) = true
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
+            override suspend fun pause(taskId: String) {}
+            override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
+            override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
+            override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? = null
+            override fun getFileSize(task: DownloadTask, fileIndex: Int): Long = 100L
+            override fun localStreamUrl(task: DownloadTask, fileIndex: Int): String =
+                "http://127.0.0.1:19999/tok/${task.infoHash}/$fileIndex"
+        }
+        val registry = EngineRegistry(initialDefaultTorrentEngineId = "external").apply {
+            register(externalLike)
+        }
+        val manager = DownloadTaskManager(repo, registry, { tempFolder.root })
+        val task = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$hash")).getOrThrow().task
+
+        assertEquals(
+            "http://127.0.0.1:19999/tok/$hash/0",
+            manager.resolveDirectStreamUrl(task, 0),
+        )
+        assertFalse(manager.supportsCloudMirror(task))
     }
 }

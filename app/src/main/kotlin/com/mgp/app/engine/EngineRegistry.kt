@@ -116,7 +116,9 @@ class EngineRegistry(
 
     fun setSequentialActiveAll(sequential: Boolean) {
         allEngines().forEach { engine ->
-            (engine as? TorrentCapability)?.setSequentialActive(sequential)
+            if (engine.descriptor.supports(EngineCapability.SEQUENTIAL_DOWNLOAD)) {
+                (engine as? TorrentCapability)?.setSequentialActive(sequential)
+            }
         }
     }
 

@@ -1,7 +1,5 @@
 package com.mgp.app.server
 
-import android.content.Context
-import android.net.Uri
 import android.util.Log
 import com.mgp.app.domain.model.guessVideoMimeType
 import com.mgp.app.domain.repository.SettingsRepository
@@ -131,20 +129,6 @@ class LocalStreamServer(
         val encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name())
             .replace("+", "%20")
         return "http://127.0.0.1:${started.port}/stream/${started.token}/$infoHash/$fileIndex/$encodedName"
-    }
-
-    fun buildContentStreamUri(
-        context: Context,
-        infoHash: String,
-        fileIndex: Int,
-        fileName: String,
-    ): Uri {
-        val started = ensureStarted()
-        val encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name())
-            .replace("+", "%20")
-        return Uri.parse(
-            "content://${context.packageName}.stream/stream/${started.token}/$infoHash/$fileIndex/$encodedName",
-        )
     }
 
     fun setHandoffBanner(

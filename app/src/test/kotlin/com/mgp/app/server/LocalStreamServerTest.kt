@@ -192,27 +192,6 @@ class LocalStreamServerTest {
     }
 
     @Test
-    fun streamContentProvider_parsesValidAndRejectsMalformedSegments() {
-        val parsed = StreamContentProvider.parseStreamSegments(
-            listOf("stream", "tok123", "DEADBEEF", "1", "4k688.com%40SNOS-535.mp4"),
-        )
-        assertEquals(
-            StreamContentProvider.ParsedStreamUri(
-                token = "tok123",
-                infoHash = "deadbeef",
-                fileIndex = 1,
-                fileName = "4k688.com@SNOS-535.mp4",
-            ),
-            parsed,
-        )
-
-        assertNull(StreamContentProvider.parseStreamSegments(listOf("other", "tok", "abc", "0")))
-        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "", "abc", "0")))
-        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "tok", "abc", "notAnInt")))
-        assertNull(StreamContentProvider.parseStreamSegments(listOf("stream", "tok", "abc")))
-    }
-
-    @Test
     fun streamServer_usesRemoteCloudMirrorRangeWhenLocalRangeNotReady() = runBlocking {
         val hash = "cafebabecafebabecafebabecafebabecafebabe"
         val remotePayload = ByteArray(128 * 1024) { (it * 7 % 251).toByte() }

@@ -27,9 +27,11 @@ value class EngineId(val value: String) {
     companion object {
         const val LIBTORRENT_VALUE: String = "libtorrent"
         const val ANACROLIX_VALUE: String = "anacrolix"
+        const val EXTERNAL_VALUE: String = "external"
 
         val LIBTORRENT: EngineId = EngineId(LIBTORRENT_VALUE)
         val ANACROLIX: EngineId = EngineId(ANACROLIX_VALUE)
+        val EXTERNAL: EngineId = EngineId(EXTERNAL_VALUE)
 
         fun normalizeRaw(raw: String): String = raw.trim().lowercase(Locale.ROOT)
 
@@ -194,6 +196,7 @@ sealed interface DownloadSpec {
  *
  * Optional intrinsic engine capabilities are expressed via separate interfaces:
  * - [RangeReadable]: random-access byte-range reading while downloading (streaming/seek)
+ * - [StreamUrlProvider]: engine-hosted local playback URL (e.g. External VodPlayServer)
  * - [TaskPrioritySchedulable]: dynamic bandwidth/connection prioritization across active tasks
  * - [TorrentCapability]: BitTorrent metadata parsing, sequential flag, and web-seed mirrors
  */
@@ -261,6 +264,15 @@ interface RangeReadable {
      * (e.g. boosting container header/footer pieces or opening a low-latency mode).
      */
     fun prepareFile(task: DownloadTask, fileIndex: Int) {}
+}
+
+/**
+ * Optional capability for engines that expose a local playback URL directly (e.g. External's
+ * built-in `VodPlayServer` via `getLocalUrl`) so external players can connect without an extra
+ * localhost proxy hop through `LocalStreamServer`.
+ */
+interface StreamUrlProvider {
+    fun localStreamUrl(task: DownloadTask, fileIndex: Int): String?
 }
 
 /**

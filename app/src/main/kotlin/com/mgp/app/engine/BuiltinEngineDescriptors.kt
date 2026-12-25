@@ -2,7 +2,8 @@ package com.mgp.app.engine
 
 /**
  * Accurate descriptors for the built-in engines, aligned with actual runtime behavior in
- * `TorrentEngineManager` (`libtorrent4j`) and `AnacrolixEngineManager` (`anacrolix/torrent`).
+ * `TorrentEngineManager` (`libtorrent4j`), `AnacrolixEngineManager` (`anacrolix/torrent`), and
+ * `ExternalEngineManager` (`external-engine-sdk` / `libexternal_sdk.so`).
  */
 object BuiltinEngineDescriptors {
     val libtorrent: EngineDescriptor = EngineDescriptor(
@@ -14,6 +15,31 @@ object BuiltinEngineDescriptors {
         badge = "默认",
         isExperimental = false,
         capabilities = EngineCapability.entries.toSet(),
+    )
+
+    /**
+     * `external-engine-sdk` (`libexternal_sdk.so` v9 arm64 thin wrapper `XlEngine`):
+     * - Exposes native `getLocalUrl` for direct local playback (`StreamUrlProvider`) and
+     *   supports `readRange` via `Proxy.NO_PROXY` OkHttp fallback.
+     * - Does NOT expose piece-level scheduling, sequential mode, web-seed/cloud mirror,
+     *   custom/subscribed trackers, DHT config, connection limits, uTP, encryption, or IPv6 policy.
+     */
+    val external: EngineDescriptor = EngineDescriptor(
+        id = EngineId.EXTERNAL,
+        supportedProtocols = setOf(ProtocolFamily.TORRENT),
+        displayName = "外部引擎",
+        shortLabel = "外部引擎",
+        description = "实验性引擎，支持 P2P/CDN 加速与本地直链边下边播",
+        badge = "实验",
+        isExperimental = true,
+        capabilities = setOf(
+            EngineCapability.CONCURRENT_LIMIT,
+            EngineCapability.SPEED_LIMIT,
+            EngineCapability.RANGE_STREAMING,
+            EngineCapability.NETWORK_DIAGNOSTICS,
+            EngineCapability.METADATA_PREVIEW,
+            EngineCapability.TORRENT_FILE_PARSE,
+        ),
     )
 
     /**
