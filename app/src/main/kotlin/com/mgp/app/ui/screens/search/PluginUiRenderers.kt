@@ -1,8 +1,10 @@
 package com.mgp.app.ui.screens.search
 
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,8 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Anchor
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -59,8 +59,6 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -69,7 +67,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +82,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,8 +91,6 @@ import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.domain.plugin.PluginCardModel
 import com.mgp.app.domain.plugin.PluginDetailModel
-import com.mgp.app.domain.plugin.PluginDynamicOption
-import com.mgp.app.domain.plugin.PluginFilterFieldSpec
 import com.mgp.app.domain.plugin.PluginFilterState
 import com.mgp.app.domain.plugin.PluginGalleryItem
 import com.mgp.app.domain.plugin.PluginManifest
@@ -157,11 +151,11 @@ fun PluginResultCard(
     val reservePoster = card.posterPolicy.equals("reserve", ignoreCase = true)
     val showPoster = isPosterSide && (!coverUrl.isNullOrBlank() || reservePoster)
     val clampedAspect = card.posterAspect.coerceIn(0.5f, 1.6f)
-    val posterHeight = if (clampedAspect > 1.0f) 116.dp else 152.dp
-    val posterWidth = (posterHeight.value * clampedAspect).coerceIn(84f, 160f).dp
+    val posterHeight = if (clampedAspect > 1.0f) 118.dp else 154.dp
+    val posterWidth = (posterHeight.value * clampedAspect).coerceIn(86f, 162f).dp
 
-    // Borderless, cardless layout: items are separated purely by vertical whitespace,
-    // with a four-sided rounded poster on the left when available.
+    // Borderless, cardless layout: items breathe via vertical whitespace,
+    // paired with a crisp framed poster on the left when available.
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -178,14 +172,22 @@ fun PluginResultCard(
                     .fillMaxWidth()
                     .height(posterHeight),
             ) {
+                val posterShape = RoundedCornerShape(16.dp)
                 PosterThumbnail(
                     coverUrl = coverUrl,
                     contentDescription = eyebrow ?: card.title,
-                    shape = RoundedCornerShape(14.dp),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    shape = posterShape,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .width(posterWidth)
-                        .height(posterHeight),
+                        .height(posterHeight)
+                        .border(
+                            border = BorderStroke(
+                                width = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            ),
+                            shape = posterShape,
+                        ),
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 PluginResultCardBody(
@@ -327,8 +329,8 @@ private fun PluginResultCardBody(
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 13.5.sp,
-                    lineHeight = 17.5.sp,
+                    fontSize = 14.5.sp,
+                    lineHeight = 19.5.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
@@ -338,12 +340,12 @@ private fun PluginResultCardBody(
 
             if (card.meta.isNotEmpty()) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     card.meta.forEach { meta ->
-                        PluginMetaBadge(meta)
+                        PluginMetaPill(meta)
                     }
                 }
             }
@@ -352,7 +354,7 @@ private fun PluginResultCardBody(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = if (fillHeight) 6.dp else 8.dp),
+                .padding(top = if (fillHeight) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -365,7 +367,7 @@ private fun PluginResultCardBody(
                     PluginMetaBadge(footerItem)
                 }
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             PluginCardCtaButton(
                 ctaLabel = card.ctaLabel,
                 ctaIcon = card.ctaIcon,
@@ -400,7 +402,7 @@ private fun PluginCardCtaButton(
             ),
             shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            modifier = Modifier.height(30.dp),
+            modifier = Modifier.height(32.dp),
         ) {
             Icon(
                 imageVector = pluginIconVector(ctaIcon ?: "link"),
@@ -410,7 +412,7 @@ private fun PluginCardCtaButton(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = ctaLabel ?: "详情",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -432,36 +434,84 @@ private fun PluginCardCtaButton(
             } else {
                 ButtonDefaults.buttonColors()
             },
-            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-            modifier = Modifier.height(30.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier.height(32.dp),
         ) {
             when {
                 isEnqueuing -> {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
                     )
                 }
                 isAdded -> {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("已添加", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "已添加",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
                 else -> {
                     Icon(
                         imageVector = pluginIconVector(ctaIcon ?: "download"),
                         contentDescription = null,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = ctaLabel ?: "下载",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PluginMetaPill(item: PluginMetaItem) {
+    val containerColor = when (item.tone) {
+        "primary" -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+    }
+    val contentColor = when (item.tone) {
+        "primary" -> MaterialTheme.colorScheme.onPrimaryContainer
+        "muted" -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (!item.icon.isNullOrBlank()) {
+                Icon(
+                    imageVector = pluginIconVector(item.icon),
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -888,20 +938,20 @@ private fun PluginResourceRow(
                         } else {
                             ButtonDefaults.buttonColors()
                         },
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                        modifier = Modifier.height(30.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
                     ) {
                         when {
-                            isEnqueuing -> CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                            isEnqueuing -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             isAdded -> {
-                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("已添加", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("已添加", style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
                             }
                             else -> {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("下载", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("下载", style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
                             }
                         }
                     }

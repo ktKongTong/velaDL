@@ -1,111 +1,28 @@
 package com.mgp.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.KeyboardActionHandler
-import androidx.compose.foundation.text.input.TextFieldDecorator
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Anchor
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Dataset
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.NorthWest
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.RssFeed
-import androidx.compose.material.icons.rounded.Sailing
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.TravelExplore
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,742 +31,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import com.mgp.app.data.media.SearchMediaEnricher
-import com.mgp.app.data.plugin.PluginRegistry
-import com.mgp.app.data.plugin.QuickJsPluginRuntime
-import com.mgp.app.domain.resolver.DownloadInput
-import com.mgp.app.domain.resolver.ResolverContext
-import com.mgp.app.engine.DownloadSpec
-import com.mgp.app.resolver.DownloadLinkResolverPipeline
-import com.mgp.app.domain.media.ReleaseTitleParser
-import com.mgp.app.domain.model.AppSettings
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.MagnetResult
-import com.mgp.app.domain.model.MediaInfo
-import com.mgp.app.domain.model.ParsedReleaseTitle
-import com.mgp.app.domain.model.SearchSource
-import com.mgp.app.domain.model.formatBytes
-import com.mgp.app.domain.plugin.PluginCardModel
-import com.mgp.app.domain.plugin.PluginFilterState
 import com.mgp.app.domain.plugin.PluginManifest
-import com.mgp.app.domain.plugin.PluginResourceItem
-import com.mgp.app.domain.plugin.PluginSearchItem
 import com.mgp.app.domain.plugin.matchesPluginFilters
-import com.mgp.app.domain.repository.SearchRepository
-import com.mgp.app.domain.repository.SettingsRepository
-import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.service.TorrentForegroundService
-import com.mgp.app.ui.screens.search.DetailStatPill
-import com.mgp.app.ui.screens.search.PluginDetailSheetContent
-import com.mgp.app.ui.screens.search.PluginDetailUiState
-import com.mgp.app.ui.screens.search.buildPluginFilterMenuItems
-import com.mgp.app.ui.screens.search.PluginResultCard
-import com.mgp.app.ui.screens.search.formatPublishedDateTime
-import com.mgp.app.ui.screens.search.mediaSourceLabel
-import com.mgp.app.ui.screens.search.pluginIconVector
-import com.mgp.app.ui.screens.search.seederHealthColor
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
-import java.util.Locale
-import com.mgp.app.ui.components.liquid.LiquidButton
-import com.mgp.app.ui.components.liquid.LiquidMenuController
-import com.mgp.app.ui.components.liquid.LiquidMenuItem
-import com.mgp.app.ui.components.liquid.LiquidSearchBarSurface
-import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
-import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
-import com.mgp.app.ui.components.AppBottomSheet
-import com.mgp.app.ui.components.AppSheetVariant
-import com.mgp.app.ui.components.AppToastController
-import com.mgp.app.ui.components.EmptyIllustrationKind
 import com.mgp.app.ui.components.LocalAppToastController
-import com.mgp.app.ui.components.PluginSourceIcon
-import com.mgp.app.ui.components.PosterThumbnail
-import com.mgp.app.ui.components.PrismEmptyState
+import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
+import com.mgp.app.ui.screens.search.SearchDetailBottomSheet
+import com.mgp.app.ui.screens.search.SearchFloatingBar
+import com.mgp.app.ui.screens.search.SearchFloatingHistoryPanel
+import com.mgp.app.ui.screens.search.SearchInitialLoadingState
+import com.mgp.app.ui.screens.search.SearchResultsList
+import com.mgp.app.ui.screens.search.copyTextToClipboard
+import com.mgp.app.ui.screens.search.filterHistoryItems
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.koin.androidx.compose.koinViewModel
+import kotlin.math.abs
 
-enum class SearchSortOrder(val label: String) {
-    DEFAULT("综合"),
-    SEEDERS("做种最多"),
-    PUBLISHED_DESC("最新发布"),
-    SIZE("体积最大"),
-}
-
-data class SearchUiState(
-    val isSearching: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val hasSearched: Boolean = false,
-    val lastQuery: String = "",
-    val sources: List<SearchSource> = emptyList(),
-    val results: List<MagnetResult> = emptyList(),
-    val parsedTitles: Map<String, ParsedReleaseTitle> = emptyMap(),
-    val resolvedMedia: Map<String, MediaInfo> = emptyMap(),
-    val pluginFilterState: PluginFilterState = PluginFilterState(),
-    val pluginDetail: PluginDetailUiState = PluginDetailUiState(),
-    val history: List<String> = emptyList(),
-    val sourceErrors: List<String> = emptyList(),
-    val sortOrder: SearchSortOrder = SearchSortOrder.DEFAULT,
-    val selectedSearchSourceId: String? = null,
-    val enqueuingResultIds: Set<String> = emptySet(),
-    val addedResultIds: Set<String> = emptySet(),
-    val existingTaskHashes: Set<String> = emptySet(),
-    val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
-    val isLoadingMore: Boolean = false,
-    val hasMore: Boolean = false,
-    val loadMoreError: String? = null,
-)
-
-private data class PaginationState(
-    val isLoadingMore: Boolean = false,
-    val hasMore: Boolean = false,
-    val error: String? = null,
-)
-
-class SearchViewModel(
-    private val appContext: Context,
-    private val searchRepository: SearchRepository,
-    private val settingsRepository: SettingsRepository,
-    private val taskRepository: TaskRepository,
-    private val downloadTaskManager: DownloadTaskManager,
-    private val linkResolverPipeline: DownloadLinkResolverPipeline,
-    private val mediaEnricher: SearchMediaEnricher,
-    val pluginRegistry: PluginRegistry,
-    private val pluginRuntime: QuickJsPluginRuntime,
-    private val appToastController: AppToastController,
-) : ViewModel() {
-    val queryState = TextFieldState()
-    private val appJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-
-    private val isSearchingFlow = MutableStateFlow(false)
-    private val isRefreshingFlow = MutableStateFlow(false)
-    private val hasSearchedFlow = MutableStateFlow(false)
-    private val lastQueryFlow = MutableStateFlow("")
-    private val resultsFlow = MutableStateFlow<List<MagnetResult>>(emptyList())
-    private val paginationFlow = MutableStateFlow(PaginationState())
-    private val parsedTitlesFlow = MutableStateFlow<Map<String, ParsedReleaseTitle>>(emptyMap())
-    private val resolvedMediaFlow = MutableStateFlow<Map<String, MediaInfo>>(emptyMap())
-    private val pluginFilterFlow = MutableStateFlow(PluginFilterState())
-    val pluginFilterStateFlow: StateFlow<PluginFilterState> = pluginFilterFlow
-    private val pluginDetailFlow = MutableStateFlow(PluginDetailUiState())
-    private var pluginDetailJob: Job? = null
-    private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
-    private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
-    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("knaben")
-    private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
-    private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
-    private var searchJob: Job? = null
-    private var loadMoreJob: Job? = null
-    private var enrichmentScope: CoroutineScope = newEnrichmentScope()
-    private var currentEnrichOrigin: String? = null
-    private var currentTargetSources: List<SearchSource> = emptyList()
-    private var nextCursors: Map<String, String> = emptyMap()
-    private val requestedEnrichIds = HashSet<String>()
-
-    private fun newEnrichmentScope(): CoroutineScope =
-        CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
-
-    private fun resetEnrichmentScope() {
-        enrichmentScope.cancel()
-        enrichmentScope = newEnrichmentScope()
-        requestedEnrichIds.clear()
-    }
-
-    private data class SearchQueryState(
-        val isSearching: Boolean,
-        val isRefreshing: Boolean,
-        val hasSearched: Boolean,
-        val lastQuery: String,
-        val results: List<MagnetResult>,
-        val errors: List<String>,
-        val pagination: PaginationState,
-    )
-
-    private data class SearchMediaState(
-        val parsedTitles: Map<String, ParsedReleaseTitle>,
-        val resolvedMedia: Map<String, MediaInfo>,
-        val pluginFilter: PluginFilterState,
-    )
-
-    private data class SearchInteractiveState(
-        val sortOrder: SearchSortOrder,
-        val selectedSearchSourceId: String?,
-        val enqueuingIds: Set<String>,
-        val addedIds: Set<String>,
-        val existingHashes: Set<String>,
-    )
-
-    private val queryMetaFlow = combine(
-        combine(
-            isSearchingFlow,
-            isRefreshingFlow,
-            hasSearchedFlow,
-        ) { isSearching, isRefreshing, hasSearched ->
-            Triple(isSearching, isRefreshing, hasSearched)
-        },
-        combine(lastQueryFlow, resultsFlow, errorsFlow, paginationFlow) { lastQuery, results, errors, pagination ->
-            listOf<Any>(lastQuery, results, errors, pagination)
-        },
-    ) { (isSearching, isRefreshing, hasSearched), tail ->
-        @Suppress("UNCHECKED_CAST")
-        SearchQueryState(
-            isSearching = isSearching,
-            isRefreshing = isRefreshing,
-            hasSearched = hasSearched,
-            lastQuery = tail[0] as String,
-            results = tail[1] as List<MagnetResult>,
-            errors = tail[2] as List<String>,
-            pagination = tail[3] as PaginationState,
-        )
-    }
-
-    private val mediaStateFlow = combine(
-        parsedTitlesFlow,
-        resolvedMediaFlow,
-        pluginFilterFlow,
-    ) { parsed, media, pluginFilter ->
-        SearchMediaState(
-            parsedTitles = parsed,
-            resolvedMedia = media,
-            pluginFilter = pluginFilter,
-        )
-    }
-
-    private val interactiveStateFlow = combine(
-        combine(sortOrderFlow, selectedSearchSourceIdFlow) { sortOrder, selectedSearchSourceId ->
-            sortOrder to selectedSearchSourceId
-        },
-        combine(enqueuingIdsFlow, addedIdsFlow, taskRepository.observeTasks()) { enqueuingIds, addedIds, tasks ->
-            Triple(enqueuingIds, addedIds, tasks.map { it.infoHash.lowercase() }.toSet())
-        },
-    ) { (sortOrder, selectedSearchSourceId), (enqueuingIds, addedIds, existingHashes) ->
-        SearchInteractiveState(
-            sortOrder = sortOrder,
-            selectedSearchSourceId = selectedSearchSourceId,
-            enqueuingIds = enqueuingIds,
-            addedIds = addedIds,
-            existingHashes = existingHashes,
-        )
-    }
-
-    val uiState: StateFlow<SearchUiState> = combine(
-        queryMetaFlow,
-        mediaStateFlow,
-        interactiveStateFlow,
-        pluginDetailFlow,
-        settingsRepository.settings,
-    ) { queryMeta, mediaState, interactive, pluginDetail, settings: AppSettings ->
-        val enabledSources = settings.sources.filter { it.enabled }
-        val effectiveSearchSourceId = enabledSources
-            .firstOrNull { it.id == interactive.selectedSearchSourceId }?.id
-            ?: enabledSources.firstOrNull { it.id == "knaben" }?.id
-            ?: enabledSources.firstOrNull()?.id
-        SearchUiState(
-            isSearching = queryMeta.isSearching,
-            isRefreshing = queryMeta.isRefreshing,
-            hasSearched = queryMeta.hasSearched,
-            lastQuery = queryMeta.lastQuery,
-            sources = settings.sources,
-            results = queryMeta.results,
-            parsedTitles = mediaState.parsedTitles,
-            resolvedMedia = mediaState.resolvedMedia,
-            pluginFilterState = mediaState.pluginFilter,
-            pluginDetail = pluginDetail,
-            history = settings.searchHistory,
-            sourceErrors = queryMeta.errors,
-            sortOrder = interactive.sortOrder,
-            selectedSearchSourceId = effectiveSearchSourceId,
-            enqueuingResultIds = interactive.enqueuingIds,
-            addedResultIds = interactive.addedIds,
-            existingTaskHashes = interactive.existingHashes,
-            storageMode = settings.storageMode,
-            isLoadingMore = queryMeta.pagination.isLoadingMore,
-            hasMore = queryMeta.pagination.hasMore,
-            loadMoreError = queryMeta.pagination.error,
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SearchUiState(),
-    )
-
-    private fun showToast(
-        message: String,
-        showViewTasksAction: Boolean = false,
-        autoDismissMs: Long = 3_000L,
-        onViewTasks: (() -> Unit)? = null,
-    ) {
-        appToastController.show(
-            message = message,
-            actionLabel = if (showViewTasksAction && onViewTasks != null) "查看" else null,
-            onAction = if (showViewTasksAction) onViewTasks else null,
-            autoDismissMs = autoDismissMs,
-        )
-    }
-
-    fun dismissToast() {
-        appToastController.dismiss()
-    }
-
-    fun notifyCopied(message: String = "已复制磁力链接") {
-        appToastController.show(message = message, autoDismissMs = 2_000L)
-    }
-
-    fun setSortOrder(order: SearchSortOrder) {
-        sortOrderFlow.value = order
-    }
-
-    fun setSearchSource(sourceId: String) {
-        if (selectedSearchSourceIdFlow.value == sourceId) return
-        selectedSearchSourceIdFlow.value = sourceId
-        pluginFilterFlow.value = PluginFilterState()
-        val targetSource = uiState.value.sources.firstOrNull { it.id == sourceId }
-        val manifest = targetSource?.let { pluginRegistry.resolveForSource(it)?.manifest }
-        if (manifest != null) {
-            val supportedMetrics = manifest.sortOptions.map { it.metric.lowercase() }.toSet()
-            val currentMetric = sortOrderFlow.value.name.lowercase()
-            if (currentMetric != "default" && currentMetric !in supportedMetrics) {
-                sortOrderFlow.value = SearchSortOrder.DEFAULT
-            }
-        } else if (sortOrderFlow.value == SearchSortOrder.PUBLISHED_DESC) {
-            sortOrderFlow.value = SearchSortOrder.DEFAULT
-        }
-        val currentText = queryState.text.toString().trim()
-        if (hasSearchedFlow.value &&
-            currentText.isNotEmpty() &&
-            currentText == lastQueryFlow.value &&
-            !currentText.startsWith("magnet:", ignoreCase = true) &&
-            !currentText.startsWith("https://", ignoreCase = true) &&
-            !currentText.startsWith("http://", ignoreCase = true)
-        ) {
-            runSearch(query = currentText, fromPullToRefresh = false)
-        }
-    }
-
-    fun setPluginSingleFilter(fieldId: String, value: String?) {
-        pluginFilterFlow.update { it.withSingle(fieldId, value) }
-    }
-
-    fun togglePluginMultiFilter(fieldId: String, value: String) {
-        pluginFilterFlow.update { it.toggleMulti(fieldId, value) }
-    }
-
-    fun togglePluginSwitchFilter(fieldId: String) {
-        pluginFilterFlow.update { it.toggleSwitch(fieldId) }
-    }
-
-    fun clearPluginFilters() {
-        pluginFilterFlow.value = PluginFilterState()
-    }
-
-    fun loadPluginDetail(result: MagnetResult, forceRefresh: Boolean = false) {
-        val pluginItem = result.pluginItem ?: return
-        val source = currentTargetSources.firstOrNull { it.name == result.sourceName }
-            ?: uiState.value.sources.firstOrNull { it.name == result.sourceName }
-            ?: return
-        val plugin = pluginRegistry.resolveForSource(source) ?: return
-        if (!plugin.manifest.capabilities.detail) return
-
-        pluginDetailJob?.cancel()
-        pluginDetailFlow.value = PluginDetailUiState(isLoading = true)
-        pluginDetailJob = viewModelScope.launch {
-            try {
-                val detail = pluginRuntime.loadDetail(plugin, source, pluginItem, forceRefresh)
-                pluginDetailFlow.value = PluginDetailUiState(isLoading = false, detail = detail)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                pluginDetailFlow.value = PluginDetailUiState(
-                    isLoading = false,
-                    error = t.message ?: "请求失败",
-                )
-            }
-        }
-    }
-
-    fun clearPluginDetail() {
-        pluginDetailJob?.cancel()
-        pluginDetailFlow.value = PluginDetailUiState()
-    }
-
-    fun startPluginResourceDownload(
-        resource: PluginResourceItem,
-        sourceName: String,
-        onViewTasks: (() -> Unit)? = null,
-    ) {
-        val action = resource.downloadAction
-        val synthetic = MagnetResult(
-            id = resource.id,
-            title = action?.title?.takeIf { it.isNotBlank() } ?: resource.title,
-            magnetUri = action?.uri ?: resource.magnetUri,
-            infoHash = action?.infoHash ?: resource.infoHash,
-            sizeBytes = if (resource.sizeBytes > 0L) resource.sizeBytes else (action?.sizeBytes ?: 0L),
-            seeders = 0,
-            leechers = 0,
-            sourceName = sourceName,
-            torrentUrl = action?.torrentUrl ?: resource.torrentUrl,
-        )
-        startResultDownload(synthetic, onViewTasks)
-    }
-
-    /**
-     * Triggers lazy, singleflight-coalesced metadata lookup for visible search results.
-     * Safe to call repeatedly on scroll; already requested IDs in this search are skipped.
-     */
-    fun requestEnrichment(items: List<MagnetResult>) {
-        if (items.isEmpty()) return
-        val scope = enrichmentScope
-        val enrichOrigin = currentEnrichOrigin
-        val parsedMap = parsedTitlesFlow.value
-        val toFetch = items.filter { item ->
-            item.inlineMedia == null &&
-                !item.enrichStrategy.isNullOrBlank() &&
-                item.id !in resolvedMediaFlow.value &&
-                requestedEnrichIds.add(item.id)
-        }
-        if (toFetch.isEmpty()) return
-        for (item in toFetch) {
-            val parsed = parsedMap[item.id] ?: ReleaseTitleParser.parse(item.title)
-            scope.launch {
-                val info = mediaEnricher.enrich(item, parsed, enrichOrigin)
-                if (info != null) {
-                    resolvedMediaFlow.update { current ->
-                        if (current[item.id] == info) current else current + (item.id to info)
-                    }
-                }
-            }
-        }
-    }
-
-    fun removeHistory(query: String) {
-        viewModelScope.launch {
-            settingsRepository.removeSearchHistory(query)
-            showToast("已移除搜索记录：$query", showViewTasksAction = false, autoDismissMs = 2_000L)
-        }
-    }
-
-    fun clearHistory() {
-        viewModelScope.launch { settingsRepository.clearSearchHistory() }
-    }
-
-    fun cancelSearchIfRunning() {
-        if (isSearchingFlow.value) {
-            searchJob?.cancel()
-            isSearchingFlow.value = false
-            isRefreshingFlow.value = false
-        }
-        loadMoreJob?.cancel()
-        paginationFlow.update { it.copy(isLoadingMore = false) }
-    }
-
-    fun refreshSearch() {
-        val target = queryState.text.toString().trim().ifEmpty { lastQueryFlow.value }
-        if (target.isEmpty() ||
-            target.startsWith("magnet:", ignoreCase = true) ||
-            target.startsWith("https://", ignoreCase = true) ||
-            target.startsWith("http://", ignoreCase = true)
-        ) {
-            return
-        }
-        runSearch(query = target, fromPullToRefresh = true)
-    }
-
-    fun submitQuery(rawInput: String, onOpenLink: (String) -> Unit = {}) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
-        if (trimmed.startsWith("magnet:", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true) ||
-            trimmed.startsWith("http://", ignoreCase = true)
-        ) {
-            onOpenLink(trimmed)
-            return
-        }
-        runSearch(query = trimmed, fromPullToRefresh = false)
-    }
-
-    private fun runSearch(query: String, fromPullToRefresh: Boolean) {
-        searchJob?.cancel()
-        loadMoreJob?.cancel()
-        resetEnrichmentScope()
-        nextCursors = emptyMap()
-        paginationFlow.value = PaginationState()
-        searchJob = viewModelScope.launch {
-            dismissToast()
-            lastQueryFlow.value = query
-            isSearchingFlow.value = true
-            isRefreshingFlow.value = fromPullToRefresh
-            hasSearchedFlow.value = true
-            // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
-            pluginRegistry.ensureInitialized(appContext, appJson)
-            val enabledSources = settingsRepository.settings.first().sources.filter { it.enabled }
-            val requestedSourceId = selectedSearchSourceIdFlow.value
-            val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }
-                ?: enabledSources.firstOrNull { it.id == "knaben" }
-                ?: enabledSources.firstOrNull()
-            if (targetSource == null) {
-                isSearchingFlow.value = false
-                isRefreshingFlow.value = false
-                resultsFlow.value = emptyList()
-                errorsFlow.value = listOf("请先在设置中启用至少一个搜索源")
-                return@launch
-            }
-            if (selectedSearchSourceIdFlow.value != targetSource.id) {
-                selectedSearchSourceIdFlow.value = targetSource.id
-            }
-            val targetSources = listOf(targetSource)
-            currentTargetSources = targetSources
-            currentEnrichOrigin = targetSources.firstOrNull {
-                pluginRegistry.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
-            }?.baseUrl
-            addedIdsFlow.value = emptySet()
-            settingsRepository.addSearchHistory(query)
-            val outcome = searchRepository.searchPage(query, targetSources, cursors = emptyMap())
-            outcome.onSuccess {
-                val parsed = it.results.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
-                val immediateMedia = LinkedHashMap<String, MediaInfo>()
-                for (r in it.results) {
-                    val cached = mediaEnricher.getCached(r, parsed.getValue(r.id))
-                    if (cached != null) immediateMedia[r.id] = cached
-                }
-                nextCursors = it.nextCursors
-                parsedTitlesFlow.value = parsed
-                resolvedMediaFlow.value = immediateMedia
-                resultsFlow.value = it.results
-                errorsFlow.value = it.errors
-                paginationFlow.value = PaginationState(
-                    isLoadingMore = false,
-                    hasMore = it.hasMore,
-                    error = null,
-                )
-                // Warm up the first screenful right away before LazyColumn emits scroll deltas.
-                requestEnrichment(it.results.take(8))
-            }.onFailure { err ->
-                if (!fromPullToRefresh) {
-                    resultsFlow.value = emptyList()
-                    parsedTitlesFlow.value = emptyMap()
-                    resolvedMediaFlow.value = emptyMap()
-                    nextCursors = emptyMap()
-                    paginationFlow.value = PaginationState()
-                }
-                errorsFlow.value = listOf(err.message ?: "搜索失败")
-            }
-            isSearchingFlow.value = false
-            isRefreshingFlow.value = false
-        }
-    }
-
-    /**
-     * Fetches the next page for every source that still has an active pagination cursor.
-     * Appends brand-new unique items to preserve scroll stability on earlier pages.
-     */
-    fun loadMoreResults() {
-        val query = lastQueryFlow.value
-        val cursors = nextCursors
-        if (query.isBlank() ||
-            cursors.isEmpty() ||
-            isSearchingFlow.value ||
-            paginationFlow.value.isLoadingMore
-        ) {
-            return
-        }
-        val targetSources = currentTargetSources.filter { it.id in cursors }
-        if (targetSources.isEmpty()) {
-            nextCursors = emptyMap()
-            paginationFlow.value = PaginationState(hasMore = false)
-            return
-        }
-        loadMoreJob?.cancel()
-        paginationFlow.value = PaginationState(isLoadingMore = true, hasMore = true, error = null)
-        loadMoreJob = viewModelScope.launch {
-            val outcome = searchRepository.searchPage(query, targetSources, cursors)
-            outcome.onSuccess { page ->
-                val existing = resultsFlow.value
-                val existingKeys = existing.mapTo(HashSet(existing.size * 2)) {
-                    if (it.infoHash.isNotBlank()) it.infoHash.lowercase() else it.id
-                }
-                val appended = page.results.filter { item ->
-                    val key = if (item.infoHash.isNotBlank()) item.infoHash.lowercase() else item.id
-                    existingKeys.add(key)
-                }
-                if (appended.isNotEmpty()) {
-                    val newParsed = appended.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
-                    val newMedia = LinkedHashMap<String, MediaInfo>()
-                    for (r in appended) {
-                        val cached = mediaEnricher.getCached(r, newParsed.getValue(r.id))
-                        if (cached != null) newMedia[r.id] = cached
-                    }
-                    parsedTitlesFlow.update { it + newParsed }
-                    if (newMedia.isNotEmpty()) {
-                        resolvedMediaFlow.update { it + newMedia }
-                    }
-                    resultsFlow.update { it + appended }
-                }
-                val allFailed = appended.isEmpty() && page.errors.isNotEmpty() && page.nextCursors.isEmpty()
-                if (allFailed) {
-                    // Keep existing cursors so tapping Retry in the footer re-requests the failed page.
-                    paginationFlow.value = PaginationState(
-                        isLoadingMore = false,
-                        hasMore = nextCursors.isNotEmpty(),
-                        error = page.errors.joinToString("；"),
-                    )
-                } else {
-                    // Advance cursors for sources we queried this round; keep any untouched sources intact.
-                    val updatedCursors = nextCursors.toMutableMap()
-                    for (src in targetSources) {
-                        val next = page.nextCursors[src.id]
-                        if (next != null) {
-                            updatedCursors[src.id] = next
-                        } else {
-                            updatedCursors.remove(src.id)
-                        }
-                    }
-                    nextCursors = updatedCursors
-                    paginationFlow.value = PaginationState(
-                        isLoadingMore = false,
-                        hasMore = updatedCursors.isNotEmpty(),
-                        error = null,
-                    )
-                }
-            }.onFailure { err ->
-                paginationFlow.value = PaginationState(
-                    isLoadingMore = false,
-                    hasMore = nextCursors.isNotEmpty(),
-                    error = err.message ?: "加载更多失败",
-                )
-            }
-        }
-    }
-
-    fun startResultDownload(
-        result: MagnetResult,
-        onViewTasks: (() -> Unit)? = null,
-    ) {
-        if (result.id in enqueuingIdsFlow.value) return
-        viewModelScope.launch {
-            enqueuingIdsFlow.update { it + result.id }
-            try {
-                TorrentForegroundService.ensureRunning(appContext)
-                val sequential = settingsRepository.settings.first().sequentialStreaming
-                val torrentUrl = result.torrentUrl
-                if (result.magnetUri.isBlank() && !torrentUrl.isNullOrBlank()) {
-                    showToast("正在下载种子文件...", showViewTasksAction = false, autoDismissMs = 5_000L)
-                    val specResult = linkResolverPipeline.resolveToSpec(
-                        input = DownloadInput.Url(
-                            raw = torrentUrl,
-                            sourcePluginId = result.sourceId,
-                            titleHint = result.title,
-                            totalBytesHint = result.sizeBytes,
-                        ),
-                        sequential = sequential,
-                        context = ResolverContext(),
-                    )
-                    specResult.onSuccess { spec ->
-                        val res = downloadTaskManager.enqueue(spec).getOrThrow()
-                        addedIdsFlow.update { it + result.id }
-                        showToast(
-                            message = if (res.alreadyExisted) {
-                                "任务已在列表中：${res.task.title}"
-                            } else {
-                                "已添加到任务：${res.task.title}"
-                            },
-                            showViewTasksAction = true,
-                            onViewTasks = onViewTasks,
-                        )
-                    }.onFailure { err ->
-                        showToast(err.message ?: "下载种子文件失败")
-                    }
-                    return@launch
-                }
-                downloadTaskManager.enqueue(
-                    DownloadSpec.Magnet(
-                        uri = result.magnetUri,
-                        titleHint = result.title,
-                        totalBytesHint = result.sizeBytes,
-                        sequential = sequential,
-                    ),
-                ).onSuccess { res ->
-                    addedIdsFlow.update { it + result.id }
-                    showToast(
-                        message = if (res.alreadyExisted) {
-                            "任务已在列表中：${res.task.title}"
-                        } else {
-                            "已添加到任务：${res.task.title}"
-                        },
-                        showViewTasksAction = true,
-                        onViewTasks = onViewTasks,
-                    )
-                }.onFailure { err ->
-                    showToast(err.message ?: "添加任务失败")
-                }
-            } finally {
-                enqueuingIdsFlow.update { it - result.id }
-            }
-        }
-    }
-    override fun onCleared() {
-        searchJob?.cancel()
-        loadMoreJob?.cancel()
-        pluginDetailJob?.cancel()
-        enrichmentScope.cancel()
-        super.onCleared()
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     contentPadding: PaddingValues,
@@ -862,27 +78,29 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val liquidMenu = LocalLiquidMenuController.current
     val appToast = LocalAppToastController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val loadedPlugins by viewModel.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
 
     var isSearchFocused by remember { mutableStateOf(false) }
     var detailResult by remember { mutableStateOf<MagnetResult?>(null) }
 
-    fun triggerSearch(text: String) {
+    fun dismissKeyboard() {
         keyboard?.hide()
         focusManager.clearFocus()
+    }
+
+    fun triggerSearch(text: String) {
+        dismissKeyboard()
         viewModel.submitQuery(text, onOpenMagnet)
     }
 
-    fun copyResultLink(item: MagnetResult) {
-        val link = item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
-        if (link.isBlank()) return
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_magnet", link))
+    fun copyWithFeedback(text: String, toast: String? = null) {
+        if (!copyTextToClipboard(context, "mgp_copy", text)) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        appToast?.show("已复制磁力链接", autoDismissMs = 2_000L) ?: viewModel.notifyCopied()
+        val message = toast ?: "已复制磁力链接"
+        appToast?.show(message, autoDismissMs = 2_000L) ?: viewModel.notifyCopied(message)
     }
 
     fun isResultInTasks(item: MagnetResult): Boolean {
@@ -894,14 +112,13 @@ fun SearchScreen(
         }
     }
 
-    val activePluginManifest: PluginManifest? = remember(
-        state.selectedSearchSourceId,
-        state.sources,
-    ) {
-        state.sources.firstOrNull { it.id == state.selectedSearchSourceId }
-            ?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
+    val enabledSources = remember(state.sources) { state.sources.filter { it.enabled } }
+    val activeSearchSource = remember(enabledSources, state.selectedSearchSourceId) {
+        enabledSources.firstOrNull { it.id == state.selectedSearchSourceId }
     }
-
+    val activePluginManifest: PluginManifest? = remember(activeSearchSource, loadedPlugins) {
+        activeSearchSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
+    }
     val availableSortOrders = remember(activePluginManifest) {
         val sortOptions = activePluginManifest?.sortOptions
         if (!sortOptions.isNullOrEmpty()) {
@@ -918,15 +135,9 @@ fun SearchScreen(
             listOf(SearchSortOrder.DEFAULT, SearchSortOrder.SEEDERS, SearchSortOrder.SIZE)
         }
     }
-
     val activePluginItems = remember(activePluginManifest, state.results) {
-        if (activePluginManifest == null) {
-            emptyList()
-        } else {
-            state.results.mapNotNull { it.pluginItem }
-        }
+        if (activePluginManifest == null) emptyList() else state.results.mapNotNull { it.pluginItem }
     }
-
     val sortedResults = remember(
         state.results,
         state.sortOrder,
@@ -955,9 +166,7 @@ fun SearchScreen(
     val listState = rememberLazyListState()
     LaunchedEffect(sortedResults, listState) {
         if (sortedResults.isEmpty()) return@LaunchedEffect
-        snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
-        }
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
             .distinctUntilChanged()
             .collect { visibleKeys ->
                 if (visibleKeys.isEmpty()) return@collect
@@ -986,75 +195,43 @@ fun SearchScreen(
             }
     }
 
-    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-
     val dismissKeyboardOnScroll = remember(keyboard, focusManager) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 4f) {
-                    keyboard?.hide()
-                    focusManager.clearFocus()
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 4f) {
+                    dismissKeyboard()
                 }
                 return Offset.Zero
             }
         }
     }
 
-    val dismissKeyboardModifier = Modifier.pointerInput(keyboard, focusManager) {
-        detectTapGestures(
-            onTap = {
-                keyboard?.hide()
-                focusManager.clearFocus()
-            },
-        )
-    }
-
-    val backgroundColor = MaterialTheme.colorScheme.background
     val topInset = contentPadding.calculateTopPadding()
     val wallpaperBackdrop = LocalWallpaperBackdrop.current
     val resultsListBackdrop = rememberLayerBackdrop { drawContent() }
     // Combine wallpaper and transparent result list so top glass refracts both without self-sampling.
     val resultsBackdrop = rememberCombinedBackdrop(wallpaperBackdrop, resultsListBackdrop)
-    val enabledSources = remember(state.sources) { state.sources.filter { it.enabled } }
-    val activeSearchSource = remember(enabledSources, state.selectedSearchSourceId) {
-        enabledSources.firstOrNull { it.id == state.selectedSearchSourceId }
-    }
-    var searchSourceAnchor by remember { mutableStateOf<Rect?>(null) }
-    var sortAnchor by remember { mutableStateOf<Rect?>(null) }
+    val floatingHeaderTopPadding = topInset + 10.dp + 44.dp + 14.dp
     val showInlineHistory = state.history.isNotEmpty() && (!state.hasSearched || state.results.isEmpty())
-    val currentQueryText = viewModel.queryState.text.toString().trim()
+    val currentQueryText = viewModel.queryState.text.toString()
     val filteredHistory = remember(state.history, currentQueryText) {
-        if (currentQueryText.isEmpty()) {
-            state.history
-        } else {
-            val matches = state.history.filter {
-                it.contains(currentQueryText, ignoreCase = true) && !it.equals(currentQueryText, ignoreCase = true)
-            }
-            matches.ifEmpty {
-                // If user already typed the exact current query (e.g. just tapped search bar again), show all history.
-                if (state.history.any { it.equals(currentQueryText, ignoreCase = true) }) {
-                    state.history
-                } else {
-                    emptyList()
-                }
-            }
-        }
+        filterHistoryItems(state.history, currentQueryText)
     }
-    val showFloatingHistory = isSearchFocused &&
-        state.results.isNotEmpty() &&
-        filteredHistory.isNotEmpty()
+    val showFloatingHistory = isSearchFocused && state.results.isNotEmpty() && filteredHistory.isNotEmpty()
     val needsStoragePermChip = state.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD &&
         !DownloadTaskManager.hasPublicStorageAccess(context)
-    val floatingHeaderTopPadding = topInset + 10.dp + 48.dp + 12.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(dismissKeyboardModifier),
+            .pointerInput(keyboard, focusManager) {
+                detectTapGestures(onTap = { dismissKeyboard() })
+            },
     ) {
         val canPullRefresh = (state.hasSearched || state.lastQuery.isNotBlank()) &&
             !(state.isSearching && !state.isRefreshing && state.results.isEmpty())
         val pullRefreshState = rememberPullToRefreshState()
+
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = viewModel::refreshSearch,
@@ -1077,264 +254,67 @@ fun SearchScreen(
                 }
             },
         ) {
-            when {
-                state.isSearching && !state.isRefreshing && state.results.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = floatingHeaderTopPadding),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = if (activeSearchSource != null) {
-                                    "正在搜索 ${activeSearchSource.name}..."
-                                } else {
-                                    "请先启用搜索源..."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            if (state.isSearching && !state.isRefreshing && state.results.isEmpty()) {
+                SearchInitialLoadingState(
+                    sourceName = activeSearchSource?.name,
+                    topPadding = floatingHeaderTopPadding,
+                )
+            } else {
+                SearchResultsList(
+                    listState = listState,
+                    topPadding = floatingHeaderTopPadding,
+                    bottomPadding = contentPadding.calculateBottomPadding(),
+                    needsStoragePermChip = needsStoragePermChip,
+                    showInlineHistory = showInlineHistory,
+                    history = state.history,
+                    hasSearched = state.hasSearched,
+                    sourceErrors = state.sourceErrors,
+                    results = sortedResults,
+                    resolvedMedia = state.resolvedMedia,
+                    enqueuingResultIds = state.enqueuingResultIds,
+                    isLoadingMore = state.isLoadingMore,
+                    hasMore = state.hasMore,
+                    loadMoreError = state.loadMoreError,
+                    isResultInTasks = ::isResultInTasks,
+                    onNavigateToSettings = onNavigateToSettings,
+                    onSelectHistory = { item ->
+                        viewModel.queryState.setTextAndPlaceCursorAtEnd(item)
+                        triggerSearch(item)
+                    },
+                    onRemoveHistory = { item ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.removeHistory(item)
+                    },
+                    onClearHistory = viewModel::clearHistory,
+                    onCardClick = { item, pluginItem ->
+                        dismissKeyboard()
+                        detailResult = item
+                        if (pluginItem.primaryAction.type == "open_detail") {
+                            viewModel.loadPluginDetail(item)
                         }
-                    }
-                }
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(dismissKeyboardOnScroll),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = floatingHeaderTopPadding + 8.dp,
-                            bottom = contentPadding.calculateBottomPadding(),
-                        ),
-                    ) {
-                        if (needsStoragePermChip) {
-                            item(key = "storage_perm_chip") {
-                                SuggestionChip(
-                                    onClick = onNavigateToSettings,
-                                    shape = CircleShape,
-                                    label = { Text("需授权存储权限", maxLines = 1, softWrap = false) },
-                                )
+                    },
+                    onCardLongClick = { item, pluginItem ->
+                        val longPress = pluginItem.longPressAction
+                        val copyText = longPress?.text ?: item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
+                        copyWithFeedback(copyText, longPress?.toast)
+                    },
+                    onCtaClick = { item, pluginItem, isAdded ->
+                        dismissKeyboard()
+                        when (pluginItem.card.ctaAction?.type) {
+                            "open_detail" -> {
+                                detailResult = item
+                                viewModel.loadPluginDetail(item)
                             }
-                        }
-
-                        if (showInlineHistory) {
-                            item(key = "recent_history") {
-                                Column {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = "最近搜索",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Text(
-                                            text = "清空",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = viewModel::clearHistory)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        items(state.history, key = { it }) { item ->
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .combinedClickable(
-                                                        onClick = {
-                                                            viewModel.queryState.setTextAndPlaceCursorAtEnd(item)
-                                                            triggerSearch(item)
-                                                        },
-                                                        onLongClick = {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            viewModel.removeHistory(item)
-                                                        },
-                                                    ),
-                                            ) {
-                                                Text(
-                                                    text = item,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                            else -> if (isAdded) {
+                                onNavigateToTasks()
+                            } else {
+                                viewModel.startResultDownload(item, onNavigateToTasks)
                             }
                         }
-
-                        if (sortedResults.isEmpty()) {
-                            item(key = "empty_state") {
-                                val hasSourceErrors = state.hasSearched && state.sourceErrors.isNotEmpty()
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(440.dp),
-                                ) {
-                                    PrismEmptyState(
-                                        kind = if (state.hasSearched) EmptyIllustrationKind.SearchNone else EmptyIllustrationKind.SearchReady,
-                                        label = when {
-                                            hasSourceErrors -> "搜索源连接异常"
-                                            state.hasSearched -> "未找到相关资源"
-                                            else -> "开始搜索"
-                                        },
-                                        action = if (hasSourceErrors) {
-                                            {
-                                                FilledTonalButton(
-                                                    onClick = onNavigateToSettings,
-                                                    shape = CircleShape,
-                                                ) {
-                                                    Text("检查搜索源设置", maxLines = 1, softWrap = false)
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                }
-                            }
-                        } else {
-                            items(sortedResults, key = { it.id }) { item ->
-                                val isAdded = isResultInTasks(item)
-                                val media = state.resolvedMedia[item.id] ?: item.inlineMedia
-                                val pluginItem = item.pluginItem ?: PluginSearchItem(
-                                    id = item.id,
-                                    title = item.title,
-                                    card = PluginCardModel(title = item.title),
-                                    torrentUrl = item.torrentUrl,
-                                    magnetUri = item.magnetUri,
-                                    infoHash = item.infoHash,
-                                )
-                                PluginResultCard(
-                                    pluginItem = pluginItem,
-                                    media = media,
-                                    isAdded = isAdded,
-                                    isEnqueuing = item.id in state.enqueuingResultIds,
-                                    onCardClick = {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        detailResult = item
-                                        if (pluginItem.primaryAction.type == "open_detail") {
-                                            viewModel.loadPluginDetail(item)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        val longPress = pluginItem.longPressAction
-                                        val copyText = longPress?.text
-                                            ?: item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
-                                        if (copyText.isNotBlank()) {
-                                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                            clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_copy", copyText))
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.notifyCopied(longPress?.toast ?: "已复制磁力链接")
-                                        }
-                                    },
-                                    onCtaClick = {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        when (pluginItem.card.ctaAction?.type) {
-                                            "open_detail" -> {
-                                                detailResult = item
-                                                viewModel.loadPluginDetail(item)
-                                            }
-                                            else -> if (isAdded) {
-                                                onNavigateToTasks()
-                                            } else {
-                                                viewModel.startResultDownload(item, onNavigateToTasks)
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-
-                            item(key = "pagination_footer") {
-                                val loadMoreError = state.loadMoreError
-                                when {
-                                    state.isLoadingMore -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 14.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "正在加载更多...",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    loadMoreError != null -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = loadMoreError,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.error,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false),
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            TextButton(
-                                                onClick = viewModel::loadMoreResults,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            ) {
-                                                Text("重试", maxLines = 1, softWrap = false)
-                                            }
-                                        }
-                                    }
-                                    !state.hasMore -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 12.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "已加载全部结果",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                    },
+                    onRetryLoadMore = viewModel::loadMoreResults,
+                    modifier = Modifier.nestedScroll(dismissKeyboardOnScroll),
+                )
             }
         }
 
@@ -1348,375 +328,46 @@ fun SearchScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(backgroundColor.copy(alpha = 0.42f))
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.42f))
                     .pointerInput(keyboard, focusManager) {
-                        detectTapGestures {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                        }
+                        detectTapGestures { dismissKeyboard() }
                     },
             )
         }
 
-        // Floating Liquid Glass search bar + filter icons capsule refracting scrolling results underneath
-        Row(
+        SearchFloatingBar(
+            backdrop = resultsBackdrop,
+            queryState = viewModel.queryState,
+            isSearching = state.isSearching,
+            isRefreshing = state.isRefreshing,
+            enabledSources = enabledSources,
+            activeSearchSource = activeSearchSource,
+            selectedSearchSourceId = state.selectedSearchSourceId,
+            loadedPlugins = loadedPlugins,
+            pluginRegistry = viewModel.pluginRegistry,
+            activePluginManifest = activePluginManifest,
+            activePluginItems = activePluginItems,
+            pluginFilterState = state.pluginFilterState,
+            liveFilterStateProvider = { viewModel.pluginFilterStateFlow.value },
+            sortOrder = state.sortOrder,
+            availableSortOrders = availableSortOrders,
+            hasResults = state.results.isNotEmpty(),
+            liquidMenu = liquidMenu,
+            onDismissKeyboard = ::dismissKeyboard,
+            onFocusChanged = { isSearchFocused = it },
+            onSubmitQuery = ::triggerSearch,
+            onCancelSearch = viewModel::cancelSearchIfRunning,
+            onSelectSource = viewModel::setSearchSource,
+            onSelectSortOrder = viewModel::setSortOrder,
+            onSelectSingleFilter = viewModel::setPluginSingleFilter,
+            onToggleMultiFilter = viewModel::togglePluginMultiFilter,
+            onToggleSwitchFilter = viewModel::togglePluginSwitchFilter,
+            onClearFilters = viewModel::clearPluginFilters,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
-                .fillMaxWidth()
-                .height(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-            LiquidSearchBarSurface(
-                backdrop = resultsBackdrop,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .onGloballyPositioned { searchSourceAnchor = it.boundsInRoot() }
-                        .clickable(
-                            enabled = enabledSources.isNotEmpty(),
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                            searchSourceAnchor?.let { anchor ->
-                                liquidMenu?.show(
-                                    anchorBoundsInRoot = anchor,
-                                    alignEnd = false,
-                                    items = enabledSources.map { source ->
-                                        val loadedPlugin = viewModel.pluginRegistry.get(source.id)
-                                        LiquidMenuItem(
-                                            label = source.name,
-                                            icon = if (loadedPlugin?.iconFile != null) null else searchSourceIcon(source, viewModel.pluginRegistry),
-                                            leadingContent = if (loadedPlugin?.iconFile != null) {
-                                                {
-                                                    com.mgp.app.ui.components.PluginSourceIcon(
-                                                        plugin = loadedPlugin,
-                                                        modifier = Modifier.size(18.dp),
-                                                        contentDescription = null,
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                            selected = state.selectedSearchSourceId == source.id,
-                                            onClick = { viewModel.setSearchSource(source.id) },
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                        .padding(start = 14.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val activeLoadedPlugin = remember(activeSearchSource, viewModel.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle().value) {
-                        activeSearchSource?.let { viewModel.pluginRegistry.get(it.id) }
-                    }
-                    if (activeLoadedPlugin?.iconFile != null) {
-                        com.mgp.app.ui.components.PluginSourceIcon(
-                            plugin = activeLoadedPlugin,
-                            contentDescription = "搜索源：${activeSearchSource?.name}",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = searchSourceIcon(activeSearchSource, viewModel.pluginRegistry),
-                            contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
-                            tint = if (activeSearchSource != null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = if (activeSearchSource != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(18.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                )
-                BasicTextField(
-                    state = viewModel.queryState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onKeyboardAction = KeyboardActionHandler {
-                        triggerSearch(viewModel.queryState.text.toString())
-                    },
-                    decorator = TextFieldDecorator { innerTextField ->
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (viewModel.queryState.text.isEmpty()) {
-                                Text(
-                                    text = if (activeSearchSource != null) {
-                                        "在 ${activeSearchSource.name} 中搜索"
-                                    } else {
-                                        "输入关键词或粘贴磁力链接"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(
-                            start = 10.dp,
-                            end = if (state.isSearching || viewModel.queryState.text.isNotEmpty()) 4.dp else 16.dp,
-                        )
-                        .onFocusChanged { isSearchFocused = it.isFocused },
-                )
-                // Keyword search shows a cancellable loading button; pull-to-refresh uses only the pull indicator below the bar.
-                if (state.isSearching && !state.isRefreshing) {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = viewModel::cancelSearchIfRunning,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "停止搜索",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
-                } else if (viewModel.queryState.text.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { viewModel.queryState.clearText() },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = "清除",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-            }
-            }
+                .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
+        )
 
-            val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
-            val activeFilterCount = if (hasPluginFilters) state.pluginFilterState.activeCount else 0
-            val showToolbarButtons = activePluginManifest != null || state.results.isNotEmpty()
-            var filterAnchor by remember { mutableStateOf<Rect?>(null) }
-            val liveFilterState by viewModel.pluginFilterStateFlow.collectAsStateWithLifecycle()
-
-            AnimatedVisibility(
-                visible = showToolbarButtons,
-                enter = fadeIn(animationSpec = tween(200)) +
-                    expandHorizontally(
-                        expandFrom = Alignment.End,
-                        clip = false,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                    ),
-                exit = fadeOut(animationSpec = tween(150)) +
-                    shrinkHorizontally(
-                        shrinkTowards = Alignment.End,
-                        clip = false,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LiquidButton(
-                        backdrop = resultsBackdrop,
-                        contentDescription = "排序：${state.sortOrder.label}",
-                        onClick = {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                            sortAnchor?.let { anchor ->
-                                liquidMenu?.show(
-                                    anchorBoundsInRoot = anchor,
-                                    alignEnd = true,
-                                    items = availableSortOrders.map { order ->
-                                        LiquidMenuItem(
-                                            label = order.label,
-                                            selected = order == state.sortOrder,
-                                            onClick = { viewModel.setSortOrder(order) },
-                                        )
-                                    },
-                                )
-                            }
-                        },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .onGloballyPositioned { sortAnchor = it.boundsInRoot() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                contentDescription = null,
-                                tint = if (state.sortOrder != SearchSortOrder.DEFAULT) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = hasPluginFilters,
-                        enter = fadeIn(animationSpec = tween(220)) +
-                            scaleIn(
-                                initialScale = 0.86f,
-                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                            ) +
-                            expandHorizontally(
-                                expandFrom = Alignment.End,
-                                clip = false,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
-                            ),
-                        exit = fadeOut(animationSpec = tween(150)) +
-                            scaleOut(
-                                targetScale = 0.86f,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
-                            ) +
-                            shrinkHorizontally(
-                                shrinkTowards = Alignment.End,
-                                clip = false,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
-                            ),
-                    ) {
-                        val filterManifest = activePluginManifest ?: return@AnimatedVisibility
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                                LiquidButton(
-                                    backdrop = resultsBackdrop,
-                                    contentDescription = "筛选 ${filterManifest.name}",
-                                    onClick = {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        filterAnchor?.let { anchor ->
-                                            fun buildItems(filterState: PluginFilterState): List<LiquidMenuItem> {
-                                                val base = buildPluginFilterMenuItems(
-                                                    manifest = filterManifest,
-                                                    allPluginItems = activePluginItems,
-                                                    filterStateProvider = { filterState },
-                                                    onSelectSingle = viewModel::setPluginSingleFilter,
-                                                    onToggleMulti = viewModel::togglePluginMultiFilter,
-                                                    onToggleSwitch = viewModel::togglePluginSwitchFilter,
-                                                )
-                                                if (!filterState.hasActiveFilter) return base
-                                                return base + LiquidMenuItem(
-                                                    label = "重置筛选",
-                                                    icon = Icons.Rounded.RestartAlt,
-                                                    dividerBefore = true,
-                                                    onClick = viewModel::clearPluginFilters,
-                                                )
-                                            }
-                                            liquidMenu?.show(
-                                                anchorBoundsInRoot = anchor,
-                                                alignEnd = true,
-                                                items = buildItems(liveFilterState),
-                                                itemsProvider = { buildItems(liveFilterState) },
-                                            )
-                                        }
-                                    },
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .onGloballyPositioned { filterAnchor = it.boundsInRoot() },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.FilterAlt,
-                                            contentDescription = null,
-                                            tint = if (activeFilterCount > 0) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        if (activeFilterCount > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(top = 7.dp, end = 7.dp)
-                                                    .size(14.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = activeFilterCount.toString(),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 9.sp,
-                                                        lineHeight = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontFeatureSettings = "tnum",
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onPrimary,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-        // Floating Liquid Glass recent-search panel sitting on the same layer as the search bar
         AnimatedVisibility(
             visible = showFloatingHistory,
             enter = fadeIn(animationSpec = tween(180)) +
@@ -1727,413 +378,51 @@ fun SearchScreen(
                 shrinkVertically(animationSpec = tween(150), shrinkTowards = Alignment.Top),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = topInset + 10.dp + 48.dp + 10.dp, start = 20.dp, end = 20.dp)
+                .padding(top = topInset + 10.dp + 44.dp + 10.dp, start = 20.dp, end = 20.dp)
                 .fillMaxWidth(),
         ) {
-            val panelShape = RoundedCornerShape(24.dp)
-            val panelSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .drawBackdrop(
-                        backdrop = resultsBackdrop,
-                        shape = { panelShape },
-                        effects = {
-                            vibrancy()
-                            blur(16f.dp.toPx())
-                            lens(12f.dp.toPx(), 20f.dp.toPx())
-                        },
-                        highlight = { Highlight.Default.copy(alpha = 0.65f) },
-                        shadow = { Shadow(alpha = 0.22f) },
-                        onDrawSurface = { drawRect(panelSurfaceColor) },
-                    )
-                    .clip(panelShape)
-                    .padding(vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "最近搜索",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "清空",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                viewModel.clearHistory()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    filteredHistory.forEachIndexed { index, historyItem ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .combinedClickable(
-                                    onClick = {
-                                        viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
-                                        triggerSearch(historyItem)
-                                    },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.removeHistory(historyItem)
-                                    },
-                                )
-                                .padding(start = 16.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = historyItem,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        viewModel.queryState.setTextAndPlaceCursorAtEnd(historyItem)
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NorthWest,
-                                    contentDescription = "填入搜索框",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            SearchFloatingHistoryPanel(
+                backdrop = resultsBackdrop,
+                items = filteredHistory,
+                onSelect = { item ->
+                    viewModel.queryState.setTextAndPlaceCursorAtEnd(item)
+                    triggerSearch(item)
+                },
+                onFillQuery = { item -> viewModel.queryState.setTextAndPlaceCursorAtEnd(item) },
+                onRemove = { item ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    viewModel.removeHistory(item)
+                },
+                onClear = viewModel::clearHistory,
+            )
         }
     }
 
     detailResult?.let { item ->
         val itemSource = state.sources.firstOrNull { it.name == item.sourceName }
         val itemManifest = itemSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
-        val itemPluginData = item.pluginItem
-        if (itemPluginData != null && itemManifest?.capabilities?.detail == true) {
-            val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            AppBottomSheet(
-                onDismissRequest = {
-                    detailResult = null
-                    viewModel.clearPluginDetail()
-                },
-                variant = AppSheetVariant.ImmersiveDetail,
-                containerColor = sheetContainerColor,
-            ) {
-                PluginDetailSheetContent(
-                    item = itemPluginData,
-                    detailState = state.pluginDetail,
-                    sheetContainerColor = sheetContainerColor,
-                    existingTaskHashes = state.existingTaskHashes,
-                    enqueuingResultIds = state.enqueuingResultIds,
-                    onRetry = { viewModel.loadPluginDetail(item, forceRefresh = true) },
-                    onCopyText = { text, toast ->
-                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("mgp_copy", text))
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.notifyCopied(toast ?: "已复制磁力链接")
-                    },
-                    onOpenMagnet = { uri ->
-                        detailResult = null
-                        viewModel.clearPluginDetail()
-                        onOpenMagnet(uri)
-                    },
-                    onDownloadResource = { res ->
-                        viewModel.startPluginResourceDownload(res, item.sourceName, onNavigateToTasks)
-                    },
-                    onNavigateToTasks = {
-                        detailResult = null
-                        viewModel.clearPluginDetail()
-                        onNavigateToTasks()
-                    },
-                )
-            }
-            return@let
-        }
-
-        val isAdded = isResultInTasks(item)
-        val isEnqueuing = item.id in state.enqueuingResultIds
-        val shareableLink = item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
-        val detailParsed = state.parsedTitles[item.id]
-        val detailMedia = state.resolvedMedia[item.id] ?: item.inlineMedia
-        val hasBackdropCover = !detailMedia?.coverUrl.isNullOrBlank()
-        val sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-
-        AppBottomSheet(
-            onDismissRequest = { detailResult = null },
-            variant = AppSheetVariant.ImmersiveDetail,
-            containerColor = sheetContainerColor,
-        ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (hasBackdropCover) {
-                    val coverMedia = detailMedia
-                    PosterThumbnail(
-                        coverUrl = coverMedia.coverUrl,
-                        contentDescription = coverMedia.title,
-                        shape = RectangleShape,
-                        showPlaceholder = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .align(Alignment.TopCenter),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .align(Alignment.TopCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to sheetContainerColor.copy(alpha = 0.18f),
-                                    0.28f to sheetContainerColor.copy(alpha = 0.32f),
-                                    0.55f to sheetContainerColor.copy(alpha = 0.78f),
-                                    0.78f to sheetContainerColor.copy(alpha = 0.95f),
-                                    1.0f to sheetContainerColor,
-                                ),
-                            ),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Spacer(modifier = Modifier.height(if (hasBackdropCover) 40.dp else 22.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (detailMedia != null) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text(
-                                    text = detailMedia.title,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                detailMedia.originalTitle?.let { orig ->
-                                    Text(
-                                        text = orig,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(top = 2.dp),
-                                ) {
-                                    detailMedia.year?.let { DetailStatPill(text = "$it") }
-                                    detailMedia.rating?.let { r ->
-                                        DetailStatPill(
-                                            text = String.format(Locale.US, "★ %.1f", r),
-                                            contentColor = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                    detailMedia.totalEpisodes?.let { eps ->
-                                        DetailStatPill(text = "$eps 集")
-                                    }
-                                    DetailStatPill(text = mediaSourceLabel(detailMedia.source))
-                                }
-                                detailMedia.summary?.let { summary ->
-                                    Text(
-                                        text = summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = item.title,
-                            style = if (detailMedia != null) {
-                                MaterialTheme.typography.bodyMedium
-                            } else {
-                                MaterialTheme.typography.titleMedium
-                            },
-                            color = if (detailMedia != null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val supportsSeeders = itemManifest?.capabilities?.supportsSeeders ?: true
-                            if (item.sizeBytes > 0L) {
-                                DetailStatPill(text = formatBytes(item.sizeBytes))
-                            }
-                            if (supportsSeeders) {
-                                DetailStatPill(
-                                    text = "${item.seeders} 做种",
-                                    contentColor = seederHealthColor(item.seeders),
-                                )
-                                if (item.leechers > 0) {
-                                    DetailStatPill(text = "${item.leechers} 下载")
-                                }
-                            } else {
-                                item.publishedAtEpochMs?.let { ts ->
-                                    DetailStatPill(text = formatPublishedDateTime(ts))
-                                }
-                            }
-                            DetailStatPill(text = item.sourceName)
-                            detailParsed?.releaseGroup?.let { DetailStatPill(text = it) }
-                            detailParsed?.compactTags?.forEach { tag -> DetailStatPill(text = tag) }
-                        }
-
-                        if (shareableLink.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { copyResultLink(item) },
-                            ) {
-                                Text(
-                                    text = shareableLink,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (item.magnetUri.isNotBlank()) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        detailResult = null
-                                        onOpenMagnet(item.magnetUri)
-                                    },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("选文件", maxLines = 1, softWrap = false)
-                                }
-                            }
-                            if (shareableLink.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        copyResultLink(item)
-                                        detailResult = null
-                                    },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("复制", maxLines = 1, softWrap = false)
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    detailResult = null
-                                    if (isAdded) {
-                                        onNavigateToTasks()
-                                    } else {
-                                        viewModel.startResultDownload(item, onNavigateToTasks)
-                                    }
-                                },
-                                enabled = !isEnqueuing,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1.15f),
-                            ) {
-                                Text(
-                                    text = when {
-                                        isEnqueuing -> "添加中"
-                                        isAdded -> "查看任务"
-                                        else -> "直接下载"
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun searchSourceIcon(source: SearchSource?, registry: PluginRegistry? = null): ImageVector {
-    if (source == null) return Icons.Rounded.TravelExplore
-    val manifest = registry?.get(source.id)?.manifest
-    return if (manifest != null) {
-        pluginIconVector(manifest.icon)
-    } else {
-        Icons.Rounded.RssFeed
+        SearchDetailBottomSheet(
+            item = item,
+            manifest = itemManifest,
+            pluginDetail = state.pluginDetail,
+            parsedTitle = state.parsedTitles[item.id],
+            mediaInfo = state.resolvedMedia[item.id] ?: item.inlineMedia,
+            isAdded = isResultInTasks(item),
+            isEnqueuing = item.id in state.enqueuingResultIds,
+            existingTaskHashes = state.existingTaskHashes,
+            enqueuingResultIds = state.enqueuingResultIds,
+            onDismiss = {
+                detailResult = null
+                viewModel.clearPluginDetail()
+            },
+            onRetryPluginDetail = { viewModel.loadPluginDetail(item, forceRefresh = true) },
+            onCopyText = { text, toast -> copyWithFeedback(text, toast) },
+            onOpenMagnet = onOpenMagnet,
+            onDownloadResource = { res ->
+                viewModel.startPluginResourceDownload(res, item.sourceName, onNavigateToTasks)
+            },
+            onStartDownload = { viewModel.startResultDownload(item, onNavigateToTasks) },
+            onNavigateToTasks = onNavigateToTasks,
+        )
     }
 }
