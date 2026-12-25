@@ -15,7 +15,6 @@ import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.domain.repository.SearchOutcome
 import com.mgp.app.domain.repository.SearchRepository
@@ -193,8 +192,8 @@ class SettingsRepositoryImpl(
     override suspend fun setStorageMode(mode: DownloadStorageMode) =
         dataStore.setStorageMode(mode)
 
-    override suspend fun setTorrentEngine(engine: TorrentEngineType) =
-        dataStore.setTorrentEngine(engine)
+    override suspend fun setTorrentEngineId(engineId: String) =
+        dataStore.setTorrentEngineId(engineId)
 
     override suspend fun setSequentialStreaming(enabled: Boolean) =
         dataStore.setSequentialStreaming(enabled)

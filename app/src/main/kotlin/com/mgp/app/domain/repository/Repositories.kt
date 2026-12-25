@@ -7,7 +7,6 @@ import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -48,7 +47,7 @@ interface SettingsRepository {
     val settings: Flow<AppSettings>
     suspend fun setDynamicColorEnabled(enabled: Boolean)
     suspend fun setStorageMode(mode: DownloadStorageMode)
-    suspend fun setTorrentEngine(engine: TorrentEngineType)
+    suspend fun setTorrentEngineId(engineId: String)
     suspend fun setSequentialStreaming(enabled: Boolean)
     suspend fun setStreamingStrategy(strategy: StreamingStrategy)
     suspend fun setWebSeedEnabled(enabled: Boolean)

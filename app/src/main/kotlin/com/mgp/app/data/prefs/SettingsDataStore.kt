@@ -14,8 +14,8 @@ import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.plugin.PluginSourceOverride
+import com.mgp.app.engine.EngineId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -96,9 +96,10 @@ class SettingsDataStore(
             },
             storageMode = resolvedStorageMode,
             dynamicColorEnabled = prefs[Keys.dynamicColor] ?: true,
-            torrentEngine = prefs[Keys.torrentEngine]
-                ?.let { raw -> runCatching { TorrentEngineType.valueOf(raw) }.getOrNull() }
-                ?: TorrentEngineType.LIBTORRENT,
+            torrentEngineId = prefs[Keys.torrentEngine]
+                ?.let(EngineId::normalizeRaw)
+                ?.takeIf { it.isNotEmpty() }
+                ?: EngineId.LIBTORRENT_VALUE,
             sequentialStreaming = prefs[Keys.sequentialStreaming] ?: false,
             streamingStrategy = prefs[Keys.streamingStrategy]
                 ?.let { raw -> runCatching { StreamingStrategy.valueOf(raw) }.getOrNull() }
@@ -145,8 +146,8 @@ class SettingsDataStore(
         context.mgpDataStore.edit { it[Keys.storageMode] = mode.name }
     }
 
-    suspend fun setTorrentEngine(engine: TorrentEngineType) {
-        context.mgpDataStore.edit { it[Keys.torrentEngine] = engine.name }
+    suspend fun setTorrentEngineId(engineId: String) {
+        context.mgpDataStore.edit { it[Keys.torrentEngine] = EngineId.normalizeRaw(engineId) }
     }
 
     suspend fun setSequentialStreaming(enabled: Boolean) {

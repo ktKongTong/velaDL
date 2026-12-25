@@ -1,16 +1,20 @@
 package com.mgp.app.server
 
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.repository.TaskRepository
-import com.mgp.app.download.DownloadProvider
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineId
+import com.mgp.app.engine.ProtocolFamily
+import com.mgp.app.engine.RangeReadable
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -66,7 +70,7 @@ class LocalStreamServerTest {
             uploadSpeedBytes = 0L,
             peers = 1,
             status = TaskStatus.COMPLETED,
-            providerType = DownloadProviderType.TORRENT,
+            protocolFamily = ProtocolFamily.TORRENT,
             selectedFileIndices = listOf(0),
             primaryMediaFile = "video.mp4",
         )
@@ -80,33 +84,49 @@ class LocalStreamServerTest {
             override suspend fun deleteTask(infoHash: String) {}
         }
 
-        val provider = object : DownloadProvider {
-            override val providerType = DownloadProviderType.TORRENT
+        val engine = object : DownloadEngine, RangeReadable {
+            override val descriptor = EngineDescriptor(
+                id = EngineId.LIBTORRENT,
+                supportedProtocols = setOf(ProtocolFamily.TORRENT),
+                displayName = "Fake",
+                shortLabel = "Fake",
+                description = "Fake",
+                capabilities = emptySet(),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
             override fun canHandle(uri: String) = true
-            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {}
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
             override suspend fun pause(taskId: String) {}
             override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
             override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
             override fun resolveMediaFile(task: DownloadTask, fileIndex: Int) = mediaFile
             override fun getFileSize(task: DownloadTask, fileIndex: Int) = content.size.toLong()
-            override fun isFilePlayable(task: DownloadTask, fileIndex: Int) = true
-            override fun ensureRangeAvailable(
+            override fun readRange(
                 task: DownloadTask,
                 fileIndex: Int,
                 startByte: Long,
                 length: Int,
                 isCancelled: () -> Boolean,
                 timeoutMs: Long,
-            ) = true
-            override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+            ): ByteArray? {
+                val s = startByte.toInt()
+                if (s >= content.size) return null
+                val e = minOf(content.size, s + length)
+                return content.copyOfRange(s, e)
+            }
+        }
+
+        val httpEngine = object : DownloadEngine by engine {
+            override val descriptor = engine.descriptor.copy(
+                id = EngineId("fake_http"),
+                supportedProtocols = setOf(ProtocolFamily.HTTP),
+            )
         }
 
         val taskManager = DownloadTaskManager(
             taskRepository = repo,
-            torrentProvider = provider,
-            httpProvider = object : DownloadProvider by provider {
-                override val providerType = DownloadProviderType.HTTP
-            },
+            torrentEngine = engine,
+            httpEngine = httpEngine,
             downloadDirResolver = { tempFolder.root },
         )
 
@@ -224,7 +244,7 @@ class LocalStreamServerTest {
             uploadSpeedBytes = 0L,
             peers = 1,
             status = TaskStatus.DOWNLOADING,
-            providerType = DownloadProviderType.TORRENT,
+            protocolFamily = ProtocolFamily.TORRENT,
             selectedFileIndices = listOf(0),
             primaryMediaFile = "movie.mp4",
             cloudMirrorUrl = mirrorUrl,
@@ -239,34 +259,45 @@ class LocalStreamServerTest {
             override suspend fun deleteTask(infoHash: String) {}
         }
 
-        val provider = object : DownloadProvider {
-            override val providerType = DownloadProviderType.TORRENT
+        val engine = object : DownloadEngine, RangeReadable {
+            override val descriptor = EngineDescriptor(
+                id = EngineId.LIBTORRENT,
+                supportedProtocols = setOf(ProtocolFamily.TORRENT),
+                displayName = "Fake",
+                shortLabel = "Fake",
+                description = "Fake",
+                capabilities = emptySet(),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
             override fun canHandle(uri: String) = true
-            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {}
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
             override suspend fun pause(taskId: String) {}
             override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
             override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
             override fun resolveMediaFile(task: DownloadTask, fileIndex: Int) = emptyLocalFile
             override fun getFileSize(task: DownloadTask, fileIndex: Int) = remotePayload.size.toLong()
-            override fun isFilePlayable(task: DownloadTask, fileIndex: Int) = true
             override fun isRangeLocallyReady(task: DownloadTask, fileIndex: Int, startByte: Long, length: Int) = false
-            override fun ensureRangeAvailable(
+            override fun readRange(
                 task: DownloadTask,
                 fileIndex: Int,
                 startByte: Long,
                 length: Int,
                 isCancelled: () -> Boolean,
                 timeoutMs: Long,
-            ) = false
-            override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+            ): ByteArray? = null
+        }
+
+        val httpEngine = object : DownloadEngine by engine {
+            override val descriptor = engine.descriptor.copy(
+                id = EngineId("fake_http"),
+                supportedProtocols = setOf(ProtocolFamily.HTTP),
+            )
         }
 
         val taskManager = DownloadTaskManager(
             taskRepository = repo,
-            torrentProvider = provider,
-            httpProvider = object : DownloadProvider by provider {
-                override val providerType = DownloadProviderType.HTTP
-            },
+            torrentEngine = engine,
+            httpEngine = httpEngine,
             downloadDirResolver = { tempFolder.root },
         )
 
@@ -310,7 +341,7 @@ class LocalStreamServerTest {
             uploadSpeedBytes = 0L,
             peers = 2,
             status = TaskStatus.DOWNLOADING,
-            providerType = DownloadProviderType.TORRENT,
+            protocolFamily = ProtocolFamily.TORRENT,
             selectedFileIndices = listOf(0),
             primaryMediaFile = "not_on_disk.mp4",
         )
@@ -324,17 +355,23 @@ class LocalStreamServerTest {
             override suspend fun deleteTask(infoHash: String) {}
         }
 
-        val provider = object : DownloadProvider {
-            override val providerType = DownloadProviderType.TORRENT
+        val engine = object : DownloadEngine, RangeReadable {
+            override val descriptor = EngineDescriptor(
+                id = EngineId.LIBTORRENT,
+                supportedProtocols = setOf(ProtocolFamily.TORRENT),
+                displayName = "Fake",
+                shortLabel = "Fake",
+                description = "Fake",
+                capabilities = emptySet(),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
             override fun canHandle(uri: String) = true
-            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {}
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
             override suspend fun pause(taskId: String) {}
             override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
             override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
             override fun resolveMediaFile(task: DownloadTask, fileIndex: Int) = dummyFile
             override fun getFileSize(task: DownloadTask, fileIndex: Int) = fullData.size.toLong()
-            override fun isFilePlayable(task: DownloadTask, fileIndex: Int) = true
-            override fun supportsDirectRangeRead() = true
             override fun readRange(
                 task: DownloadTask,
                 fileIndex: Int,
@@ -348,23 +385,19 @@ class LocalStreamServerTest {
                 val e = minOf(fullData.size, s + minOf(length, 16 * 1024))
                 return fullData.copyOfRange(s, e)
             }
-            override fun ensureRangeAvailable(
-                task: DownloadTask,
-                fileIndex: Int,
-                startByte: Long,
-                length: Int,
-                isCancelled: () -> Boolean,
-                timeoutMs: Long,
-            ) = false
-            override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {}
+        }
+
+        val httpEngine = object : DownloadEngine by engine {
+            override val descriptor = engine.descriptor.copy(
+                id = EngineId("fake_http"),
+                supportedProtocols = setOf(ProtocolFamily.HTTP),
+            )
         }
 
         val taskManager = DownloadTaskManager(
             taskRepository = repo,
-            torrentProvider = provider,
-            httpProvider = object : DownloadProvider by provider {
-                override val providerType = DownloadProviderType.HTTP
-            },
+            torrentEngine = engine,
+            httpEngine = httpEngine,
             downloadDirResolver = { tempFolder.root },
         )
 

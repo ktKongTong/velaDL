@@ -31,12 +31,19 @@ import com.mgp.app.data.repository.TaskRepositoryImpl
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
+import com.mgp.app.domain.resolver.RemoteTorrentFetcher
+import com.mgp.app.domain.resolver.TorrentMetadataPort
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.download.HttpDownloadProvider
+import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.resolver.DirectHttpLinkResolver
+import com.mgp.app.resolver.DownloadLinkResolverPipeline
+import com.mgp.app.resolver.LinkResolverRegistry
+import com.mgp.app.resolver.LocalTorrentLinkResolver
+import com.mgp.app.resolver.MagnetLinkResolver
+import com.mgp.app.resolver.RemoteTorrentLinkResolver
 import com.mgp.app.server.LocalStreamServer
-import com.mgp.app.torrent.AnacrolixEngineManager
+import com.mgp.app.torrent.ParsedTorrentMetadata
 import com.mgp.app.torrent.TorrentEngineManager
-import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksViewModel
@@ -79,7 +86,6 @@ val appModule = module {
         )
             .setDriver(AndroidSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
-            .addMigrations(AppDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration(true)
             .build()
     }
@@ -91,6 +97,7 @@ val appModule = module {
     single { QuickJsPluginRuntime(get(), get()) }
     single { TrackerListClient(get()) }
     single { TorrentFileClient(get()) }
+    single<RemoteTorrentFetcher> { get<TorrentFileClient>() }
 
     single { SettingsDataStore(androidContext(), get(), get()) }
 
@@ -162,14 +169,53 @@ val appModule = module {
     single { SearchMediaEnricher(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
-    single { AnacrolixEngineManager(androidContext(), get()) }
-    single { TorrentEngineRouter(get(), get()) }
-    single { HttpDownloadProvider(androidContext(), get()) }
-    single { DownloadTaskManager(androidContext(), get(), get(), get(), get()) }
+    // anacrolix not registered until libgojni.so packages libc++_shared.so.
+    single {
+        EngineRegistry().apply {
+            register(get<TorrentEngineManager>())
+        }
+    }
+    single<TorrentMetadataPort> {
+        val registry: EngineRegistry = get()
+        object : TorrentMetadataPort {
+            override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> {
+                val cap = registry.defaultTorrentCapability()
+                    ?: return Result.failure(IllegalStateException("没有可用的种子解析引擎"))
+                return cap.parseTorrentBytes(bytes)
+            }
+
+            override suspend fun fetchMagnetMetadata(
+                magnetUri: String,
+                timeoutMs: Long,
+            ): Result<ParsedTorrentMetadata> {
+                val cap = registry.defaultTorrentCapability()
+                    ?: return Result.failure(IllegalStateException("没有可用的磁力解析引擎"))
+                return cap.fetchMagnetMetadata(magnetUri, timeoutMs)
+            }
+        }
+    }
+    single {
+        LinkResolverRegistry(
+            initialResolvers = listOf(
+                MagnetLinkResolver(),
+                LocalTorrentLinkResolver(),
+                RemoteTorrentLinkResolver(get()),
+                DirectHttpLinkResolver(),
+            ),
+        )
+    }
+    single {
+        DownloadLinkResolverPipeline(
+            registry = get(),
+            metadataPort = get(),
+            remoteTorrentFetcher = get(),
+        )
+    }
+    single { DownloadTaskManager(androidContext(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
     single { AppToastController() }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

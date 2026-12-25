@@ -1,13 +1,22 @@
 package com.mgp.app.download
 
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.repository.TaskRepository
+import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.DownloadSpec
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineId
+import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.engine.ProtocolFamily
+import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.TaskPrioritySchedulable
+import com.mgp.app.engine.TorrentCapability
 import com.mgp.app.torrent.ParsedTorrentMetadata
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -48,9 +57,21 @@ class DownloadTaskManagerTest {
     }
 
     private class FakeProvider(
-        override val providerType: DownloadProviderType,
-    ) : DownloadProvider {
+        val protocolFamily: ProtocolFamily,
+        engineId: String = if (protocolFamily == ProtocolFamily.HTTP) "fake_http" else EngineId.LIBTORRENT_VALUE,
+    ) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, TorrentCapability {
+        override val descriptor = EngineDescriptor(
+            id = EngineId(engineId),
+            supportedProtocols = setOf(protocolFamily),
+            displayName = engineId,
+            shortLabel = engineId,
+            description = engineId,
+            capabilities = emptySet(),
+        )
+        override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
         val started = mutableListOf<Pair<String, Boolean>>()
+        val startedHeaders = mutableMapOf<String, Map<String, String>>()
+        val cloudMirrors = mutableListOf<Pair<String, String?>>()
         val paused = mutableListOf<String>()
         val removed = mutableListOf<Pair<String, Boolean>>()
         val markedPaused = mutableListOf<String>()
@@ -61,15 +82,36 @@ class DownloadTaskManagerTest {
         }
         var mediaFileResolver: (DownloadTask, Int) -> File? = { _, _ -> null }
 
-        override fun canHandle(uri: String): Boolean = when (providerType) {
-            DownloadProviderType.TORRENT -> uri.trim().startsWith("magnet:", ignoreCase = true)
-            DownloadProviderType.HTTP -> uri.trim().startsWith("https://", ignoreCase = true) ||
+        override fun canHandle(uri: String): Boolean = when (protocolFamily) {
+            ProtocolFamily.TORRENT -> uri.trim().startsWith("magnet:", ignoreCase = true)
+            ProtocolFamily.HTTP -> uri.trim().startsWith("https://", ignoreCase = true) ||
                 uri.trim().startsWith("http://", ignoreCase = true)
+            ProtocolFamily.GENERIC -> false
         }
 
-        override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) {
+        override suspend fun startOrResume(
+            task: DownloadTask,
+            sequential: Boolean,
+            requestHeaders: Map<String, String>,
+        ) {
             started += task.infoHash to sequential
+            if (requestHeaders.isNotEmpty()) {
+                startedHeaders[task.infoHash] = requestHeaders
+            }
         }
+
+        override fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {
+            cloudMirrors += taskId to mirrorUrl
+        }
+
+        override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
+            Result.failure(UnsupportedOperationException("Not used in unit test"))
+
+        override suspend fun fetchMagnetMetadata(
+            magnetUri: String,
+            timeoutMs: Long,
+        ): Result<ParsedTorrentMetadata> =
+            Result.failure(UnsupportedOperationException("Not used in unit test"))
 
         override suspend fun pause(taskId: String) {
             paused += taskId
@@ -87,23 +129,21 @@ class DownloadTaskManagerTest {
 
         override fun getFileSize(task: DownloadTask, fileIndex: Int): Long = task.totalBytes
 
-        override fun isFilePlayable(task: DownloadTask, fileIndex: Int): Boolean = task.isPlayable
-
-        override fun ensureRangeAvailable(
+        override fun readRange(
             task: DownloadTask,
             fileIndex: Int,
             startByte: Long,
             length: Int,
             isCancelled: () -> Boolean,
             timeoutMs: Long,
-        ): Boolean = true
+        ): ByteArray? = ByteArray(length.coerceAtLeast(0))
 
-        override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {
+        override fun prepareFile(task: DownloadTask, fileIndex: Int) {
             boosted += task.infoHash to fileIndex
         }
 
-        override fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean) {
-            playbackPriorities += taskId to yieldBackground
+        override fun setPriorityTask(taskId: String?, throttleBackground: Boolean) {
+            playbackPriorities += taskId to throttleBackground
         }
 
         override fun markPaused(taskId: String) {
@@ -116,13 +156,13 @@ class DownloadTaskManagerTest {
 
     private fun createManager(
         repo: InMemoryTaskRepository = InMemoryTaskRepository(),
-        torrent: FakeProvider = FakeProvider(DownloadProviderType.TORRENT),
-        http: FakeProvider = FakeProvider(DownloadProviderType.HTTP),
+        torrent: FakeProvider = FakeProvider(ProtocolFamily.TORRENT),
+        http: FakeProvider = FakeProvider(ProtocolFamily.HTTP),
     ): Triple<DownloadTaskManager, InMemoryTaskRepository, Pair<FakeProvider, FakeProvider>> {
         val manager = DownloadTaskManager(
             taskRepository = repo,
-            torrentProvider = torrent,
-            httpProvider = http,
+            torrentEngine = torrent,
+            httpEngine = http,
             downloadDirResolver = { tempFolder.root },
         )
         return Triple(manager, repo, torrent to http)
@@ -136,13 +176,13 @@ class DownloadTaskManagerTest {
 
         val magnetRes = manager.enqueueUrl("magnet:?xt=urn:btih:$hash&dn=Sample").getOrThrow()
         assertFalse(magnetRes.alreadyExisted)
-        assertEquals(DownloadProviderType.TORRENT, magnetRes.task.providerType)
+        assertEquals(ProtocolFamily.TORRENT, magnetRes.task.protocolFamily)
         assertEquals(1, torrent.started.size)
         assertEquals(0, http.started.size)
 
         val httpRes = manager.enqueueUrl("https://cdn.example.com/movie.mkv").getOrThrow()
         assertFalse(httpRes.alreadyExisted)
-        assertEquals(DownloadProviderType.HTTP, httpRes.task.providerType)
+        assertEquals(ProtocolFamily.HTTP, httpRes.task.protocolFamily)
         assertEquals("movie.mkv", httpRes.task.title)
         assertEquals(1, http.started.size)
         assertEquals(2, repo.getAllTasks().size)
@@ -266,7 +306,7 @@ class DownloadTaskManagerTest {
                 uploadSpeedBytes = 0L,
                 peers = 0,
                 status = TaskStatus.COMPLETED,
-                providerType = DownloadProviderType.HTTP,
+                protocolFamily = ProtocolFamily.HTTP,
             ),
         )
 
@@ -405,11 +445,11 @@ class DownloadTaskManagerTest {
             uploadSpeedBytes = 0L,
             peers = 0,
             status = TaskStatus.PLAYABLE,
-            providerType = DownloadProviderType.TORRENT,
+            protocolFamily = ProtocolFamily.TORRENT,
             selectedFileIndices = listOf(0, 1),
             files = listOf(episodeComplete, episodePartial),
         )
-        val torrent = FakeProvider(DownloadProviderType.TORRENT).apply {
+        val torrent = FakeProvider(ProtocolFamily.TORRENT).apply {
             mediaFileResolver = { _, idx -> if (idx == 0) completeFile else sparseFile }
         }
         val (manager, repo, _) = createManager(torrent = torrent)
@@ -421,14 +461,63 @@ class DownloadTaskManagerTest {
 
     @Test
     fun updateTaskCloudMirror_normalizesAndPersistsMirrorUrl() = runTest {
-        val (manager, repo, _) = createManager()
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
         val hash = "4444444444444444444444444444444444444444"
         assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=CloudTest").isSuccess)
 
         manager.updateTaskCloudMirror(hash, "  https://cdn.example.com/movie.mp4  ")
         assertEquals("https://cdn.example.com/movie.mp4", repo.getTask(hash)!!.cloudMirrorUrl)
+        assertEquals(hash to "https://cdn.example.com/movie.mp4", torrent.cloudMirrors.last())
 
         manager.updateTaskCloudMirror(hash, "ftp://invalid.example.com/a.mp4")
         assertNull(repo.getTask(hash)!!.cloudMirrorUrl)
+        assertEquals(hash to null, torrent.cloudMirrors.last())
+    }
+
+    @Test
+    fun stickyEngineBinding_keepsOldTasksOnOriginalEngineAfterDefaultSwitch() = runTest {
+        val repo = InMemoryTaskRepository()
+        val libtorrent = FakeProvider(ProtocolFamily.TORRENT, EngineId.LIBTORRENT_VALUE)
+        val anacrolix = FakeProvider(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE)
+        val http = FakeProvider(ProtocolFamily.HTTP, "fake_http")
+        val registry = EngineRegistry().apply {
+            register(libtorrent)
+            register(anacrolix)
+            register(http)
+        }
+        val manager = DownloadTaskManager(repo, registry, { tempFolder.root })
+
+        val h1 = "1111111111111111111111111111111111111111"
+        val h2 = "2222222222222222222222222222222222222222"
+
+        val t1 = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$h1")).getOrThrow().task
+        assertEquals(EngineId.LIBTORRENT_VALUE, t1.engineId)
+
+        registry.setDefaultEngine(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE)
+        val t2 = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$h2")).getOrThrow().task
+        assertEquals(EngineId.ANACROLIX_VALUE, t2.engineId)
+
+        manager.pauseTask(h1)
+        manager.pauseTask(h2)
+        assertEquals(listOf(h1), libtorrent.paused)
+        assertEquals(listOf(h2), anacrolix.paused)
+    }
+
+    @Test
+    fun enqueueHttpSpec_forwardsCustomHeadersToHttpEngine() = runTest {
+        val (manager, _, providers) = createManager()
+        val (_, http) = providers
+        val headers = mapOf("Referer" to "https://example.com/", "Cookie" to "k=v")
+        val res = manager.enqueue(
+            DownloadSpec.Http(
+                url = "https://cdn.example.com/clip.mp4",
+                fileName = "clip.mp4",
+                headers = headers,
+            ),
+        ).getOrThrow()
+
+        assertEquals("fake_http", res.task.engineId)
+        assertEquals(headers, http.startedHeaders[res.task.infoHash])
     }
 }

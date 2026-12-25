@@ -117,8 +117,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.mgp.app.data.remote.TorrentFileClient
-import com.mgp.app.domain.model.DownloadProviderType
+import com.mgp.app.domain.resolver.DownloadInput
+import com.mgp.app.domain.resolver.ResolverContext
+import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.resolver.DownloadLinkResolverPipeline
+import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -136,7 +139,6 @@ import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.server.StreamServerStatus
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.torrent.ParsedTorrentMetadata
-import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.torrent.WebSeedHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -194,10 +196,10 @@ class TasksViewModel(
     private val appContext: Context,
     private val taskRepository: TaskRepository,
     private val settingsRepository: SettingsRepository,
-    private val torrentEngineManager: TorrentEngineRouter,
+    private val engineRegistry: EngineRegistry,
     private val downloadTaskManager: DownloadTaskManager,
     private val localStreamServer: LocalStreamServer,
-    private val torrentFileClient: TorrentFileClient? = null,
+    private val linkResolverPipeline: DownloadLinkResolverPipeline,
 ) : ViewModel() {
     private val selectedFilterFlow = MutableStateFlow(TaskFilter.ALL)
     private val sortOrderFlow = MutableStateFlow(TaskSortOrder.DEFAULT)
@@ -568,33 +570,21 @@ class TasksViewModel(
 
     fun openRemoteTorrentUrl(url: String) {
         val trimmed = url.trim()
-        val client = torrentFileClient
-        if (client == null) {
-            _sheetState.value = MagnetSheetState.Error(
-                magnetUri = "",
-                message = "未初始化网络客户端，无法获取远程 .torrent 文件",
-            )
-            return
-        }
         parseJob?.cancel()
         parseJob = viewModelScope.launch {
             _sheetState.value = MagnetSheetState.Loading(magnetUri = "", isTorrentFile = true)
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bytes = client.downloadTorrentBytes(trimmed)
-                    require(bytes.isNotEmpty()) { "远程 .torrent 文件为空" }
-                    require(bytes.size <= MAX_TORRENT_BYTES) {
-                        "远程 .torrent 文件过大（上限 10 MB）"
-                    }
-                    torrentEngineManager.parseTorrentBytes(bytes).getOrThrow()
-                }
+                linkResolverPipeline.resolveTorrentMetadata(
+                    input = DownloadInput.Url(raw = trimmed),
+                    context = ResolverContext(maxTorrentBytes = MAX_TORRENT_BYTES),
+                )
             }
             result.onSuccess { meta ->
                 val autoSelected = meta.files.filter { it.selected }.map { it.index }.toSet()
                 _sheetState.value = MagnetSheetState.Ready(
                     metadata = meta,
                     selectedIndices = autoSelected,
-                    freeSpaceBytes = torrentEngineManager.availableFreeSpaceBytes(),
+                    freeSpaceBytes = engineRegistry.availableFreeSpaceBytes(),
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -640,13 +630,16 @@ class TasksViewModel(
         parseJob = viewModelScope.launch {
             TorrentForegroundService.ensureRunning(appContext)
             _sheetState.value = MagnetSheetState.Loading(magnetUri = trimmed, isTorrentFile = false)
-            torrentEngineManager.fetchMagnetMetadata(trimmed)
+            linkResolverPipeline.resolveTorrentMetadata(
+                input = DownloadInput.Url(raw = trimmed),
+                context = ResolverContext(timeoutMs = 40_000L),
+            )
                 .onSuccess { meta ->
                     val autoSelected = meta.files.filter { it.selected }.map { it.index }.toSet()
                     _sheetState.value = MagnetSheetState.Ready(
                         metadata = meta,
                         selectedIndices = autoSelected,
-                        freeSpaceBytes = torrentEngineManager.availableFreeSpaceBytes(),
+                        freeSpaceBytes = engineRegistry.availableFreeSpaceBytes(),
                     )
                 }
                 .onFailure { err ->
@@ -680,8 +673,10 @@ class TasksViewModel(
                         }
                         out.toByteArray()
                     } ?: error("无法读取所选文件")
-                    require(bytes.isNotEmpty()) { "所选 .torrent 文件为空" }
-                    torrentEngineManager.parseTorrentBytes(bytes).getOrThrow()
+                    linkResolverPipeline.resolveTorrentMetadata(
+                        input = DownloadInput.LocalTorrent(uriString = uri.toString(), bytes = bytes),
+                        context = ResolverContext(maxTorrentBytes = MAX_TORRENT_BYTES),
+                    ).getOrThrow()
                 }
             }
             result.onSuccess { meta ->
@@ -689,7 +684,7 @@ class TasksViewModel(
                 _sheetState.value = MagnetSheetState.Ready(
                     metadata = meta,
                     selectedIndices = autoSelected,
-                    freeSpaceBytes = torrentEngineManager.availableFreeSpaceBytes(),
+                    freeSpaceBytes = engineRegistry.availableFreeSpaceBytes(),
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -745,7 +740,13 @@ class TasksViewModel(
         enqueueJob = viewModelScope.launch {
             TorrentForegroundService.ensureRunning(appContext)
             val seq = settingsRepository.settings.first().sequentialStreaming
-            val res = downloadTaskManager.enqueueUrl(rawUrl = trimmed, sequential = seq)
+            val res = linkResolverPipeline.resolveToSpec(
+                input = DownloadInput.Url(raw = trimmed),
+                sequential = seq,
+                context = ResolverContext(maxTorrentBytes = MAX_TORRENT_BYTES),
+            ).mapCatching { spec ->
+                downloadTaskManager.enqueue(spec).getOrThrow()
+            }
             res.onSuccess { started ->
                 if (selectedFilterFlow.value != TaskFilter.ALL) {
                     selectedFilterFlow.value = TaskFilter.ALL
@@ -975,7 +976,7 @@ fun TasksScreen(
                                     }
                                     append(" · ↓ ${formatSpeed(totalDownloadSpeed)}")
                                     if (totalUploadSpeed > 0L ||
-                                        runningIncompleteTasks.any { it.providerType == DownloadProviderType.TORRENT }
+                                        runningIncompleteTasks.any { it.protocolFamily == ProtocolFamily.TORRENT }
                                     ) {
                                         append(" · ↑ ${formatSpeed(totalUploadSpeed)}")
                                     }
@@ -1718,7 +1719,7 @@ private fun TaskCard(
             WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).isNotEmpty()
     }
     val protocolTag = when {
-        task.providerType == DownloadProviderType.HTTP -> "HTTPS"
+        task.protocolFamily == ProtocolFamily.HTTP -> "HTTPS"
         hasAcceleratedSeed -> "BT·加速"
         else -> "BT"
     }
@@ -1855,7 +1856,7 @@ private fun TaskCard(
                                 ) {
                                     menuAnchor?.let { anchor ->
                                         val menuItems = buildList {
-                                            if (task.providerType == DownloadProviderType.TORRENT) {
+                                            if (task.protocolFamily == ProtocolFamily.TORRENT) {
                                                 add(LiquidMenuItem(label = "绑定加速源", icon = Icons.Rounded.Bolt, onClick = onEditCloudMirror))
                                             }
                                             add(LiquidMenuItem(label = "复制链接", icon = Icons.Rounded.ContentCopy, onClick = onCopyLink))
@@ -1991,7 +1992,7 @@ private fun TaskCard(
                             )
                         }
                         else -> {
-                            if (task.providerType == DownloadProviderType.TORRENT) {
+                            if (task.protocolFamily == ProtocolFamily.TORRENT) {
                                 TaskMetricItem(
                                     icon = Icons.Rounded.Hub,
                                     label = "${task.peers}",
@@ -1999,7 +2000,7 @@ private fun TaskCard(
                                 )
                             }
                             Text(
-                                text = if (task.providerType == DownloadProviderType.TORRENT || task.uploadSpeedBytes > 0L) {
+                                text = if (task.protocolFamily == ProtocolFamily.TORRENT || task.uploadSpeedBytes > 0L) {
                                     "↓ ${formatSpeed(task.downloadSpeedBytes)}"
                                 } else {
                                     formatSpeed(task.downloadSpeedBytes)
@@ -2009,7 +2010,7 @@ private fun TaskCard(
                                 maxLines = 1,
                                 softWrap = false,
                             )
-                            if (task.providerType == DownloadProviderType.TORRENT || task.uploadSpeedBytes > 0L) {
+                            if (task.protocolFamily == ProtocolFamily.TORRENT || task.uploadSpeedBytes > 0L) {
                                 Text(
                                     text = "↑ ${formatSpeed(task.uploadSpeedBytes)}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),

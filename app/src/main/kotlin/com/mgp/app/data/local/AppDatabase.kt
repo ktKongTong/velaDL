@@ -7,11 +7,10 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
-import androidx.room3.migration.Migration
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
+import com.mgp.app.engine.ProtocolFamily
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 
@@ -32,7 +31,8 @@ data class DownloadTaskEntity(
     val uploadSpeedBytes: Long,
     val peers: Int,
     val status: String,
-    val providerType: String = DownloadProviderType.TORRENT.name,
+    val protocolFamily: String = ProtocolFamily.TORRENT.name,
+    val engineId: String = "",
     val selectedFileIndicesCsv: String,
     val primaryMediaFile: String?,
     val filesJson: String = "[]",
@@ -58,8 +58,9 @@ fun DownloadTaskEntity.toDomain(): DownloadTask {
         uploadSpeedBytes = uploadSpeedBytes,
         peers = peers,
         status = runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.WAITING),
-        providerType = runCatching { DownloadProviderType.valueOf(providerType) }
-            .getOrDefault(DownloadProviderType.TORRENT),
+        protocolFamily = runCatching { ProtocolFamily.valueOf(protocolFamily) }
+            .getOrDefault(ProtocolFamily.TORRENT),
+        engineId = engineId,
         selectedFileIndices = selectedFileIndicesCsv
             .split(",")
             .mapNotNull { it.trim().toIntOrNull() },
@@ -83,7 +84,8 @@ fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
     uploadSpeedBytes = uploadSpeedBytes,
     peers = peers,
     status = status.name,
-    providerType = providerType.name,
+    protocolFamily = protocolFamily.name,
+    engineId = engineId,
     selectedFileIndicesCsv = selectedFileIndices.joinToString(","),
     primaryMediaFile = primaryMediaFile,
     filesJson = dbJson.encodeToString(files),
@@ -113,17 +115,9 @@ interface DownloadTaskDao {
 
 @Database(
     entities = [DownloadTaskEntity::class],
-    version = 4,
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadTaskDao(): DownloadTaskDao
-
-    companion object {
-        val MIGRATION_3_4 = Migration(3, 4) { connection ->
-            connection.prepare("ALTER TABLE download_tasks ADD COLUMN cloudMirrorUrl TEXT").use { stmt ->
-                stmt.step()
-            }
-        }
-    }
 }

@@ -12,7 +12,6 @@ import android.util.Log
 import com.mgp.app.data.remote.extractInfoHash
 import com.mgp.app.data.remote.extractMagnetDisplayName
 import com.mgp.app.domain.model.AppSettings
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.Ipv6Mode
@@ -21,8 +20,15 @@ import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.isVideoFileName
 import com.mgp.app.domain.repository.SettingsRepository
-import com.mgp.app.download.DownloadProvider
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineDiagnostics
+import com.mgp.app.engine.EngineNetworkConfig
+import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.TaskPrioritySchedulable
+import com.mgp.app.engine.TorrentCapability
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -65,6 +71,7 @@ import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URLDecoder
@@ -91,16 +98,6 @@ data class ParsedTorrentMetadata(
     val totalBytes: Long,
     val files: List<TorrentFileEntry>,
     val torrentBytes: ByteArray?,
-)
-
-data class EngineNetworkDiagnostics(
-    val dhtRunning: Boolean = false,
-    val dhtNodes: Long = 0L,
-    val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
-    val detectedGlobalIpv6: String? = null,
-    val ipv6ProbeReason: String = "未探测",
-    val listenInterfaces: String = "",
-    val boundEndpoints: List<String> = emptyList(),
 )
 
 internal object NetworkListenHelper {
@@ -417,6 +414,10 @@ internal class SubpieceBlockTracker {
         finishedByHash.remove(infoHash.lowercase())
     }
 
+    fun clearAll() {
+        finishedByHash.clear()
+    }
+
     fun areBlocksFinished(infoHash: String, pieceIndex: Int, firstBlock: Int, lastBlock: Int): Boolean {
         if (firstBlock < 0 || lastBlock < firstBlock) return false
         val bitSet = finishedByHash[infoHash.lowercase()]?.get(pieceIndex) ?: return false
@@ -554,15 +555,16 @@ internal object WebSeedHelper {
 }
 
 /**
- * Pure BitTorrent / Magnet [DownloadProvider] backed by libtorrent4j.
- * Does not own business-level task deduplication, scheduling, or persistence.
+ * Pure BitTorrent / Magnet [DownloadEngine] backed by libtorrent4j.
+ * Encapsulates manual piece-deadline scheduling, sub-piece block tracking, and disk reads
+ * behind [RangeReadable], [TaskPrioritySchedulable], and [TorrentCapability].
  */
 class TorrentEngineManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository? = null,
-) : DownloadProvider {
+) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, TorrentCapability {
 
-    override val providerType = DownloadProviderType.TORRENT
+    override val descriptor: EngineDescriptor = BuiltinEngineDescriptors.libtorrent
 
     // Lazy: loading libtorrent4j native libraries and creating SessionManager is expensive (~0.4s),
     // and must never happen during app startup before the first frame is drawn.
@@ -570,7 +572,7 @@ class TorrentEngineManager(
         SessionManager()
     }
     private val _isRunning = MutableStateFlow(false)
-    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+    override val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     private val desiredSelectionMap = ConcurrentHashMap<String, Set<Int>>()
     private val errorMap = ConcurrentHashMap<String, String>()
@@ -799,14 +801,14 @@ class TorrentEngineManager(
     override fun canHandle(uri: String): Boolean =
         uri.trim().startsWith("magnet:", ignoreCase = true)
 
-    fun updateStorageMode(mode: DownloadStorageMode) {
+    override fun updateStorageMode(mode: DownloadStorageMode) {
         storageModeConfig = mode
     }
 
     fun resolveDownloadDirectory(): File =
         DownloadTaskManager.resolveAndroidDownloadDirectory(context, storageModeConfig)
 
-    fun availableFreeSpaceBytes(): Long = runCatching {
+    override fun availableFreeSpaceBytes(): Long = runCatching {
         StatFs(resolveDownloadDirectory().absolutePath).availableBytes
     }.getOrDefault(0L)
 
@@ -968,21 +970,7 @@ class TorrentEngineManager(
         if (configLoadedFromRepo) return
         val current = runCatching { repo.settings.first() }.getOrNull() ?: return
         storageModeConfig = current.storageMode
-        updateNetworkConfig(
-            dhtEnabled = current.dhtEnabled,
-            dhtBootstrapNodes = current.dhtBootstrapNodes,
-            extraTrackers = current.effectiveTrackers,
-            maxConnections = current.maxConnections,
-            downloadLimitKbps = current.downloadLimitKbps,
-            uploadLimitKbps = current.uploadLimitKbps,
-            preferTcpSpeed = current.preferTcpSpeed,
-            enableUtp = current.enableUtp,
-            forceEncryption = current.forceEncryption,
-            ipv6Mode = current.ipv6Mode,
-            streamingStrategy = current.streamingStrategy,
-            webSeedEnabled = current.webSeedEnabled,
-            cloudSeedBaseUrl = current.cloudSeedBaseUrl,
-        )
+        applyConfig(EngineNetworkConfig.fromSettings(current))
     }
 
     private fun applyWebSeedsToHandle(handle: TorrentHandle, infoHash: String) {
@@ -1012,7 +1000,7 @@ class TorrentEngineManager(
         }
     }
 
-    fun updateTaskCloudMirror(taskId: String, mirrorUrl: String?) {
+    override fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {
         val hash = taskId.lowercase()
         val normalized = WebSeedHelper.normalizeHttpUrl(mirrorUrl)
         if (normalized != null) {
@@ -1058,21 +1046,20 @@ class TorrentEngineManager(
     }
 
     @Synchronized
-    fun updateNetworkConfig(
-        dhtEnabled: Boolean,
-        dhtBootstrapNodes: String,
-        extraTrackers: List<String>,
-        maxConnections: Int = maxConnectionsConfig,
-        downloadLimitKbps: Int = downloadLimitKbpsConfig,
-        uploadLimitKbps: Int = uploadLimitKbpsConfig,
-        preferTcpSpeed: Boolean = preferTcpSpeedConfig,
-        enableUtp: Boolean = enableUtpConfig,
-        forceEncryption: Boolean = forceEncryptionConfig,
-        ipv6Mode: Ipv6Mode = ipv6ModeConfig,
-        streamingStrategy: StreamingStrategy = streamingStrategyConfig,
-        webSeedEnabled: Boolean = webSeedEnabledConfig,
-        cloudSeedBaseUrl: String = cloudSeedBaseUrlConfig,
-    ) {
+    override fun applyConfig(config: EngineNetworkConfig) {
+        val dhtEnabled = config.dhtEnabled
+        val dhtBootstrapNodes = config.dhtBootstrapNodes
+        val extraTrackers = config.extraTrackers
+        val maxConnections = config.maxConnections
+        val downloadLimitKbps = config.downloadLimitKbps
+        val uploadLimitKbps = config.uploadLimitKbps
+        val preferTcpSpeed = config.preferTcpSpeed
+        val enableUtp = config.enableUtp
+        val forceEncryption = config.forceEncryption
+        val ipv6Mode = config.ipv6Mode
+        val streamingStrategy = config.streamingStrategy
+        val webSeedEnabled = config.webSeedEnabled
+        val cloudSeedBaseUrl = config.cloudSeedBaseUrl
         dhtEnabledConfig = dhtEnabled
         dhtBootstrapConfig = dhtBootstrapNodes.trim().ifEmpty { AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES }
         extraTrackersConfig = extraTrackers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -1116,7 +1103,7 @@ class TorrentEngineManager(
     }
 
     @Synchronized
-    fun setSequentialForActiveDownloads(sequential: Boolean) {
+    override fun setSequentialActive(sequential: Boolean) {
         if (!_isRunning.value) return
         val swigSession = sessionManager.swig() ?: return
         val handles = swigSession.get_torrents()
@@ -1138,7 +1125,7 @@ class TorrentEngineManager(
         }
     }
 
-    fun dhtStatusSummary(): Pair<Boolean, Long> =
+    private fun dhtStatusSummary(): Pair<Boolean, Long> =
         if (_isRunning.value) {
             runCatching { sessionManager.isDhtRunning to sessionManager.dhtNodes() }
                 .getOrDefault(false to 0L)
@@ -1146,7 +1133,7 @@ class TorrentEngineManager(
             false to 0L
         }
 
-    fun networkDiagnosticsSummary(): EngineNetworkDiagnostics {
+    override fun diagnostics(): EngineDiagnostics {
         val listenInterfaces = resolveListenInterfaces()
         val (dhtRunning, dhtNodes) = dhtStatusSummary()
         val endpoints = if (_isRunning.value) {
@@ -1154,7 +1141,9 @@ class TorrentEngineManager(
         } else {
             emptyList()
         }
-        return EngineNetworkDiagnostics(
+        return EngineDiagnostics(
+            engineId = descriptor.id.value,
+            isRunning = _isRunning.value,
             dhtRunning = dhtRunning,
             dhtNodes = dhtNodes,
             ipv6Mode = ipv6ModeConfig,
@@ -1244,10 +1233,10 @@ class TorrentEngineManager(
         }
     }
 
-    override fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean) {
+    override fun setPriorityTask(taskId: String?, throttleBackground: Boolean) {
         val normalized = taskId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         prioritizedPlaybackHash = normalized
-        if (normalized != null && yieldBackground) {
+        if (normalized != null && throttleBackground) {
             lastStreamBurstMs = System.currentTimeMillis()
         } else if (normalized == null) {
             lastStreamBurstMs = 0L
@@ -1401,7 +1390,7 @@ class TorrentEngineManager(
     }
 
     @Synchronized
-    fun start() {
+    override fun start() {
         if (_isRunning.value) return
         sessionManager.addListener(alertListener)
         val settings = buildNetworkSettingsPack()
@@ -1423,7 +1412,7 @@ class TorrentEngineManager(
     }
 
     @Synchronized
-    fun stop() {
+    override fun stop() {
         if (!_isRunning.value) return
         unregisterNetworkCallback()
         lowLatencyStreamingMode = false
@@ -1433,7 +1422,7 @@ class TorrentEngineManager(
         lastAppliedPolicySignature = null
         activeStreamWaiters.set(0)
         originalHandleLimits.clear()
-        blockTracker.clearHash("")
+        blockTracker.clearAll()
         saveSessionStateSafe()
         sessionManager.removeListener(alertListener)
         sessionManager.stop()
@@ -1457,7 +1446,7 @@ class TorrentEngineManager(
         }
     }
 
-    suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
+    override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val ti = TorrentInfo.bdecode(bytes)
@@ -1475,9 +1464,13 @@ class TorrentEngineManager(
             }
         }
 
-    suspend fun fetchMagnetMetadata(magnetUri: String, timeoutSeconds: Int = 40): Result<ParsedTorrentMetadata> =
+    override suspend fun fetchMagnetMetadata(
+        magnetUri: String,
+        timeoutMs: Long,
+    ): Result<ParsedTorrentMetadata> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1_000L)
                 ensureNetworkConfigSynced()
                 start()
                 val trimmed = magnetUri.trim()
@@ -1510,7 +1503,7 @@ class TorrentEngineManager(
                 val nudgeJob = launch {
                     var elapsedMs = 0L
                     val nudgeAtMs = setOf(2_800L, 6_000L, 12_000L, 20_000L, 30_000L)
-                    while (!deferred.isCompleted && elapsedMs < timeoutSeconds * 1_000L) {
+                    while (!deferred.isCompleted && elapsedMs < effectiveTimeoutMs) {
                         delay(400L)
                         elapsedMs += 400L
                         val h = findHandle(hash) ?: continue
@@ -1551,7 +1544,7 @@ class TorrentEngineManager(
                     } else {
                         sessionManager.download(enriched, magnetScratchDir, TorrentFlags.UPLOAD_MODE)
                     }
-                    val rawBytes = withTimeoutOrNull(timeoutSeconds * 1_000L) {
+                    val rawBytes = withTimeoutOrNull(effectiveTimeoutMs) {
                         deferred.await()
                     } ?: error("解析超时，未收到磁力元数据")
                     val ti = TorrentInfo.bdecode(rawBytes)
@@ -1582,7 +1575,11 @@ class TorrentEngineManager(
             }
         }
 
-    override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun startOrResume(
+        task: DownloadTask,
+        sequential: Boolean,
+        requestHeaders: Map<String, String>,
+    ) = withContext(Dispatchers.IO) {
         ensureNetworkConfigSynced()
         start()
         val hash = task.infoHash.lowercase()
@@ -1908,32 +1905,6 @@ class TorrentEngineManager(
             ?: 0L
     }
 
-    override fun isFilePlayable(task: DownloadTask, fileIndex: Int): Boolean {
-        val hash = task.infoHash.lowercase()
-        val handle = findHandle(hash)
-        if (handle == null || !handle.isValid) {
-            // Never trust logical file.length() on sparse torrent files unless task is verified COMPLETED.
-            if (task.status != TaskStatus.COMPLETED) return false
-            val f = resolveMediaFile(task, fileIndex) ?: return false
-            val expected = getFileSize(task, fileIndex)
-            return f.exists() && expected > 0L && f.length() >= expected
-        }
-        val ti = handle.torrentFile() ?: return false
-        val progress = try {
-            handle.fileProgress()
-        } catch (_: Throwable) {
-            null
-        }
-        val st = handle.status()
-        return isFilePlayableInternal(
-            handle = handle,
-            ti = ti,
-            fileIndex = fileIndex,
-            fileProgress = progress,
-            isFinishedOrSeeding = st.isFinished || st.isSeeding,
-        )
-    }
-
     private fun isFilePlayableInternal(
         handle: TorrentHandle,
         ti: TorrentInfo,
@@ -2012,7 +1983,57 @@ class TorrentEngineManager(
             false
         }
 
-    override fun ensureRangeAvailable(
+    override fun readRange(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+        isCancelled: () -> Boolean,
+        timeoutMs: Long,
+    ): ByteArray? {
+        if (startByte < 0L || length <= 0 || isCancelled()) return null
+        val file = resolveMediaFile(task, fileIndex) ?: return null
+        val fileSize = getFileSize(task, fileIndex)
+        val clampedLen = if (fileSize > 0L) {
+            if (startByte >= fileSize) return null
+            min(length.toLong(), fileSize - startByte).toInt()
+        } else {
+            length
+        }
+        if (clampedLen <= 0) return null
+
+        val ready = ensureRangeAvailable(
+            task = task,
+            fileIndex = fileIndex,
+            startByte = startByte,
+            length = clampedLen,
+            isCancelled = isCancelled,
+            timeoutMs = timeoutMs,
+        )
+        if (!ready || isCancelled() || !file.exists()) return null
+
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(startByte)
+                val buf = ByteArray(clampedLen)
+                var totalRead = 0
+                while (totalRead < clampedLen && !isCancelled()) {
+                    val n = raf.read(buf, totalRead, clampedLen - totalRead)
+                    if (n <= 0) break
+                    totalRead += n
+                }
+                when {
+                    totalRead <= 0 -> null
+                    totalRead == buf.size -> buf
+                    else -> buf.copyOf(totalRead)
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun ensureRangeAvailable(
         task: DownloadTask,
         fileIndex: Int,
         startByte: Long,
@@ -2175,7 +2196,7 @@ class TorrentEngineManager(
         }
     }
 
-    override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {
+    override fun prepareFile(task: DownloadTask, fileIndex: Int) {
         if (!_isRunning.value) {
             start()
         }

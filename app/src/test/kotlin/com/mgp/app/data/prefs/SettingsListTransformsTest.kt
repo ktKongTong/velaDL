@@ -94,7 +94,7 @@ class SettingsListTransformsTest {
 
         override suspend fun setDynamicColorEnabled(enabled: Boolean) = Unit
         override suspend fun setStorageMode(mode: com.mgp.app.domain.model.DownloadStorageMode) = Unit
-        override suspend fun setTorrentEngine(engine: com.mgp.app.domain.model.TorrentEngineType) = Unit
+        override suspend fun setTorrentEngineId(engineId: String) = Unit
         override suspend fun setSequentialStreaming(enabled: Boolean) = Unit
         override suspend fun setStreamingStrategy(strategy: com.mgp.app.domain.model.StreamingStrategy) = Unit
         override suspend fun setWebSeedEnabled(enabled: Boolean) = Unit

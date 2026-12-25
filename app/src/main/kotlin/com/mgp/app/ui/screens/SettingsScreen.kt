@@ -41,9 +41,7 @@ import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.engine.BuiltinEngineDescriptors
 import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
 import androidx.compose.foundation.layout.Box
@@ -188,6 +186,7 @@ fun SettingsScreen(
             item {
                 GeneralSectionCard(
                     settings = settings,
+                    activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
                     onOpenSources = onOpenSources,
                     onEditStreamingStrategy = { anchor ->
                         val strategyItems = StreamingStrategy.entries.map { strategy ->
@@ -220,19 +219,20 @@ fun SettingsScreen(
             item {
                 DownloadSectionCard(
                     settings = settings,
+                    activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
                     hasAllFilesAccess = hasAllFilesAccess,
                     onEditTorrentEngine = { anchor ->
+                        val engines = viewModel.availableTorrentEngines()
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
                             alignEnd = true,
                             matchAnchorWidth = true,
-                            items = TorrentEngineType.entries.map { engine ->
-                                val descriptor = BuiltinEngineDescriptors.descriptorFor(engine)
+                            items = engines.map { descriptor ->
                                 LiquidMenuItem(
                                     label = descriptor.displayName,
                                     subtitle = descriptor.description,
-                                    selected = settings.torrentEngine == engine,
-                                    onClick = { viewModel.setTorrentEngine(engine) },
+                                    selected = settings.torrentEngineId == descriptor.id.value,
+                                    onClick = { viewModel.setTorrentEngineId(descriptor.id.value) },
                                 )
                             },
                         )
@@ -280,6 +280,7 @@ fun SettingsScreen(
             item {
                 NetworkDiscoverySectionCard(
                     settings = settings,
+                    activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
                     networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,

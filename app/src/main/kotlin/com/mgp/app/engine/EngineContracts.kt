@@ -1,20 +1,21 @@
 package com.mgp.app.engine
 
-import com.mgp.app.download.DownloadProvider
+import com.mgp.app.domain.model.AppSettings
+import com.mgp.app.domain.model.DownloadStorageMode
+import com.mgp.app.domain.model.DownloadTask
+import com.mgp.app.domain.model.Ipv6Mode
+import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.torrent.ParsedTorrentMetadata
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.Locale
 
 /**
  * Open, extensible identifier for a download engine backend.
  *
- * Uses a value class instead of a closed enum so future engines (e.g. external/third-party
- * plugins or multi-module backends) can register without modifying core contracts.
+ * Uses a value class instead of a closed enum so future engines (e.g. aria2, external
+ * plugins, or multi-module backends) can register without modifying core contracts.
  */
-@Serializable
 @JvmInline
 value class EngineId(val value: String) {
     init {
@@ -37,14 +38,23 @@ value class EngineId(val value: String) {
 }
 
 /**
- * Capabilities a download engine may declare so UI, config persistence, and schedulers
- * can gate features honestly instead of exposing no-op controls.
+ * High-level protocol family used for default-engine selection when a new task is created.
  */
-@Serializable
+enum class ProtocolFamily {
+    TORRENT,
+    HTTP,
+    GENERIC,
+}
+
+/**
+ * Capabilities a download engine may declare so UI and schedulers can gate features honestly
+ * instead of exposing no-op controls.
+ */
 enum class EngineCapability {
     CONCURRENT_LIMIT,
     SPEED_LIMIT,
     MAX_CONNECTIONS,
+    RANGE_STREAMING,
     SEQUENTIAL_DOWNLOAD,
     STREAMING_STRATEGY,
     WEB_SEED,
@@ -63,344 +73,218 @@ enum class EngineCapability {
 }
 
 /**
- * Policy governing how existing tasks behave when the user changes the default engine.
+ * Static metadata describing a download engine's identity, supported protocol families, and capabilities.
+ * A single engine (e.g. `external` or `aria2`) may declare multiple [ProtocolFamily] entries.
  */
-@Serializable
-enum class EngineSwitchPolicy {
-    /** Existing tasks remain bound to their original engine; only new tasks use the new default. */
-    NEW_TASKS_ONLY,
-
-    /** Allow migrating existing tasks if the target descriptor declares compatibility. */
-    ALLOW_COMPATIBLE_MIGRATION,
-}
-
-/**
- * Sticky task-to-engine binding recorded when a task is created.
- */
-@Serializable
-data class TaskEngineBinding(
-    val infoHash: String,
-    val engineId: String,
-    val createdWithDefault: Boolean = true,
-) {
-    val normalizedInfoHash: String
-        get() = infoHash.trim().lowercase(Locale.ROOT)
-
-    val normalizedEngineId: String
-        get() = EngineId.normalizeRaw(engineId)
-}
-
-@Serializable
-data class EngineSettingChoice(
-    val value: String,
-    val label: String,
-    val description: String? = null,
-)
-
-/**
- * Declarative setting item emitted by an engine plugin so settings screens can render
- * engine-specific controls without hardcoding every engine's internals.
- */
-@Serializable
-sealed interface EngineSettingItem {
-    val key: String
-    val title: String
-    val description: String
-    val defaultValue: String
-    val requiredCapability: EngineCapability?
-
-    @Serializable
-    data class Toggle(
-        override val key: String,
-        override val title: String,
-        override val description: String,
-        override val defaultValue: String = "false",
-        override val requiredCapability: EngineCapability? = null,
-    ) : EngineSettingItem {
-        val defaultEnabled: Boolean
-            get() = defaultValue.toBooleanStrictOrNull() ?: false
-    }
-
-    @Serializable
-    data class SingleChoice(
-        override val key: String,
-        override val title: String,
-        override val description: String,
-        override val defaultValue: String,
-        val options: List<EngineSettingChoice>,
-        override val requiredCapability: EngineCapability? = null,
-    ) : EngineSettingItem
-
-    @Serializable
-    data class IntRange(
-        override val key: String,
-        override val title: String,
-        override val description: String,
-        override val defaultValue: String,
-        val min: Int,
-        val max: Int,
-        val step: Int = 1,
-        val unit: String? = null,
-        override val requiredCapability: EngineCapability? = null,
-    ) : EngineSettingItem {
-        val defaultInt: Int
-            get() = defaultValue.toIntOrNull()?.coerceIn(min, max) ?: min
-    }
-
-    @Serializable
-    data class Text(
-        override val key: String,
-        override val title: String,
-        override val description: String,
-        override val defaultValue: String = "",
-        val placeholder: String = "",
-        val multiline: Boolean = false,
-        override val requiredCapability: EngineCapability? = null,
-    ) : EngineSettingItem
-
-    @Serializable
-    data class Action(
-        override val key: String,
-        override val title: String,
-        override val description: String,
-        override val defaultValue: String = "",
-        val actionLabel: String = "",
-        override val requiredCapability: EngineCapability? = null,
-    ) : EngineSettingItem
-}
-
-@Serializable
-data class EngineSettingGroup(
-    val id: String,
-    val title: String,
-    val subtitle: String? = null,
-    val items: List<EngineSettingItem>,
-)
-
-/**
- * Static metadata describing a pluggable engine's identity, capabilities, settings schema,
- * and migration compatibility.
- */
-@Serializable
 data class EngineDescriptor(
     val id: EngineId,
+    val supportedProtocols: Set<ProtocolFamily>,
     val displayName: String,
     val shortLabel: String,
     val description: String,
     val badge: String? = null,
     val isExperimental: Boolean = false,
     val capabilities: Set<EngineCapability>,
-    val settingGroups: List<EngineSettingGroup>,
-    val compatibleMigrationFrom: Set<String> = emptySet(),
 ) {
     fun supports(capability: EngineCapability): Boolean = capability in capabilities
 
-    fun canMigrateFrom(sourceEngineId: String): Boolean {
-        val normalizedSource = EngineId.normalizeRaw(sourceEngineId)
-        if (normalizedSource == EngineId.normalizeRaw(id.value)) return true
-        return compatibleMigrationFrom.any { EngineId.normalizeRaw(it) == normalizedSource }
+    fun supportsProtocol(protocol: ProtocolFamily): Boolean = protocol in supportedProtocols
+}
+
+/**
+ * Typed network and transfer configuration pushed from settings to registered engines.
+ */
+data class EngineNetworkConfig(
+    val dhtEnabled: Boolean = true,
+    val dhtBootstrapNodes: String = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
+    val extraTrackers: List<String> = emptyList(),
+    val maxConnections: Int = 300,
+    val downloadLimitKbps: Int = 0,
+    val uploadLimitKbps: Int = 1024,
+    val preferTcpSpeed: Boolean = true,
+    val enableUtp: Boolean = false,
+    val forceEncryption: Boolean = false,
+    val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
+    val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
+    val webSeedEnabled: Boolean = true,
+    val cloudSeedBaseUrl: String = "",
+) {
+    companion object {
+        fun fromSettings(
+            settings: AppSettings,
+            extraTrackers: List<String> = settings.effectiveTrackers,
+        ): EngineNetworkConfig = EngineNetworkConfig(
+            dhtEnabled = settings.dhtEnabled,
+            dhtBootstrapNodes = settings.dhtBootstrapNodes,
+            extraTrackers = extraTrackers,
+            maxConnections = settings.maxConnections,
+            downloadLimitKbps = settings.downloadLimitKbps,
+            uploadLimitKbps = settings.uploadLimitKbps,
+            preferTcpSpeed = settings.preferTcpSpeed,
+            enableUtp = settings.enableUtp,
+            forceEncryption = settings.forceEncryption,
+            ipv6Mode = settings.ipv6Mode,
+            streamingStrategy = settings.streamingStrategy,
+            webSeedEnabled = settings.webSeedEnabled,
+            cloudSeedBaseUrl = settings.cloudSeedBaseUrl,
+        )
     }
 }
 
 /**
- * Serializable, engine-agnostic network diagnostics snapshot exposed by [TorrentEnginePlugin].
+ * Unified runtime network diagnostics snapshot exposed by [DownloadEngine].
  */
-@Serializable
-data class EngineDiagnosticsSnapshot(
-    val engineId: String,
-    val isRunning: Boolean,
+data class EngineDiagnostics(
+    val engineId: String = "",
+    val isRunning: Boolean = false,
     val dhtRunning: Boolean = false,
     val dhtNodes: Long = 0L,
+    val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
+    val detectedGlobalIpv6: String? = null,
+    val ipv6ProbeReason: String = "未探测",
     val listenInterfaces: String = "",
     val boundEndpoints: List<String> = emptyList(),
-    val ipv6Active: Boolean = false,
-    val detectedGlobalIpv6: String? = null,
-    val ipv6ProbeReason: String = "",
-    val notes: String? = null,
 )
 
 /**
- * Namespaced per-engine configuration store (`engineId -> (key -> value)`).
- *
- * Switching the default engine never overwrites another engine's settings because every
- * engine writes inside its own normalized namespace.
+ * Normalized download specification consumed by `DownloadTaskManager.enqueue(spec)`.
+ * Produced by the standalone link-resolver pipeline so engines remain decoupled from
+ * external URL schemes, web pages, or future resolver plugins.
  */
-@Serializable
-data class EngineConfigStore(
-    val namespaces: Map<String, Map<String, String>> = emptyMap(),
-) {
-    fun namespace(engineId: String): Map<String, String> =
-        namespaces[EngineId.normalizeRaw(engineId)].orEmpty()
+sealed interface DownloadSpec {
+    val protocolFamily: ProtocolFamily
+    val titleHint: String?
+    val totalBytesHint: Long
+    val sequential: Boolean
 
-    fun namespace(engineId: EngineId): Map<String, String> = namespace(engineId.value)
-
-    fun knownEngineIds(): Set<String> = namespaces.keys
-
-    fun getString(engineId: String, key: String, default: String = ""): String =
-        namespace(engineId)[key] ?: default
-
-    fun getString(engineId: EngineId, key: String, default: String = ""): String =
-        getString(engineId.value, key, default)
-
-    fun getBoolean(engineId: String, key: String, default: Boolean = false): Boolean =
-        namespace(engineId)[key]?.toBooleanStrictOrNull() ?: default
-
-    fun getBoolean(engineId: EngineId, key: String, default: Boolean = false): Boolean =
-        getBoolean(engineId.value, key, default)
-
-    fun getInt(engineId: String, key: String, default: Int = 0): Int =
-        namespace(engineId)[key]?.toIntOrNull() ?: default
-
-    fun getInt(engineId: EngineId, key: String, default: Int = 0): Int =
-        getInt(engineId.value, key, default)
-
-    fun getLong(engineId: String, key: String, default: Long = 0L): Long =
-        namespace(engineId)[key]?.toLongOrNull() ?: default
-
-    fun getLong(engineId: EngineId, key: String, default: Long = 0L): Long =
-        getLong(engineId.value, key, default)
-
-    fun getList(engineId: String, key: String, delimiter: String = ","): List<String> {
-        val raw = namespace(engineId)[key].orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return raw.split(delimiter)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+    data class Magnet(
+        val uri: String,
+        override val titleHint: String? = null,
+        override val totalBytesHint: Long = 0L,
+        override val sequential: Boolean = false,
+    ) : DownloadSpec {
+        override val protocolFamily: ProtocolFamily = ProtocolFamily.TORRENT
     }
 
-    fun getList(engineId: EngineId, key: String, delimiter: String = ","): List<String> =
-        getList(engineId.value, key, delimiter)
-
-    fun withValue(engineId: String, key: String, value: String): EngineConfigStore {
-        val normalizedId = EngineId.normalizeRaw(engineId)
-        val updated = LinkedHashMap<String, Map<String, String>>(namespaces)
-        val engineMap = LinkedHashMap<String, String>(updated[normalizedId].orEmpty())
-        engineMap[key] = value
-        updated[normalizedId] = engineMap
-        return EngineConfigStore(updated)
+    data class Torrent(
+        val metadata: ParsedTorrentMetadata,
+        val selectedIndices: List<Int> = emptyList(),
+        override val titleHint: String? = metadata.title,
+        override val totalBytesHint: Long = metadata.totalBytes,
+        override val sequential: Boolean = false,
+    ) : DownloadSpec {
+        override val protocolFamily: ProtocolFamily = ProtocolFamily.TORRENT
     }
 
-    fun withValue(engineId: EngineId, key: String, value: String): EngineConfigStore =
-        withValue(engineId.value, key, value)
-
-    fun withBoolean(engineId: String, key: String, value: Boolean): EngineConfigStore =
-        withValue(engineId, key, value.toString())
-
-    fun withBoolean(engineId: EngineId, key: String, value: Boolean): EngineConfigStore =
-        withBoolean(engineId.value, key, value)
-
-    fun withInt(engineId: String, key: String, value: Int): EngineConfigStore =
-        withValue(engineId, key, value.toString())
-
-    fun withInt(engineId: EngineId, key: String, value: Int): EngineConfigStore =
-        withInt(engineId.value, key, value)
-
-    fun withLong(engineId: String, key: String, value: Long): EngineConfigStore =
-        withValue(engineId, key, value.toString())
-
-    fun withLong(engineId: EngineId, key: String, value: Long): EngineConfigStore =
-        withLong(engineId.value, key, value)
-
-    fun withList(
-        engineId: String,
-        key: String,
-        values: List<String>,
-        delimiter: String = ",",
-    ): EngineConfigStore = withValue(
-        engineId = engineId,
-        key = key,
-        value = values.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(delimiter),
-    )
-
-    fun withList(
-        engineId: EngineId,
-        key: String,
-        values: List<String>,
-        delimiter: String = ",",
-    ): EngineConfigStore = withList(engineId.value, key, values, delimiter)
-
-    fun withNamespace(engineId: String, values: Map<String, String>): EngineConfigStore {
-        val normalizedId = EngineId.normalizeRaw(engineId)
-        val updated = LinkedHashMap<String, Map<String, String>>(namespaces)
-        updated[normalizedId] = LinkedHashMap(values)
-        return EngineConfigStore(updated)
-    }
-
-    fun withNamespace(engineId: EngineId, values: Map<String, String>): EngineConfigStore =
-        withNamespace(engineId.value, values)
-
-    fun withoutKey(engineId: String, key: String): EngineConfigStore {
-        val normalizedId = EngineId.normalizeRaw(engineId)
-        val existing = namespaces[normalizedId] ?: return this
-        if (key !in existing) return this
-        val updated = LinkedHashMap<String, Map<String, String>>(namespaces)
-        val engineMap = LinkedHashMap<String, String>(existing).apply { remove(key) }
-        if (engineMap.isEmpty()) {
-            updated.remove(normalizedId)
-        } else {
-            updated[normalizedId] = engineMap
-        }
-        return EngineConfigStore(updated)
-    }
-
-    fun withoutKey(engineId: EngineId, key: String): EngineConfigStore =
-        withoutKey(engineId.value, key)
-
-    fun withoutNamespace(engineId: String): EngineConfigStore {
-        val normalizedId = EngineId.normalizeRaw(engineId)
-        if (normalizedId !in namespaces) return this
-        val updated = LinkedHashMap<String, Map<String, String>>(namespaces)
-        updated.remove(normalizedId)
-        return EngineConfigStore(updated)
-    }
-
-    fun withoutNamespace(engineId: EngineId): EngineConfigStore =
-        withoutNamespace(engineId.value)
-
-    fun toJson(): String = jsonCodec.encodeToString(namespaces)
-
-    companion object {
-        val EMPTY: EngineConfigStore = EngineConfigStore()
-
-        private val jsonCodec = Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-            encodeDefaults = true
-        }
-
-        fun fromJson(raw: String): EngineConfigStore {
-            if (raw.isBlank()) return EMPTY
-            val decoded = jsonCodec.decodeFromString<Map<String, Map<String, String>>>(raw)
-            if (decoded.isEmpty()) return EMPTY
-            val normalized = LinkedHashMap<String, Map<String, String>>(decoded.size)
-            for ((engineKey, entries) in decoded) {
-                val trimmedKey = EngineId.normalizeRaw(engineKey)
-                if (trimmedKey.isNotEmpty()) {
-                    val merged = LinkedHashMap<String, String>(normalized[trimmedKey].orEmpty())
-                    merged.putAll(entries)
-                    normalized[trimmedKey] = merged
-                }
-            }
-            return EngineConfigStore(normalized)
-        }
-
-        fun fromJsonOrEmpty(raw: String): EngineConfigStore =
-            runCatching { fromJson(raw) }.getOrDefault(EMPTY)
+    data class Http(
+        val url: String,
+        val fileName: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        override val titleHint: String? = fileName,
+        override val totalBytesHint: Long = 0L,
+        override val sequential: Boolean = false,
+    ) : DownloadSpec {
+        override val protocolFamily: ProtocolFamily = ProtocolFamily.HTTP
     }
 }
 
 /**
- * Plugin contract implemented by each torrent/download engine backend.
+ * Minimal, protocol-agnostic contract implemented by every download engine backend
+ * (`libtorrent4j`, `anacrolix/torrent`, `OkHttp`, or future engines like `aria2`).
+ *
+ * Optional intrinsic engine capabilities are expressed via separate interfaces:
+ * - [RangeReadable]: random-access byte-range reading while downloading (streaming/seek)
+ * - [TaskPrioritySchedulable]: dynamic bandwidth/connection prioritization across active tasks
+ * - [TorrentCapability]: BitTorrent metadata parsing, sequential flag, and web-seed mirrors
  */
-interface TorrentEnginePlugin {
+interface DownloadEngine {
     val descriptor: EngineDescriptor
     val isRunning: StateFlow<Boolean>
-    val provider: DownloadProvider
 
-    fun start()
-    fun stop()
-    fun applyConfig(config: Map<String, String>)
-    fun diagnostics(): EngineDiagnosticsSnapshot
+    fun start() {}
+    fun stop() {}
 
-    fun updateCloudMirror(taskId: String, mirrorUrl: String?) {}
+    fun applyConfig(config: EngineNetworkConfig) {}
+    fun updateStorageMode(mode: DownloadStorageMode) {}
+    fun availableFreeSpaceBytes(): Long = 0L
+    fun diagnostics(): EngineDiagnostics? = null
+
+    fun canHandle(uri: String): Boolean
+
+    suspend fun startOrResume(
+        task: DownloadTask,
+        sequential: Boolean,
+        requestHeaders: Map<String, String> = emptyMap(),
+    )
+
+    suspend fun pause(taskId: String)
+
+    suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean)
+
+    suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?): DownloadTask
+
+    fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File?
+
+    fun getFileSize(task: DownloadTask, fileIndex: Int): Long
+
+    fun markPaused(taskId: String) {}
+
+    fun inferFileName(url: String): String = url
+}
+
+/**
+ * Capability for engines that can serve arbitrary byte ranges while a task is still downloading.
+ *
+ * All engine-specific mechanics (manual piece-deadline scheduling + disk flush + file read in
+ * `libtorrent4j`, responsive `Reader` cursors in `anacrolix`, HTTP `Range` fetch in `OkHttp`, etc.)
+ * stay strictly encapsulated inside each engine implementation.
+ */
+interface RangeReadable {
+    fun isRangeLocallyReady(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+    ): Boolean = false
+
+    fun readRange(
+        task: DownloadTask,
+        fileIndex: Int,
+        startByte: Long,
+        length: Int,
+        isCancelled: () -> Boolean,
+        timeoutMs: Long = 30_000L,
+    ): ByteArray?
+
+    /**
+     * Optional hint to pre-warm a file before sequential or random-access reads begin
+     * (e.g. boosting container header/footer pieces or opening a low-latency mode).
+     */
+    fun prepareFile(task: DownloadTask, fileIndex: Int) {}
+}
+
+/**
+ * Capability for engines that can dynamically prioritize one active task over others
+ * without pausing background downloads.
+ */
+interface TaskPrioritySchedulable {
+    fun setPriorityTask(taskId: String?, throttleBackground: Boolean = false)
+}
+
+/**
+ * Capability for BitTorrent / Magnet engines.
+ */
+interface TorrentCapability {
+    suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata>
+
+    suspend fun fetchMagnetMetadata(
+        magnetUri: String,
+        timeoutMs: Long = 40_000L,
+    ): Result<ParsedTorrentMetadata>
+
+    fun cacheMetadata(infoHash: String, torrentBytes: ByteArray?, selectedIndices: List<Int>) {}
+
+    fun setSequentialActive(sequential: Boolean) {}
+
+    fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {}
 }

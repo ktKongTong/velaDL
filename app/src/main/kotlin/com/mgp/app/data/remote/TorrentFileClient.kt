@@ -1,24 +1,48 @@
 package com.mgp.app.data.remote
 
+import com.mgp.app.domain.resolver.RemoteTorrentFetcher
+import com.mgp.app.domain.resolver.ResolverContext
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 
 class TorrentFileClient(
     private val httpClient: HttpClient,
-) {
-    suspend fun downloadTorrentBytes(url: String): ByteArray {
+) : RemoteTorrentFetcher {
+    suspend fun downloadTorrentBytes(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        maxBytes: Int = ResolverContext.DEFAULT_MAX_TORRENT_BYTES,
+    ): ByteArray {
         val response = httpClient.get(url) {
-            header(HttpHeaders.UserAgent, "mgp/0.1 (Android)")
+            if (headers.keys.none { it.equals(HttpHeaders.UserAgent, ignoreCase = true) }) {
+                header(HttpHeaders.UserAgent, "mgp/0.1 (Android)")
+            }
+            for ((name, value) in headers) {
+                if (name.isNotBlank()) {
+                    header(name, value)
+                }
+            }
         }
         if (!response.status.isSuccess()) {
             error("下载种子失败：HTTP ${response.status.value}")
         }
-        val bytes = response.bodyAsBytes()
+        val bytes = try {
+            response.readBytesBounded(maxBytes)
+        } catch (_: ResponseTooLargeException) {
+            error("远程 .torrent 文件过大（上限 ${maxBytes / (1024 * 1024)} MB）")
+        }
         if (bytes.isEmpty()) error("种子文件为空")
         return bytes
+    }
+
+    override suspend fun fetchTorrentBytes(
+        url: String,
+        headers: Map<String, String>,
+        maxBytes: Int,
+    ): Result<ByteArray> = runCatching {
+        downloadTorrentBytes(url = url, headers = headers, maxBytes = maxBytes)
     }
 }

@@ -8,7 +8,6 @@ import android.os.Environment
 import androidx.core.content.ContextCompat
 import com.mgp.app.data.remote.extractInfoHash
 import com.mgp.app.data.remote.extractMagnetDisplayName
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
@@ -17,9 +16,14 @@ import com.mgp.app.domain.model.isVideoFileName
 import com.mgp.app.domain.model.sha256Hex
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
+import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.DownloadSpec
+import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.engine.ProtocolFamily
+import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.TaskPrioritySchedulable
+import com.mgp.app.engine.TorrentCapability
 import com.mgp.app.torrent.ParsedTorrentMetadata
-import com.mgp.app.torrent.TorrentEngineManager
-import com.mgp.app.torrent.TorrentEngineRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,17 +36,21 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
+data class TaskStartResult(
+    val task: DownloadTask,
+    val alreadyExisted: Boolean,
+)
+
 /**
- * Business-layer orchestrator for all download tasks regardless of protocol provider
- * (Magnet/Torrent via [TorrentEngineManager] or HTTP/HTTPS via [HttpDownloadProvider]).
+ * Business-layer orchestrator for all download tasks regardless of engine backend
+ * (registered in [EngineRegistry]: `libtorrent4j`, `anacrolix/torrent`, `OkHttp`, or future engines).
  *
- * Owns deduplication, persistence, concurrency queue scheduling, playback bandwidth
- * preemption, restore, pause/resume, and race-free deletion.
+ * Owns deduplication, sticky task-to-engine binding, persistence, concurrency queue scheduling,
+ * playback bandwidth preemption, restore, pause/resume, and race-free deletion.
  */
 class DownloadTaskManager internal constructor(
     private val taskRepository: TaskRepository,
-    private val torrentProvider: DownloadProvider,
-    private val httpProvider: DownloadProvider,
+    private val engineRegistry: EngineRegistry,
     private val downloadDirResolver: () -> File,
     maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
     private val settingsRepository: SettingsRepository? = null,
@@ -56,18 +64,37 @@ class DownloadTaskManager internal constructor(
     constructor(
         context: Context,
         taskRepository: TaskRepository,
-        torrentProvider: TorrentEngineRouter,
-        httpProvider: HttpDownloadProvider,
+        engineRegistry: EngineRegistry,
         settingsRepository: SettingsRepository? = null,
     ) : this(
         taskRepository = taskRepository,
-        torrentProvider = torrentProvider,
-        httpProvider = httpProvider,
+        engineRegistry = engineRegistry,
         downloadDirResolver = { resolveAndroidDownloadDirectory(context, DownloadStorageMode.PRIVATE) },
         settingsRepository = settingsRepository,
     ) {
         this.appContext = context.applicationContext
     }
+
+    internal constructor(
+        taskRepository: TaskRepository,
+        torrentEngine: DownloadEngine,
+        httpEngine: DownloadEngine,
+        downloadDirResolver: () -> File,
+        maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
+        settingsRepository: SettingsRepository? = null,
+    ) : this(
+        taskRepository = taskRepository,
+        engineRegistry = EngineRegistry(
+            initialDefaultTorrentEngineId = torrentEngine.descriptor.id.value,
+            initialDefaultHttpEngineId = httpEngine.descriptor.id.value,
+        ).apply {
+            register(torrentEngine)
+            register(httpEngine)
+        },
+        downloadDirResolver = downloadDirResolver,
+        maxConcurrentDownloads = maxConcurrentDownloads,
+        settingsRepository = settingsRepository,
+    )
 
     fun updateStorageMode(mode: DownloadStorageMode) {
         storageMode = mode
@@ -80,7 +107,6 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    private val providers: List<DownloadProvider> = listOf(torrentProvider, httpProvider)
     private val deletingSet = ConcurrentHashMap.newKeySet<String>()
     private val taskLocks = ConcurrentHashMap<String, Mutex>()
     private val activeStreamingTarget = AtomicReference<Pair<String, Int>?>(null)
@@ -130,9 +156,14 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    private suspend fun startOrQueue(task: DownloadTask, sequential: Boolean): Boolean {
+    private suspend fun startOrQueue(
+        task: DownloadTask,
+        sequential: Boolean,
+        requestHeaders: Map<String, String> = emptyMap(),
+    ): Boolean {
+        val engine = engineFor(task) ?: return false
         return if (tryAcquireActiveSlot(task.infoHash, sequential)) {
-            providerFor(task.providerType).startOrResume(task, sequential)
+            engine.startOrResume(task, sequential, requestHeaders)
             true
         } else {
             false
@@ -162,8 +193,11 @@ class DownloadTaskManager internal constructor(
                         latest.status != TaskStatus.PAUSED &&
                         latest.status != TaskStatus.ERROR
                     ) {
-                        providerFor(latest.providerType).startOrResume(latest, nextSeq)
-                        started = true
+                        val engine = engineFor(latest)
+                        if (engine != null) {
+                            engine.startOrResume(latest, nextSeq)
+                            started = true
+                        }
                     }
                 }
             }
@@ -178,11 +212,8 @@ class DownloadTaskManager internal constructor(
     private fun lockFor(taskId: String): Mutex =
         taskLocks.computeIfAbsent(taskId.lowercase()) { Mutex() }
 
-    private fun providerFor(type: DownloadProviderType): DownloadProvider =
-        providers.first { it.providerType == type }
-
-    private fun providerForUri(uri: String): DownloadProvider? =
-        providers.firstOrNull { it.canHandle(uri) }
+    private fun engineFor(task: DownloadTask): DownloadEngine? =
+        engineRegistry.resolveForTask(task.engineId, task.protocolFamily)
 
     fun resolveDownloadDirectory(): File {
         val ctx = appContext
@@ -193,21 +224,59 @@ class DownloadTaskManager internal constructor(
         }
     }
 
+    /**
+     * Normalized enqueue entry point consuming a [DownloadSpec] produced by the standalone
+     * link-resolver pipeline.
+     */
+    suspend fun enqueue(spec: DownloadSpec): Result<TaskStartResult> = when (spec) {
+        is DownloadSpec.Magnet -> enqueueMagnet(
+            magnetUri = spec.uri,
+            titleHint = spec.titleHint,
+            totalBytesHint = spec.totalBytesHint,
+            sequential = spec.sequential,
+        )
+        is DownloadSpec.Torrent -> withContext(Dispatchers.IO) {
+            runCatching {
+                enqueueTorrentMetadata(
+                    metadata = spec.metadata,
+                    selectedIndices = spec.selectedIndices,
+                    sequential = spec.sequential,
+                )
+            }
+        }
+        is DownloadSpec.Http -> withContext(Dispatchers.IO) {
+            runCatching {
+                ensureStorageModeSynced()
+                enqueueHttp(
+                    url = spec.url.trim(),
+                    titleHint = spec.fileName ?: spec.titleHint,
+                    totalBytesHint = spec.totalBytesHint,
+                    sequential = spec.sequential,
+                    requestHeaders = spec.headers,
+                )
+            }
+        }
+    }
+
     suspend fun enqueueUrl(
         rawUrl: String,
         titleHint: String? = null,
         totalBytesHint: Long = 0L,
         sequential: Boolean = false,
+        requestHeaders: Map<String, String> = emptyMap(),
     ): Result<TaskStartResult> = withContext(Dispatchers.IO) {
         runCatching {
             ensureStorageModeSynced()
             val cleanUrl = rawUrl.trim()
-            val provider = providerForUri(cleanUrl) ?: error("不支持的链接协议（支持 magnet: 与 http/https）")
+            val engine = engineRegistry.resolveByUri(cleanUrl)
+                ?: error("不支持的链接协议（支持 magnet: 与 http/https）")
 
-            if (provider.providerType == DownloadProviderType.TORRENT) {
+            if (cleanUrl.startsWith("magnet:", ignoreCase = true) &&
+                engine.descriptor.supportsProtocol(ProtocolFamily.TORRENT)
+            ) {
                 enqueueMagnet(cleanUrl, titleHint, totalBytesHint, sequential).getOrThrow()
             } else {
-                enqueueHttp(cleanUrl, titleHint, totalBytesHint, sequential)
+                enqueueHttp(cleanUrl, titleHint, totalBytesHint, sequential, requestHeaders)
             }
         }
     }
@@ -252,6 +321,7 @@ class DownloadTaskManager internal constructor(
                     return@runCatching TaskStartResult(updated, alreadyExisted = true)
                 }
 
+                val assignedEngineId = engineRegistry.defaultEngineIdFor(ProtocolFamily.TORRENT)
                 val initial = DownloadTask(
                     infoHash = hash,
                     title = title,
@@ -263,7 +333,8 @@ class DownloadTaskManager internal constructor(
                     uploadSpeedBytes = 0L,
                     peers = 0,
                     status = TaskStatus.PARSING,
-                    providerType = DownloadProviderType.TORRENT,
+                    protocolFamily = ProtocolFamily.TORRENT,
+                    engineId = assignedEngineId,
                 )
                 taskRepository.upsertTask(initial)
                 val finalTask = if (startOrQueue(initial, sequential)) {
@@ -292,9 +363,13 @@ class DownloadTaskManager internal constructor(
 
         lockFor(hash).withLock {
             deletingSet.remove(hash)
-            torrentProvider.cacheMetadata(hash, metadata.torrentBytes, chosenIndices)
-
             val existing = taskRepository.getTask(hash)
+            val targetEngine = if (existing != null) {
+                engineFor(existing)
+            } else {
+                engineRegistry.defaultEngineFor(ProtocolFamily.TORRENT)
+            }
+            (targetEngine as? TorrentCapability)?.cacheMetadata(hash, metadata.torrentBytes, chosenIndices)
             if (existing != null) {
                 val mergedFiles = metadata.files.map { f ->
                     val prev = existing.files.firstOrNull { it.index == f.index }
@@ -349,6 +424,8 @@ class DownloadTaskManager internal constructor(
                 .maxByOrNull { it.sizeBytes }?.path
                 ?: updatedFiles.firstOrNull { it.selected }?.path
 
+            val assignedEngineId = targetEngine?.descriptor?.id?.value
+                ?: engineRegistry.defaultEngineIdFor(ProtocolFamily.TORRENT)
             val initialTask = DownloadTask(
                 infoHash = hash,
                 title = metadata.title,
@@ -360,7 +437,8 @@ class DownloadTaskManager internal constructor(
                 uploadSpeedBytes = 0L,
                 peers = 0,
                 status = TaskStatus.WAITING,
-                providerType = DownloadProviderType.TORRENT,
+                protocolFamily = ProtocolFamily.TORRENT,
+                engineId = assignedEngineId,
                 selectedFileIndices = chosenIndices,
                 primaryMediaFile = primaryVideo,
                 files = updatedFiles,
@@ -376,10 +454,15 @@ class DownloadTaskManager internal constructor(
         titleHint: String?,
         totalBytesHint: Long,
         sequential: Boolean,
+        requestHeaders: Map<String, String> = emptyMap(),
     ): TaskStartResult {
         val taskId = sha256Hex(url)
         val saveDir = resolveDownloadDirectory()
-        val fileName = titleHint?.takeIf { it.isNotBlank() } ?: httpProvider.inferFileName(url)
+        val httpEngine = engineRegistry.defaultEngineFor(ProtocolFamily.HTTP)
+            ?: error("当前未注册支持 HTTP/HTTPS 下载的引擎")
+        val fileName = titleHint?.takeIf { it.isNotBlank() }
+            ?: httpEngine.inferFileName(url).takeIf { it.isNotBlank() }
+            ?: url.substringAfterLast('/').substringBefore('?').ifBlank { "download.bin" }
 
         return lockFor(taskId).withLock {
             deletingSet.remove(taskId)
@@ -395,7 +478,7 @@ class DownloadTaskManager internal constructor(
                     existing
                 }
                 if (existing.status != TaskStatus.COMPLETED) {
-                    startOrQueue(updated, sequential)
+                    startOrQueue(updated, sequential, requestHeaders)
                 }
                 return@withLock TaskStartResult(updated, alreadyExisted = true)
             }
@@ -418,13 +501,14 @@ class DownloadTaskManager internal constructor(
                 uploadSpeedBytes = 0L,
                 peers = 0,
                 status = TaskStatus.WAITING,
-                providerType = DownloadProviderType.HTTP,
+                protocolFamily = ProtocolFamily.HTTP,
+                engineId = httpEngine.descriptor.id.value,
                 selectedFileIndices = listOf(0),
                 primaryMediaFile = fileName,
                 files = listOf(entry),
             )
             taskRepository.upsertTask(task)
-            startOrQueue(task, sequential)
+            startOrQueue(task, sequential, requestHeaders)
             TaskStartResult(task, alreadyExisted = false)
         }
     }
@@ -437,8 +521,8 @@ class DownloadTaskManager internal constructor(
                 if (id in deletingSet) return@withLock
                 val current = taskRepository.getTask(id) ?: return@withLock
                 if (current.status == TaskStatus.PAUSED || current.status == TaskStatus.COMPLETED || current.status == TaskStatus.ERROR) {
-                    if (current.status == TaskStatus.PAUSED && current.providerType == DownloadProviderType.TORRENT) {
-                        torrentProvider.markPaused(id)
+                    if (current.status == TaskStatus.PAUSED) {
+                        engineFor(current)?.markPaused(id)
                     }
                     return@withLock
                 }
@@ -470,11 +554,11 @@ class DownloadTaskManager internal constructor(
             wasPriority
         }
         if (clearedPriority) {
-            notifyProvidersPlaybackPriority(null, yieldBackground = false)
+            notifyProvidersPlaybackPriority(null, throttleBackground = false)
         }
         lockFor(id).withLock {
             val task = taskRepository.getTask(id) ?: return@withLock
-            providerFor(task.providerType).pause(id)
+            engineFor(task)?.pause(id)
             if (id !in deletingSet && taskRepository.getTask(id) != null) {
                 taskRepository.upsertTask(
                     task.copy(
@@ -534,7 +618,7 @@ class DownloadTaskManager internal constructor(
             dispatchedIds.clear()
             emitQueueLocked()
         }
-        notifyProvidersPlaybackPriority(null, yieldBackground = false)
+        notifyProvidersPlaybackPriority(null, throttleBackground = false)
         val tasks = taskRepository.getAllTasks()
         for (task in tasks) {
             if (task.status != TaskStatus.COMPLETED && task.status != TaskStatus.PAUSED) {
@@ -588,7 +672,7 @@ class DownloadTaskManager internal constructor(
             wasPriority
         }
         if (clearedPriority) {
-            notifyProvidersPlaybackPriority(null, yieldBackground = false)
+            notifyProvidersPlaybackPriority(null, throttleBackground = false)
         }
         val currentStreaming = activeStreamingTarget.get()
         if (currentStreaming != null && currentStreaming.first == id) {
@@ -601,7 +685,7 @@ class DownloadTaskManager internal constructor(
                 taskRepository.deleteTask(task.infoHash)
             }
             if (task != null) {
-                providerFor(task.providerType).remove(task, deleteLocalFiles)
+                engineFor(task)?.remove(task, deleteLocalFiles)
             }
         }
     }
@@ -624,7 +708,8 @@ class DownloadTaskManager internal constructor(
                 } else {
                     null
                 }
-                val refreshed = providerFor(latest.providerType).refreshTask(latest, streamingIdx)
+                val engine = engineFor(latest) ?: return@withLock
+                val refreshed = engine.refreshTask(latest, streamingIdx)
                 if (id in deletingSet || taskRepository.getTask(id) == null) return@withLock
                 if (refreshed != latest) {
                     taskRepository.upsertTask(refreshed)
@@ -645,7 +730,7 @@ class DownloadTaskManager internal constructor(
                         wasPriority
                     }
                     if (clearedPriority) {
-                        notifyProvidersPlaybackPriority(null, yieldBackground = false)
+                        notifyProvidersPlaybackPriority(null, throttleBackground = false)
                     }
                 }
             }
@@ -696,7 +781,7 @@ class DownloadTaskManager internal constructor(
 
     suspend fun resolveMediaFile(taskId: String, fileIndex: Int): File? {
         val task = getTaskFast(taskId) ?: return null
-        return providerFor(task.providerType).resolveMediaFile(task, fileIndex)
+        return engineFor(task)?.resolveMediaFile(task, fileIndex)
     }
 
     /**
@@ -706,14 +791,15 @@ class DownloadTaskManager internal constructor(
     suspend fun resolveCompletedLocalFile(task: DownloadTask, targetFile: TorrentFileEntry): File? {
         val fileFullyDownloaded = task.status == TaskStatus.COMPLETED ||
             (targetFile.sizeBytes > 0L && targetFile.downloadedBytes >= targetFile.sizeBytes) ||
-            (task.providerType == DownloadProviderType.HTTP &&
-                task.totalBytes > 0L &&
-                targetFile.downloadedBytes >= task.totalBytes)
+            (task.totalBytes > 0L && targetFile.downloadedBytes >= task.totalBytes)
         if (!fileFullyDownloaded) return null
 
-        val candidate = resolveMediaFile(task.infoHash, targetFile.index)
-            ?: providerFor(task.providerType).resolveMediaFile(task, targetFile.index)
-            ?: return null
+        val engine = engineFor(task)
+        val candidate = if (engine != null) {
+            engine.resolveMediaFile(task, targetFile.index)
+        } else {
+            File(task.savePath, targetFile.path)
+        } ?: return null
         if (!candidate.exists() || !candidate.isFile) return null
         val expectedSize = targetFile.sizeBytes
         return if (expectedSize > 0L) {
@@ -725,7 +811,7 @@ class DownloadTaskManager internal constructor(
 
     suspend fun getFileSize(taskId: String, fileIndex: Int): Long {
         val task = getTaskFast(taskId) ?: return 0L
-        return providerFor(task.providerType).getFileSize(task, fileIndex)
+        return engineFor(task)?.getFileSize(task, fileIndex) ?: 0L
     }
 
     suspend fun isTaskActivelyDownloading(taskId: String): Boolean {
@@ -742,12 +828,14 @@ class DownloadTaskManager internal constructor(
         length: Int,
     ): Boolean {
         val task = getTaskFast(taskId) ?: return false
-        return providerFor(task.providerType).isRangeLocallyReady(task, fileIndex, startByte, length)
+        return (engineFor(task) as? RangeReadable)
+            ?.isRangeLocallyReady(task, fileIndex, startByte, length)
+            ?: false
     }
 
-    suspend fun supportsDirectRangeRead(taskId: String): Boolean {
+    suspend fun supportsRangeStreaming(taskId: String): Boolean {
         val task = getTaskFast(taskId) ?: return false
-        return providerFor(task.providerType).supportsDirectRangeRead()
+        return engineFor(task) is RangeReadable
     }
 
     suspend fun readRange(
@@ -759,13 +847,14 @@ class DownloadTaskManager internal constructor(
         timeoutMs: Long = 30_000L,
     ): ByteArray? {
         val task = getTaskFast(taskId) ?: return null
+        val reader = engineFor(task) as? RangeReadable ?: return null
         val id = task.infoHash.lowercase()
         val isPrioritized = prioritizedPlaybackId == id
         if (isPrioritized) {
             lastPlaybackBurstMs = System.currentTimeMillis()
         }
         val waitStartMs = System.currentTimeMillis()
-        val bytes = providerFor(task.providerType).readRange(
+        val bytes = reader.readRange(
             task = task,
             fileIndex = fileIndex,
             startByte = startByte,
@@ -775,28 +864,9 @@ class DownloadTaskManager internal constructor(
         )
         if (isPrioritized && (System.currentTimeMillis() - waitStartMs) >= 100L) {
             lastPlaybackBurstMs = System.currentTimeMillis()
-            notifyProvidersPlaybackPriority(id, yieldBackground = true)
+            notifyProvidersPlaybackPriority(id, throttleBackground = true)
         }
         return bytes
-    }
-
-    suspend fun rebindActiveTorrentTasks(sequential: Boolean) = withContext(Dispatchers.IO) {
-        defaultSequential = sequential
-        val tasks = taskRepository.getAllTasks()
-        for (task in tasks) {
-            if (task.providerType != DownloadProviderType.TORRENT) continue
-            if (task.status == TaskStatus.COMPLETED || task.status == TaskStatus.PAUSED) continue
-            val id = task.infoHash.lowercase()
-            if (id in deletingSet) continue
-            val isQueued = synchronized(scheduleLock) { id in queuedTasks }
-            if (isQueued) continue
-            lockFor(id).withLock {
-                val latest = taskRepository.getTask(id) ?: return@withLock
-                if (latest.status != TaskStatus.COMPLETED && latest.status != TaskStatus.PAUSED) {
-                    providerFor(DownloadProviderType.TORRENT).startOrResume(latest, sequential)
-                }
-            }
-        }
     }
 
     suspend fun getTaskSnapshotForStreaming(taskId: String): DownloadTask? =
@@ -816,51 +886,18 @@ class DownloadTaskManager internal constructor(
             if (cached != null && cached.infoHash.equals(id, ignoreCase = true)) {
                 streamingTaskCache.set(updated)
             }
-            when (torrentProvider) {
-                is TorrentEngineRouter -> torrentProvider.updateTaskCloudMirror(id, normalized)
-                is TorrentEngineManager -> torrentProvider.updateTaskCloudMirror(id, normalized)
-            }
+            (engineFor(updated) as? TorrentCapability)?.setWebSeedMirror(id, normalized)
         }
-    }
-
-    suspend fun ensureRangeAvailable(
-        taskId: String,
-        fileIndex: Int,
-        startByte: Long,
-        length: Int,
-        isCancelled: () -> Boolean,
-        timeoutMs: Long = 30_000L,
-    ): Boolean {
-        val task = getTaskFast(taskId) ?: return false
-        val id = task.infoHash.lowercase()
-        val isPrioritized = prioritizedPlaybackId == id
-        if (isPrioritized) {
-            lastPlaybackBurstMs = System.currentTimeMillis()
-        }
-        val waitStartMs = System.currentTimeMillis()
-        val ready = providerFor(task.providerType).ensureRangeAvailable(
-            task = task,
-            fileIndex = fileIndex,
-            startByte = startByte,
-            length = length,
-            isCancelled = isCancelled,
-            timeoutMs = timeoutMs,
-        )
-        if (isPrioritized && (System.currentTimeMillis() - waitStartMs) >= 100L) {
-            lastPlaybackBurstMs = System.currentTimeMillis()
-            notifyProvidersPlaybackPriority(id, yieldBackground = true)
-        }
-        return ready
     }
 
     suspend fun boostFileForPlayback(taskId: String, fileIndex: Int) {
         val task = taskRepository.getTask(taskId.lowercase()) ?: return
-        providerFor(task.providerType).boostFileForPlayback(task, fileIndex)
+        (engineFor(task) as? RangeReadable)?.prepareFile(task, fileIndex)
     }
 
-    private fun notifyProvidersPlaybackPriority(taskId: String?, yieldBackground: Boolean) {
-        providers.forEach { provider ->
-            provider.setPlaybackPriorityTask(taskId, yieldBackground)
+    private fun notifyProvidersPlaybackPriority(taskId: String?, throttleBackground: Boolean) {
+        engineRegistry.allEngines().forEach { engine ->
+            (engine as? TaskPrioritySchedulable)?.setPriorityTask(taskId, throttleBackground)
         }
     }
 
@@ -886,7 +923,7 @@ class DownloadTaskManager internal constructor(
             emitQueueLocked()
         }
 
-        notifyProvidersPlaybackPriority(id, yieldBackground = true)
+        notifyProvidersPlaybackPriority(id, throttleBackground = true)
 
         lockFor(id).withLock {
             val current = taskRepository.getTask(id) ?: return@withLock
@@ -898,17 +935,17 @@ class DownloadTaskManager internal constructor(
                         errorMessage = null,
                     )
                     taskRepository.upsertTask(resumed)
-                    providerFor(resumed.providerType).startOrResume(resumed, sequential)
+                    engineFor(resumed)?.startOrResume(resumed, sequential)
                     resumed
                 }
                 needStartTarget -> {
-                    providerFor(current.providerType).startOrResume(current, sequential)
+                    engineFor(current)?.startOrResume(current, sequential)
                     current
                 }
                 else -> current
             }
             if (activeTask.status != TaskStatus.COMPLETED) {
-                providerFor(activeTask.providerType).boostFileForPlayback(activeTask, fileIndex)
+                (engineFor(activeTask) as? RangeReadable)?.prepareFile(activeTask, fileIndex)
             }
         }
     }
@@ -918,7 +955,7 @@ class DownloadTaskManager internal constructor(
             prioritizedPlaybackId = null
             lastPlaybackBurstMs = 0L
         }
-        notifyProvidersPlaybackPriority(null, yieldBackground = false)
+        notifyProvidersPlaybackPriority(null, throttleBackground = false)
     }
 
     companion object {

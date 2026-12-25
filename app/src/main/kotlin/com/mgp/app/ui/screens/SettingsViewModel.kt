@@ -21,14 +21,16 @@ import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.domain.model.TorrentEngineType
 import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.torrent.EngineNetworkDiagnostics
-import com.mgp.app.torrent.TorrentEngineRouter
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineDiagnostics
+import com.mgp.app.engine.EngineNetworkConfig
+import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.engine.ProtocolFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,7 +68,7 @@ data class SettingsUiState(
     val trackerSyncMessage: String? = null,
     val dhtRunning: Boolean = false,
     val dhtNodes: Long = 0L,
-    val networkDiagnostics: EngineNetworkDiagnostics = EngineNetworkDiagnostics(),
+    val networkDiagnostics: EngineDiagnostics = EngineDiagnostics(),
 )
 
 class SettingsViewModel(
@@ -79,7 +81,7 @@ class SettingsViewModel(
     private val imdbClient: com.mgp.app.data.remote.metadata.ImdbMetadataClient,
     private val tmdbClient: TmdbMetadataClient,
     private val trackerListClient: TrackerListClient,
-    private val torrentEngineManager: TorrentEngineRouter,
+    private val engineRegistry: EngineRegistry,
     private val downloadTaskManager: DownloadTaskManager,
     private val httpClient: HttpClient,
     private val json: Json,
@@ -95,7 +97,7 @@ class SettingsViewModel(
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
     // Default placeholder avoids synchronous ConnectivityManager Binder IPC during ViewModel construction;
     // real diagnostics are refreshed asynchronously in refreshDhtStatus().
-    private val networkDiagFlow = MutableStateFlow(com.mgp.app.torrent.EngineNetworkDiagnostics())
+    private val networkDiagFlow = MutableStateFlow(EngineDiagnostics())
     private var batchProbeJob: Job? = null
     private var trackerSyncJob: Job? = null
 
@@ -145,7 +147,7 @@ class SettingsViewModel(
     fun refreshDhtStatus() {
         viewModelScope.launch {
             networkDiagFlow.value = withContext(Dispatchers.IO) {
-                torrentEngineManager.networkDiagnosticsSummary()
+                engineRegistry.activeDiagnostics()
             }
         }
     }
@@ -158,7 +160,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setStorageMode(mode)
             downloadTaskManager.updateStorageMode(mode)
-            torrentEngineManager.updateStorageMode(mode)
+            engineRegistry.updateStorageModeAll(mode)
         }
     }
 
@@ -179,36 +181,24 @@ class SettingsViewModel(
         cloudSeedBaseUrl: String? = null,
     ) {
         val base = settings ?: settingsRepository.settings.first()
-        val resolvedDhtEnabled = dhtEnabled ?: base.dhtEnabled
-        val resolvedDhtBootstrap = dhtBootstrapNodes ?: base.dhtBootstrapNodes
-        val resolvedExtra = extraTrackers ?: base.effectiveTrackers
-        val resolvedMaxConn = maxConnections ?: base.maxConnections
-        val resolvedDl = downloadLimitKbps ?: base.downloadLimitKbps
-        val resolvedUl = uploadLimitKbps ?: base.uploadLimitKbps
-        val resolvedTcp = preferTcpSpeed ?: base.preferTcpSpeed
-        val resolvedUtp = enableUtp ?: base.enableUtp
-        val resolvedEnc = forceEncryption ?: base.forceEncryption
-        val resolvedIpv6 = ipv6Mode ?: base.ipv6Mode
-        val resolvedStrategy = streamingStrategy ?: base.streamingStrategy
-        val resolvedWebSeed = webSeedEnabled ?: base.webSeedEnabled
-        val resolvedCloud = cloudSeedBaseUrl ?: base.cloudSeedBaseUrl
+        val config = EngineNetworkConfig(
+            dhtEnabled = dhtEnabled ?: base.dhtEnabled,
+            dhtBootstrapNodes = dhtBootstrapNodes ?: base.dhtBootstrapNodes,
+            extraTrackers = extraTrackers ?: base.effectiveTrackers,
+            maxConnections = maxConnections ?: base.maxConnections,
+            downloadLimitKbps = downloadLimitKbps ?: base.downloadLimitKbps,
+            uploadLimitKbps = uploadLimitKbps ?: base.uploadLimitKbps,
+            preferTcpSpeed = preferTcpSpeed ?: base.preferTcpSpeed,
+            enableUtp = enableUtp ?: base.enableUtp,
+            forceEncryption = forceEncryption ?: base.forceEncryption,
+            ipv6Mode = ipv6Mode ?: base.ipv6Mode,
+            streamingStrategy = streamingStrategy ?: base.streamingStrategy,
+            webSeedEnabled = webSeedEnabled ?: base.webSeedEnabled,
+            cloudSeedBaseUrl = cloudSeedBaseUrl ?: base.cloudSeedBaseUrl,
+        )
         withContext(Dispatchers.IO) {
-            torrentEngineManager.updateNetworkConfig(
-                dhtEnabled = resolvedDhtEnabled,
-                dhtBootstrapNodes = resolvedDhtBootstrap,
-                extraTrackers = resolvedExtra,
-                maxConnections = resolvedMaxConn,
-                downloadLimitKbps = resolvedDl,
-                uploadLimitKbps = resolvedUl,
-                preferTcpSpeed = resolvedTcp,
-                enableUtp = resolvedUtp,
-                forceEncryption = resolvedEnc,
-                ipv6Mode = resolvedIpv6,
-                streamingStrategy = resolvedStrategy,
-                webSeedEnabled = resolvedWebSeed,
-                cloudSeedBaseUrl = resolvedCloud,
-            )
-            networkDiagFlow.value = torrentEngineManager.networkDiagnosticsSummary()
+            engineRegistry.applyConfigAll(config)
+            networkDiagFlow.value = engineRegistry.activeDiagnostics()
         }
     }
 
@@ -252,7 +242,7 @@ class SettingsViewModel(
     fun setSequentialStreaming(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setSequentialStreaming(enabled)
-            torrentEngineManager.setSequentialForActiveDownloads(enabled)
+            engineRegistry.setSequentialActiveAll(enabled)
         }
     }
 
@@ -284,16 +274,22 @@ class SettingsViewModel(
         }
     }
 
-    fun setTorrentEngine(engine: TorrentEngineType) {
+    fun availableTorrentEngines(): List<EngineDescriptor> =
+        engineRegistry.enginesForFamily(ProtocolFamily.TORRENT).map { it.descriptor }
+
+    fun descriptorForEngine(engineId: String): EngineDescriptor? =
+        engineRegistry.get(engineId)?.descriptor
+
+    fun setTorrentEngineId(engineId: String) {
         viewModelScope.launch {
-            settingsRepository.setTorrentEngine(engine)
+            settingsRepository.setTorrentEngineId(engineId)
             val switched = withContext(Dispatchers.IO) {
-                torrentEngineManager.switchEngine(engine)
+                engineRegistry.setDefaultEngine(ProtocolFamily.TORRENT, engineId)
             }
             val settings = settingsRepository.settings.first()
             if (switched) {
+                // Only new tasks use the new default engine; existing tasks remain bound to their engineId.
                 pushEngineConfig(settings = settings)
-                downloadTaskManager.rebindActiveTorrentTasks(settings.sequentialStreaming)
             }
             refreshDhtStatus()
         }

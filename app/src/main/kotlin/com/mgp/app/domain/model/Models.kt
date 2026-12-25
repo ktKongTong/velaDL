@@ -1,6 +1,8 @@
 package com.mgp.app.domain.model
 
 import com.mgp.app.domain.plugin.PluginSearchItem
+import com.mgp.app.engine.EngineId
+import com.mgp.app.engine.ProtocolFamily
 import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.util.Locale
@@ -61,11 +63,6 @@ data class TorrentFileEntry(
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
-enum class DownloadProviderType {
-    TORRENT,
-    HTTP,
-}
-
 enum class TaskStatus(val label: String) {
     PARSING("解析中"),
     WAITING("等待资源"),
@@ -88,7 +85,8 @@ data class DownloadTask(
     val uploadSpeedBytes: Long,
     val peers: Int,
     val status: TaskStatus,
-    val providerType: DownloadProviderType = DownloadProviderType.TORRENT,
+    val protocolFamily: ProtocolFamily = ProtocolFamily.TORRENT,
+    val engineId: String = "",
     val selectedFileIndices: List<Int> = emptyList(),
     val primaryMediaFile: String? = null,
     val files: List<TorrentFileEntry> = emptyList(),
@@ -122,18 +120,6 @@ enum class Ipv6Mode(val label: String, val description: String) {
 }
 
 @Serializable
-enum class TorrentEngineType(val label: String, val description: String) {
-    LIBTORRENT(
-        "libtorrent4j（默认 C++ 引擎）",
-        "支持 16 KB 块级直出与 DHT 路由缓存，综合兼容性与稳定性最佳",
-    ),
-    ANACROLIX(
-        "anacrolix/torrent（Go 流式引擎）",
-        "原生 Responsive Reader 块级拉取与请求窃取，优先响应播放 Seek 偏移（实验）",
-    ),
-}
-
-@Serializable
 enum class StreamingStrategy(val label: String, val description: String) {
     FAST_SUBPIECE(
         "极速块级直出（推荐）",
@@ -150,7 +136,7 @@ data class AppSettings(
     val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
     val dynamicColorEnabled: Boolean = true,
     val preferredPlayerPackage: String = "",
-    val torrentEngine: TorrentEngineType = TorrentEngineType.LIBTORRENT,
+    val torrentEngineId: String = EngineId.LIBTORRENT_VALUE,
     val sequentialStreaming: Boolean = false,
     val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
     val webSeedEnabled: Boolean = true,

@@ -40,20 +40,20 @@ import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.StreamingStrategy
-import com.mgp.app.engine.BuiltinEngineDescriptors
 import com.mgp.app.engine.EngineCapability
-import com.mgp.app.torrent.EngineNetworkDiagnostics
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineDiagnostics
 
 @Composable
 internal fun GeneralSectionCard(
     settings: AppSettings,
+    activeEngineDescriptor: EngineDescriptor?,
     onOpenSources: () -> Unit,
     onEditStreamingStrategy: (Rect) -> Unit,
 ) {
-    val supportsStreamingStrategy = BuiltinEngineDescriptors.isCapabilitySupported(
-        settings.torrentEngine,
+    val supportsStreamingStrategy = activeEngineDescriptor?.supports(
         EngineCapability.STREAMING_STRATEGY,
-    )
+    ) ?: false
 
     var streamingAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
@@ -85,6 +85,7 @@ internal fun GeneralSectionCard(
 @Composable
 internal fun DownloadSectionCard(
     settings: AppSettings,
+    activeEngineDescriptor: EngineDescriptor?,
     hasAllFilesAccess: Boolean,
     onEditTorrentEngine: (Rect) -> Unit,
     onEditStorageLocation: (Rect) -> Unit,
@@ -93,7 +94,6 @@ internal fun DownloadSectionCard(
     onEditDownloadLimit: () -> Unit,
     onEditUploadLimit: () -> Unit,
 ) {
-    val activeDescriptor = BuiltinEngineDescriptors.descriptorFor(settings.torrentEngine)
     val needsPermissionBanner =
         settings.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess
 
@@ -104,7 +104,7 @@ internal fun DownloadSectionCard(
         SettingsValueRow(
             title = "下载引擎",
             icon = Icons.Rounded.Memory,
-            value = activeDescriptor.displayName,
+            value = activeEngineDescriptor?.displayName ?: settings.torrentEngineId,
             modifier = Modifier.onGloballyPositioned { engineAnchor = it.boundsInRoot() },
             onClick = { onEditTorrentEngine(engineAnchor) },
         )
@@ -154,7 +154,8 @@ internal fun DownloadSectionCard(
 @Composable
 internal fun NetworkDiscoverySectionCard(
     settings: AppSettings,
-    networkDiagnostics: EngineNetworkDiagnostics,
+    activeEngineDescriptor: EngineDescriptor?,
+    networkDiagnostics: EngineDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
     onEditMaxConnections: (Rect) -> Unit,
@@ -167,10 +168,12 @@ internal fun NetworkDiscoverySectionCard(
     onOpenTrackers: () -> Unit,
     onResetDefaults: () -> Unit,
 ) {
-    val supportsTcpPriority = BuiltinEngineDescriptors.isCapabilitySupported(
-        settings.torrentEngine,
+    val supportsTcpPriority = activeEngineDescriptor?.supports(
         EngineCapability.TCP_PRIORITY,
-    )
+    ) ?: false
+    val supportsIpv6Policy = activeEngineDescriptor?.supports(
+        EngineCapability.IPV6_POLICY,
+    ) ?: false
     var maxConnAnchor by remember { mutableStateOf(Rect.Zero) }
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
     val bootstrapCount = settings.dhtBootstrapNodes
@@ -191,7 +194,7 @@ internal fun NetworkDiscoverySectionCard(
         SettingsToggleRow(
             title = "启用 IPv6",
             icon = Icons.Rounded.Public,
-            subtitle = null,
+            subtitle = if (supportsIpv6Policy) null else "当前引擎仅支持开关，无双栈探测",
             checked = ipv6Enabled,
             onCheckedChange = onToggleIpv6,
         )

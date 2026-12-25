@@ -18,10 +18,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.EOFException
-import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -54,7 +51,7 @@ data class StreamServerStatus(
 /**
  * Localhost-only HTTP/1.1 Range server (`127.0.0.1`) secured with a per-session random token.
  * Supports HTTP/1.1 keep-alive, concurrent player Range probes, and non-truncating buffering
- * waits via [DownloadTaskManager.ensureRangeAvailable].
+ * waits via [DownloadTaskManager.readRange].
  */
 class LocalStreamServer(
     private val downloadTaskManager: DownloadTaskManager,
@@ -265,9 +262,8 @@ class LocalStreamServer(
                         "video.mp4"
                     }
 
-                    val file = runBlocking { downloadTaskManager.resolveMediaFile(infoHash, fileIndex) }
                     val totalLength = runBlocking { downloadTaskManager.getFileSize(infoHash, fileIndex) }
-                    if (file == null || totalLength <= 0L) {
+                    if (totalLength <= 0L) {
                         writeSimpleResponse(output, 404, "Media Not Ready")
                         break
                     }
@@ -316,8 +312,7 @@ class LocalStreamServer(
                     }
 
                     var remoteMirrorPair: Pair<Call, Response>? = null
-                    var directInitialBytes: ByteArray? = null
-                    var useDirectRangeStream = false
+                    var initialBytes: ByteArray? = null
                     if (method == "GET") {
                         val firstChunk = min(STREAM_CHUNK_BYTES.toLong(), contentLength).toInt()
                         val localReady = runBlocking {
@@ -333,51 +328,25 @@ class LocalStreamServer(
                             )
                         }
                         if (remoteMirrorPair == null) {
-                            useDirectRangeStream = runBlocking {
-                                downloadTaskManager.supportsDirectRangeRead(infoHash)
+                            initialBytes = runBlocking {
+                                downloadTaskManager.readRange(
+                                    taskId = infoHash,
+                                    fileIndex = fileIndex,
+                                    startByte = start,
+                                    length = firstChunk,
+                                    isCancelled = isCancelled,
+                                    timeoutMs = INITIAL_PROBE_TIMEOUT_MS,
+                                )
                             }
-                            if (useDirectRangeStream) {
-                                directInitialBytes = runBlocking {
-                                    downloadTaskManager.readRange(
-                                        taskId = infoHash,
-                                        fileIndex = fileIndex,
-                                        startByte = start,
-                                        length = firstChunk,
-                                        isCancelled = isCancelled,
-                                        timeoutMs = INITIAL_PROBE_TIMEOUT_MS,
-                                    )
-                                }
-                                if (directInitialBytes == null || directInitialBytes.isEmpty()) {
-                                    logWarn("Direct stream timeout waiting for range $start+$firstChunk of $infoHash[$fileIndex]")
-                                    writeSimpleResponse(
-                                        output = output,
-                                        code = 503,
-                                        reason = "Buffering Timeout",
-                                        extraHeaders = "Retry-After: 2\r\n",
-                                    )
-                                    break
-                                }
-                            } else {
-                                val initialReady = runBlocking {
-                                    downloadTaskManager.ensureRangeAvailable(
-                                        taskId = infoHash,
-                                        fileIndex = fileIndex,
-                                        startByte = start,
-                                        length = firstChunk,
-                                        isCancelled = isCancelled,
-                                        timeoutMs = INITIAL_PROBE_TIMEOUT_MS,
-                                    )
-                                }
-                                if (!initialReady) {
-                                    logWarn("Timeout waiting for range $start+$firstChunk of $infoHash[$fileIndex]")
-                                    writeSimpleResponse(
-                                        output = output,
-                                        code = 503,
-                                        reason = "Buffering Timeout",
-                                        extraHeaders = "Retry-After: 2\r\n",
-                                    )
-                                    break
-                                }
+                            if (initialBytes == null || initialBytes.isEmpty()) {
+                                logWarn("Stream timeout waiting for range $start+$firstChunk of $infoHash[$fileIndex]")
+                                writeSimpleResponse(
+                                    output = output,
+                                    code = 503,
+                                    reason = "Buffering Timeout",
+                                    extraHeaders = "Retry-After: 2\r\n",
+                                )
+                                break
                             }
                         }
                     }
@@ -404,8 +373,8 @@ class LocalStreamServer(
                         continue
                     }
 
-                    val completedFully = when {
-                        remoteMirrorPair != null -> streamRemoteResponse(
+                    val completedFully = if (remoteMirrorPair != null) {
+                        streamRemoteResponse(
                             call = remoteMirrorPair.first,
                             response = remoteMirrorPair.second,
                             expectedLength = contentLength,
@@ -413,27 +382,16 @@ class LocalStreamServer(
                             isCancelled = isCancelled,
                             onAbort = { connectionAborted.set(true) },
                         )
-                        useDirectRangeStream -> {
-                            val firstBytes = directInitialBytes ?: ByteArray(0)
-                            if (firstBytes.isNotEmpty()) {
-                                output.write(firstBytes)
-                                output.flush()
-                            }
-                            streamDirectRange(
-                                infoHash = infoHash,
-                                fileIndex = fileIndex,
-                                startOffset = start + firstBytes.size.toLong(),
-                                end = end,
-                                output = output,
-                                isCancelled = isCancelled,
-                                onAbort = { connectionAborted.set(true) },
-                            )
+                    } else {
+                        val firstBytes = initialBytes ?: ByteArray(0)
+                        if (firstBytes.isNotEmpty()) {
+                            output.write(firstBytes)
+                            output.flush()
                         }
-                        else -> streamFileRange(
+                        streamRange(
                             infoHash = infoHash,
                             fileIndex = fileIndex,
-                            file = file,
-                            start = start,
+                            startOffset = start + firstBytes.size.toLong(),
                             end = end,
                             output = output,
                             isCancelled = isCancelled,
@@ -559,7 +517,7 @@ class LocalStreamServer(
         return totalPart.toLongOrNull()
     }
 
-    private fun streamDirectRange(
+    private fun streamRange(
         infoHash: String,
         fileIndex: Int,
         startOffset: Long,
@@ -591,7 +549,10 @@ class LocalStreamServer(
                     if (!activelyDownloading) break
                     val now = System.currentTimeMillis()
                     if (stallStartMs == 0L) stallStartMs = now
-                    if ((now - stallStartMs) >= MAX_STREAM_STALL_MS) break
+                    if ((now - stallStartMs) >= MAX_STREAM_STALL_MS) {
+                        logWarn("Max mid-stream stall exceeded for $infoHash[$fileIndex] at $offset")
+                        break
+                    }
                     continue
                 }
                 stallStartMs = 0L
@@ -603,80 +564,6 @@ class LocalStreamServer(
         } catch (_: Throwable) {
             onAbort()
             false
-        }
-    }
-
-    private fun streamFileRange(
-        infoHash: String,
-        fileIndex: Int,
-        file: File,
-        start: Long,
-        end: Long,
-        output: BufferedOutputStream,
-        isCancelled: () -> Boolean,
-        onAbort: () -> Unit,
-    ): Boolean {
-        val buffer = ByteArray(STREAM_CHUNK_BYTES)
-        var offset = start
-        var raf: RandomAccessFile? = null
-        var stallStartMs = 0L
-
-        try {
-            while (offset <= end && !isCancelled()) {
-                val chunkLen = min(STREAM_CHUNK_BYTES.toLong(), end - offset + 1L).toInt()
-                val available = runBlocking {
-                    downloadTaskManager.ensureRangeAvailable(
-                        taskId = infoHash,
-                        fileIndex = fileIndex,
-                        startByte = offset,
-                        length = chunkLen,
-                        isCancelled = isCancelled,
-                        timeoutMs = CHUNK_WAIT_SLICE_MS,
-                    )
-                }
-                if (!available) {
-                    if (isCancelled()) break
-                    val activelyDownloading = runBlocking {
-                        downloadTaskManager.isTaskActivelyDownloading(infoHash)
-                    }
-                    if (!activelyDownloading) break
-                    val now = System.currentTimeMillis()
-                    if (stallStartMs == 0L) stallStartMs = now
-                    if ((now - stallStartMs) >= MAX_STREAM_STALL_MS) {
-                        logWarn("Max mid-stream stall exceeded for $infoHash[$fileIndex] at $offset")
-                        break
-                    }
-                    continue
-                }
-                stallStartMs = 0L
-
-                val opened = raf ?: RandomAccessFile(file, "r").also { raf = it }
-                opened.seek(offset)
-                val read = opened.read(buffer, 0, chunkLen)
-                if (read <= 0) {
-                    val now = System.currentTimeMillis()
-                    if (stallStartMs == 0L) stallStartMs = now
-                    if (!file.exists() || (now - stallStartMs) >= MAX_STREAM_STALL_MS) break
-                    Thread.sleep(25L)
-                    continue
-                }
-
-                output.write(buffer, 0, read)
-                offset += read.toLong()
-            }
-            output.flush()
-            return offset > end
-        } catch (_: EOFException) {
-            onAbort()
-            return false
-        } catch (_: IOException) {
-            onAbort()
-            return false
-        } catch (_: Throwable) {
-            onAbort()
-            return false
-        } finally {
-            closeQuietly(raf)
         }
     }
 

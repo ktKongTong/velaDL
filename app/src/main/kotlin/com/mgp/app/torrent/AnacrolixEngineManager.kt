@@ -5,17 +5,22 @@ import android.os.StatFs
 import android.util.Log
 import com.mgp.app.data.remote.buildMagnetUri
 import com.mgp.app.domain.model.AppSettings
-import com.mgp.app.domain.model.DownloadProviderType
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.Ipv6Mode
-import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.isVideoFileName
 import com.mgp.app.domain.repository.SettingsRepository
-import com.mgp.app.download.DownloadProvider
 import com.mgp.app.download.DownloadTaskManager
+import com.mgp.app.engine.BuiltinEngineDescriptors
+import com.mgp.app.engine.DownloadEngine
+import com.mgp.app.engine.EngineDescriptor
+import com.mgp.app.engine.EngineDiagnostics
+import com.mgp.app.engine.EngineNetworkConfig
+import com.mgp.app.engine.RangeReadable
+import com.mgp.app.engine.TaskPrioritySchedulable
+import com.mgp.app.engine.TorrentCapability
 import com.mgp.gotorrent.gotorrent.Gotorrent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,15 +81,15 @@ private data class GoTaskStatusDto(
 )
 
 /**
- * Go-backed [DownloadProvider] powered by `github.com/anacrolix/torrent` via `gomobile`.
+ * Go-backed [DownloadEngine] powered by `github.com/anacrolix/torrent` via `gomobile`.
  * Provides responsive sub-piece streaming [readRange] with immediate seek cancellation.
  */
 class AnacrolixEngineManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository? = null,
-) : DownloadProvider {
+) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, TorrentCapability {
 
-    override val providerType = DownloadProviderType.TORRENT
+    override val descriptor: EngineDescriptor = BuiltinEngineDescriptors.anacrolix
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -92,12 +97,11 @@ class AnacrolixEngineManager(
     }
 
     private val _isRunning = MutableStateFlow(false)
-    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+    override val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     private val pausedSet = ConcurrentHashMap.newKeySet<String>()
     private val errorMap = ConcurrentHashMap<String, String>()
     private val taskCloudMirrorMap = ConcurrentHashMap<String, String>()
-    private val taskMagnetUriMap = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var dhtEnabledConfig: Boolean = true
@@ -137,19 +141,19 @@ class AnacrolixEngineManager(
     override fun canHandle(uri: String): Boolean =
         uri.trim().startsWith("magnet:", ignoreCase = true)
 
-    fun updateStorageMode(mode: DownloadStorageMode) {
+    override fun updateStorageMode(mode: DownloadStorageMode) {
         storageModeConfig = mode
     }
 
     fun resolveDownloadDirectory(): File =
         DownloadTaskManager.resolveAndroidDownloadDirectory(context, storageModeConfig)
 
-    fun availableFreeSpaceBytes(): Long = runCatching {
+    override fun availableFreeSpaceBytes(): Long = runCatching {
         StatFs(resolveDownloadDirectory().absolutePath).availableBytes
     }.getOrDefault(0L)
 
     @Synchronized
-    fun start() {
+    override fun start() {
         if (_isRunning.value && runCatching { Gotorrent.isRunning() }.getOrDefault(false)) {
             return
         }
@@ -179,7 +183,7 @@ class AnacrolixEngineManager(
     }
 
     @Synchronized
-    fun stop() {
+    override fun stop() {
         if (!_isRunning.value) return
         try {
             Gotorrent.stop()
@@ -193,39 +197,22 @@ class AnacrolixEngineManager(
         if (configLoadedFromRepo) return
         val current = runCatching { repo.settings.first() }.getOrNull() ?: return
         storageModeConfig = current.storageMode
-        updateNetworkConfig(
-            dhtEnabled = current.dhtEnabled,
-            dhtBootstrapNodes = current.dhtBootstrapNodes,
-            extraTrackers = current.effectiveTrackers,
-            maxConnections = current.maxConnections,
-            downloadLimitKbps = current.downloadLimitKbps,
-            uploadLimitKbps = current.uploadLimitKbps,
-            preferTcpSpeed = current.preferTcpSpeed,
-            enableUtp = current.enableUtp,
-            forceEncryption = current.forceEncryption,
-            ipv6Mode = current.ipv6Mode,
-            streamingStrategy = current.streamingStrategy,
-            webSeedEnabled = current.webSeedEnabled,
-            cloudSeedBaseUrl = current.cloudSeedBaseUrl,
-        )
+        applyConfig(EngineNetworkConfig.fromSettings(current))
     }
 
     @Synchronized
-    fun updateNetworkConfig(
-        dhtEnabled: Boolean,
-        dhtBootstrapNodes: String,
-        extraTrackers: List<String>,
-        maxConnections: Int = maxConnectionsConfig,
-        downloadLimitKbps: Int = downloadLimitKbpsConfig,
-        uploadLimitKbps: Int = uploadLimitKbpsConfig,
-        @Suppress("UNUSED_PARAMETER") preferTcpSpeed: Boolean = true,
-        enableUtp: Boolean = enableUtpConfig,
-        forceEncryption: Boolean = forceEncryptionConfig,
-        ipv6Mode: Ipv6Mode = ipv6ModeConfig,
-        @Suppress("UNUSED_PARAMETER") streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
-        webSeedEnabled: Boolean = webSeedEnabledConfig,
-        cloudSeedBaseUrl: String = cloudSeedBaseUrlConfig,
-    ) {
+    override fun applyConfig(config: EngineNetworkConfig) {
+        val dhtEnabled = config.dhtEnabled
+        val dhtBootstrapNodes = config.dhtBootstrapNodes
+        val extraTrackers = config.extraTrackers
+        val maxConnections = config.maxConnections
+        val downloadLimitKbps = config.downloadLimitKbps
+        val uploadLimitKbps = config.uploadLimitKbps
+        val enableUtp = config.enableUtp
+        val forceEncryption = config.forceEncryption
+        val ipv6Mode = config.ipv6Mode
+        val webSeedEnabled = config.webSeedEnabled
+        val cloudSeedBaseUrl = config.cloudSeedBaseUrl
         val needRestart = _isRunning.value && (
             dhtEnabledConfig != dhtEnabled ||
                 enableUtpConfig != enableUtp ||
@@ -262,7 +249,7 @@ class AnacrolixEngineManager(
         }
     }
 
-    fun updateTaskCloudMirror(taskId: String, mirrorUrl: String?) {
+    override fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {
         val hash = taskId.lowercase()
         val normalized = WebSeedHelper.normalizeHttpUrl(mirrorUrl)
         if (normalized != null) {
@@ -276,29 +263,31 @@ class AnacrolixEngineManager(
         }
     }
 
-    fun dhtStatusSummary(): Pair<Boolean, Long> =
+    private fun dhtStatusSummary(): Pair<Boolean, Long> =
         if (_isRunning.value) {
             true to runCatching { Gotorrent.dhtNodeCount() }.getOrDefault(0L)
         } else {
             false to 0L
         }
 
-    fun networkDiagnosticsSummary(): EngineNetworkDiagnostics {
+    override fun diagnostics(): EngineDiagnostics {
         val (dhtRunning, dhtNodes) = dhtStatusSummary()
-        return EngineNetworkDiagnostics(
+        return EngineDiagnostics(
+            engineId = descriptor.id.value,
+            isRunning = _isRunning.value,
             dhtRunning = dhtRunning,
             dhtNodes = dhtNodes,
             ipv6Mode = ipv6ModeConfig,
             detectedGlobalIpv6 = null,
             ipv6ProbeReason = "anacrolix/torrent",
-            listenInterfaces = "0.0.0.0:${cachedListenPort}",
+            listenInterfaces = "0.0.0.0:$cachedListenPort",
             boundEndpoints = emptyList(),
         )
     }
 
-    suspend fun fetchMagnetMetadata(
+    override suspend fun fetchMagnetMetadata(
         magnetUri: String,
-        timeoutMs: Long = 35_000L,
+        timeoutMs: Long,
     ): Result<ParsedTorrentMetadata> = withContext(Dispatchers.IO) {
         runCatching {
             ensureNetworkConfigSynced()
@@ -316,7 +305,7 @@ class AnacrolixEngineManager(
         }
     }
 
-    suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
+    override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val rawJson = Gotorrent.parseTorrentBytes(bytes)
@@ -330,16 +319,17 @@ class AnacrolixEngineManager(
             }
         }
 
-    override suspend fun startOrResume(task: DownloadTask, sequential: Boolean) =
+    override suspend fun startOrResume(
+        task: DownloadTask,
+        sequential: Boolean,
+        requestHeaders: Map<String, String>,
+    ) =
         withContext(Dispatchers.IO) {
             ensureNetworkConfigSynced()
             start()
             val hash = task.infoHash.lowercase()
             pausedSet.remove(hash)
             errorMap.remove(hash)
-            if (task.magnetUri.isNotBlank()) {
-                taskMagnetUriMap[hash] = task.magnetUri
-            }
             WebSeedHelper.normalizeHttpUrl(task.cloudMirrorUrl)?.let {
                 taskCloudMirrorMap[hash] = it
             }
@@ -394,7 +384,6 @@ class AnacrolixEngineManager(
             pausedSet.remove(hash)
             errorMap.remove(hash)
             taskCloudMirrorMap.remove(hash)
-            taskMagnetUriMap.remove(hash)
             try {
                 Gotorrent.remove(hash, deleteLocalFiles)
             } catch (_: Throwable) {
@@ -509,17 +498,6 @@ class AnacrolixEngineManager(
             ?: 0L
     }
 
-    override fun isFilePlayable(task: DownloadTask, fileIndex: Int): Boolean {
-        val hash = task.infoHash.lowercase()
-        if (!_isRunning.value) {
-            if (task.status != TaskStatus.COMPLETED) return false
-            val f = resolveMediaFile(task, fileIndex) ?: return false
-            val expected = getFileSize(task, fileIndex)
-            return f.exists() && expected > 0L && f.length() >= expected
-        }
-        return runCatching { Gotorrent.isFilePlayable(hash, fileIndex.toLong()) }.getOrDefault(false)
-    }
-
     override fun isRangeLocallyReady(
         task: DownloadTask,
         fileIndex: Int,
@@ -536,8 +514,6 @@ class AnacrolixEngineManager(
             )
         }.getOrDefault(false)
     }
-
-    override fun supportsDirectRangeRead(): Boolean = true
 
     override fun readRange(
         task: DownloadTask,
@@ -572,16 +548,7 @@ class AnacrolixEngineManager(
         return null
     }
 
-    override fun ensureRangeAvailable(
-        task: DownloadTask,
-        fileIndex: Int,
-        startByte: Long,
-        length: Int,
-        isCancelled: () -> Boolean,
-        timeoutMs: Long,
-    ): Boolean = readRange(task, fileIndex, startByte, length, isCancelled, timeoutMs) != null
-
-    override fun boostFileForPlayback(task: DownloadTask, fileIndex: Int) {
+    override fun prepareFile(task: DownloadTask, fileIndex: Int) {
         if (!_isRunning.value) {
             start()
         }
@@ -591,10 +558,10 @@ class AnacrolixEngineManager(
         }
     }
 
-    override fun setPlaybackPriorityTask(taskId: String?, yieldBackground: Boolean) {
+    override fun setPriorityTask(taskId: String?, throttleBackground: Boolean) {
         if (!_isRunning.value) return
         try {
-            Gotorrent.setPlaybackPriority(taskId?.trim()?.lowercase().orEmpty(), yieldBackground)
+            Gotorrent.setPlaybackPriority(taskId?.trim()?.lowercase().orEmpty(), throttleBackground)
         } catch (_: Throwable) {
         }
     }

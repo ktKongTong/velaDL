@@ -160,7 +160,10 @@ import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
-import com.mgp.app.data.remote.TorrentFileClient
+import com.mgp.app.domain.resolver.DownloadInput
+import com.mgp.app.domain.resolver.ResolverContext
+import com.mgp.app.engine.DownloadSpec
+import com.mgp.app.resolver.DownloadLinkResolverPipeline
 import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
@@ -180,7 +183,6 @@ import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.service.TorrentForegroundService
-import com.mgp.app.torrent.TorrentEngineRouter
 import com.mgp.app.ui.screens.search.DetailStatPill
 import com.mgp.app.ui.screens.search.PluginDetailSheetContent
 import com.mgp.app.ui.screens.search.PluginDetailUiState
@@ -263,9 +265,8 @@ class SearchViewModel(
     private val searchRepository: SearchRepository,
     private val settingsRepository: SettingsRepository,
     private val taskRepository: TaskRepository,
-    private val torrentEngineManager: TorrentEngineRouter,
     private val downloadTaskManager: DownloadTaskManager,
-    private val torrentFileClient: TorrentFileClient,
+    private val linkResolverPipeline: DownloadLinkResolverPipeline,
     private val mediaEnricher: SearchMediaEnricher,
     val pluginRegistry: PluginRegistry,
     private val pluginRuntime: QuickJsPluginRuntime,
@@ -786,13 +787,18 @@ class SearchViewModel(
                 val torrentUrl = result.torrentUrl
                 if (result.magnetUri.isBlank() && !torrentUrl.isNullOrBlank()) {
                     showToast("正在下载种子文件...", showViewTasksAction = false, autoDismissMs = 5_000L)
-                    val downloadResult = runCatching {
-                        val bytes = torrentFileClient.downloadTorrentBytes(torrentUrl)
-                        torrentEngineManager.parseTorrentBytes(bytes).getOrThrow()
-                    }
-                    downloadResult.onSuccess { meta ->
-                        val chosen = meta.files.filter { it.selected }.map { it.index }
-                        val res = downloadTaskManager.enqueueTorrentMetadata(meta, chosen, sequential)
+                    val specResult = linkResolverPipeline.resolveToSpec(
+                        input = DownloadInput.Url(
+                            raw = torrentUrl,
+                            sourcePluginId = result.sourceId,
+                            titleHint = result.title,
+                            totalBytesHint = result.sizeBytes,
+                        ),
+                        sequential = sequential,
+                        context = ResolverContext(),
+                    )
+                    specResult.onSuccess { spec ->
+                        val res = downloadTaskManager.enqueue(spec).getOrThrow()
                         addedIdsFlow.update { it + result.id }
                         showToast(
                             message = if (res.alreadyExisted) {
@@ -808,11 +814,13 @@ class SearchViewModel(
                     }
                     return@launch
                 }
-                downloadTaskManager.enqueueMagnet(
-                    magnetUri = result.magnetUri,
-                    titleHint = result.title,
-                    totalBytesHint = result.sizeBytes,
-                    sequential = sequential,
+                downloadTaskManager.enqueue(
+                    DownloadSpec.Magnet(
+                        uri = result.magnetUri,
+                        titleHint = result.title,
+                        totalBytesHint = result.sizeBytes,
+                        sequential = sequential,
+                    ),
                 ).onSuccess { res ->
                     addedIdsFlow.update { it + result.id }
                     showToast(

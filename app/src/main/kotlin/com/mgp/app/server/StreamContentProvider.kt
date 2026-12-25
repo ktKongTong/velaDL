@@ -13,13 +13,11 @@ import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
-import android.util.Log
 import com.mgp.app.domain.model.guessVideoMimeType
 import com.mgp.app.download.DownloadTaskManager
 import kotlinx.coroutines.runBlocking
 import org.koin.core.context.GlobalContext
 import java.io.FileNotFoundException
-import java.io.RandomAccessFile
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,8 +80,6 @@ class StreamContentProvider : ContentProvider() {
             throw SecurityException("Invalid stream token")
         }
         val taskManager = koin.get<DownloadTaskManager>()
-        val file = runBlocking { taskManager.resolveMediaFile(parsed.infoHash, parsed.fileIndex) }
-            ?: throw FileNotFoundException("Media file not ready")
         val totalLength = runBlocking { taskManager.getFileSize(parsed.infoHash, parsed.fileIndex) }
         if (totalLength <= 0L) {
             throw FileNotFoundException("Invalid media size")
@@ -95,7 +91,6 @@ class StreamContentProvider : ContentProvider() {
 
         val workerThread = HandlerThread("mgp-pfd-${fdSeq.incrementAndGet()}").apply { start() }
         val released = AtomicBoolean(false)
-        var raf: RandomAccessFile? = null
 
         val callback = object : ProxyFileDescriptorCallback() {
             override fun onGetSize(): Long = totalLength
@@ -111,28 +106,8 @@ class StreamContentProvider : ContentProvider() {
                     return 0
                 }
                 val toRead = min(size.toLong(), totalLength - offset).toInt()
-                val useDirectRead = runBlocking { taskManager.supportsDirectRangeRead(parsed.infoHash) }
-                if (useDirectRead) {
-                    val bytes = runBlocking {
-                        taskManager.readRange(
-                            taskId = parsed.infoHash,
-                            fileIndex = parsed.fileIndex,
-                            startByte = offset,
-                            length = toRead,
-                            isCancelled = { released.get() },
-                            timeoutMs = READ_TIMEOUT_MS,
-                        )
-                    }
-                    if (bytes == null || bytes.isEmpty()) {
-                        val code = if (released.get()) OsConstants.ECANCELED else OsConstants.EIO
-                        throw ErrnoException("onRead", code)
-                    }
-                    val copyLen = min(toRead, bytes.size)
-                    System.arraycopy(bytes, 0, data, 0, copyLen)
-                    return copyLen
-                }
-                val ready = runBlocking {
-                    taskManager.ensureRangeAvailable(
+                val bytes = runBlocking {
+                    taskManager.readRange(
                         taskId = parsed.infoHash,
                         fileIndex = parsed.fileIndex,
                         startByte = offset,
@@ -141,36 +116,18 @@ class StreamContentProvider : ContentProvider() {
                         timeoutMs = READ_TIMEOUT_MS,
                     )
                 }
-                if (!ready) {
+                if (bytes == null || bytes.isEmpty()) {
                     val code = if (released.get()) OsConstants.ECANCELED else OsConstants.EIO
                     throw ErrnoException("onRead", code)
                 }
-
-                return try {
-                    val opened = raf ?: RandomAccessFile(file, "r").also { raf = it }
-                    opened.seek(offset)
-                    var totalRead = 0
-                    while (totalRead < toRead && !released.get()) {
-                        val n = opened.read(data, totalRead, toRead - totalRead)
-                        if (n <= 0) break
-                        totalRead += n
-                    }
-                    totalRead
-                } catch (t: Throwable) {
-                    Log.w(TAG, "onRead failed at offset=$offset", t)
-                    throw ErrnoException("onRead", OsConstants.EIO, t)
-                }
+                val copyLen = min(toRead, bytes.size)
+                System.arraycopy(bytes, 0, data, 0, copyLen)
+                return copyLen
             }
 
             override fun onRelease() {
                 released.set(true)
-                try {
-                    raf?.close()
-                } catch (_: Throwable) {
-                } finally {
-                    raf = null
-                    workerThread.quitSafely()
-                }
+                workerThread.quitSafely()
             }
         }
 
