@@ -1,4 +1,4 @@
-import { subtitleText } from "@mgp/plugin-shared/item";
+import { seedersFooterItem, subtitleText } from "@mgp/plugin-shared/item";
 import { buildMagnetUri } from "@mgp/plugin-shared/magnet";
 import { parseReleaseTitle } from "@mgp/plugin-shared/release-title";
 import { formatBytes } from "@mgp/plugin-shared/size";
@@ -88,11 +88,7 @@ export function buildKnabenItem(
   const footer: PluginMetaItem[] = [];
   const sizeLabel = formatBytes(sizeBytes);
   if (sizeLabel) footer.push({ label: sizeLabel, tone: "muted" });
-  footer.push({
-    icon: "arrow_upward",
-    label: String(seeders),
-    tone: seeders >= 20 ? "primary" : "muted",
-  });
+  footer.push(seedersFooterItem(seeders));
 
   return {
     id: id,

@@ -12,6 +12,7 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -30,7 +31,7 @@ abstract class BuildPluginTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val workspaceFiles: ConfigurableFileCollection
 
-    @get:Input
+    @get:Internal
     abstract val pluginDirPath: Property<String>
 
     @get:OutputDirectory
@@ -64,9 +65,6 @@ abstract class CollectBuiltinPluginsTask : DefaultTask() {
     @get:Input
     abstract val pluginIds: ListProperty<String>
 
-    @get:Input
-    abstract val pluginsDirPath: Property<String>
-
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -75,11 +73,13 @@ abstract class CollectBuiltinPluginsTask : DefaultTask() {
 
     @TaskAction
     fun collectPlugins() {
-        val pluginsRoot = File(pluginsDirPath.get())
+        val ids = pluginIds.get()
+        val distDirsById = pluginOutputs.files.associateBy { it.parentFile.name }
         fileSystemOperations.sync {
             into(outputDir.get().asFile)
-            pluginIds.get().forEach { id ->
-                val distDir = File(pluginsRoot, "$id/dist")
+            ids.forEach { id ->
+                val distDir = distDirsById[id]
+                    ?: error("Built plugin '$id' output missing from pluginOutputs")
                 if (!distDir.isDirectory) {
                     error("Built plugin '$id' not found at ${distDir.absolutePath}")
                 }
@@ -98,9 +98,8 @@ private fun pluginTaskSuffix(id: String): String =
 
 private fun isBuiltinPlugin(pluginDir: File): Boolean {
     val packageFile = File(pluginDir, "package.json")
-    val root = runCatching {
-        JsonSlurper().parseText(packageFile.readText(Charsets.UTF_8)) as? Map<*, *>
-    }.getOrNull() ?: return true
+    val root = JsonSlurper().parseText(packageFile.readText(Charsets.UTF_8)) as? Map<*, *>
+        ?: error("Invalid JSON object in ${packageFile.absolutePath}")
     val mgp = root["mgp"] as? Map<*, *> ?: return true
     return mgp["builtin"] != false
 }
@@ -177,9 +176,7 @@ fun Project.registerMgpPluginTasks(): TaskProvider<CollectBuiltinPluginsTask> {
     return tasks.register<CollectBuiltinPluginsTask>("buildBuiltinPlugins") {
         group = "build"
         description = "Collects built-in plugin outputs into Android assets."
-        dependsOn(builtinPluginBuildTasks.map { it.second })
         pluginIds.set(builtinPluginBuildTasks.map { it.first })
-        pluginsDirPath.set(pluginsRootDir.asFile.absolutePath)
         pluginOutputs.from(builtinPluginBuildTasks.map { (_, task) -> task.flatMap { it.distDir } })
         outputDir.set(layout.buildDirectory.dir("generated/builtin-plugins"))
     }

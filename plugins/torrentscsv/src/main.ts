@@ -1,4 +1,4 @@
-import { resolveEndpointUrl } from "@mgp/plugin-shared/http";
+import { fetchText, resolveEndpointUrl } from "@mgp/plugin-shared/http";
 import { buildMagnetUri } from "@mgp/plugin-shared/magnet";
 import type { PluginSearchItem, PluginSearchPage, PluginSearchRequest } from "@mgp/plugin-shared/types";
 import { buildTorrentsCsvItem, type TorrentsCsvRowRaw } from "./item.ts";
@@ -23,9 +23,9 @@ export async function search(req: PluginSearchRequest): Promise<PluginSearchPage
   const encoded = encodeURIComponent(query);
   const sep = base.indexOf("?") >= 0 ? "&" : "?";
   const afterPart = req.cursor ? "&after=" + encodeURIComponent(String(req.cursor)) : "";
-  const res = await fetch(base + sep + "q=" + encoded + "&size=" + PAGE_SIZE + afterPart);
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const root = JSON.parse(await res.text()) as TorrentsCsvResponse;
+  const root = JSON.parse(
+    await fetchText(base + sep + "q=" + encoded + "&size=" + PAGE_SIZE + afterPart),
+  ) as TorrentsCsvResponse;
   const torrents = Array.isArray(root.torrents) ? root.torrents : [];
 
   const items: PluginSearchItem[] = [];

@@ -1,4 +1,4 @@
-import { resolveEndpointUrl } from "@mgp/plugin-shared/http";
+import { fetchText, resolveEndpointUrl } from "@mgp/plugin-shared/http";
 import { extractInfoHash } from "@mgp/plugin-shared/magnet";
 import type { PluginSearchItem, PluginSearchPage, PluginSearchRequest } from "@mgp/plugin-shared/types";
 import { buildKnabenItem, type KnabenHitRaw } from "./item.ts";
@@ -21,13 +21,11 @@ export async function search(req: PluginSearchRequest): Promise<PluginSearchPage
     hide_unsafe: false,
     hide_xxx: false,
   });
-  const res = await fetch(baseUrl, {
+  const root = JSON.parse(await fetchText(baseUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: payload,
-  });
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const root = JSON.parse(await res.text()) as KnabenSearchResponse;
+  })) as KnabenSearchResponse;
   const hits = Array.isArray(root.hits) ? root.hits : [];
   const totalObj = root.total && typeof root.total === "object" ? root.total : null;
   const totalValue = totalObj && typeof totalObj.value === "number"

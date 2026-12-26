@@ -10,7 +10,6 @@
   "dependencies": {
     "@mgp/plugin-shared": "workspace:*",
     "bytes": "3.1.2",
-    "dayjs": "1.11.23",
     "magnet-uri": "7.0.10"
   },
   "devDependencies": {

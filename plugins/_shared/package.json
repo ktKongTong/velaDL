@@ -8,6 +8,7 @@
     "./format": "./format.ts",
     "./http": "./http.ts",
     "./item": "./item.ts",
+    "./lang": "./lang.ts",
     "./magnet": "./magnet.ts",
     "./release-title": "./release-title.ts",
     "./rss": "./rss.ts",

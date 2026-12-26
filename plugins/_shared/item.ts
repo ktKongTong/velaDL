@@ -1,4 +1,4 @@
-import { formatLangLabels } from "./format.ts";
+import { formatLangLabels } from "./lang.ts";
 import type { ParsedReleaseTitle, PluginMetaItem, PluginUiAction } from "./types.ts";
 
 interface EnqueueEntry {
