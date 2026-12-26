@@ -27,6 +27,8 @@ import com.mgp.app.engine.resolveAndroidDownloadDirectory
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineDiagnostics
 import com.mgp.app.engine.EngineNetworkConfig
+import com.mgp.app.engine.TaskStorageLayout
+import com.mgp.app.engine.WebSeedHelper
 import com.mgp.app.engine.RangeReadable
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
@@ -77,7 +79,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -458,91 +459,6 @@ internal class SubpieceBlockTracker {
             }
             return out
         }
-    }
-}
-
-internal object WebSeedHelper {
-    private val WS_PARAM_REGEX = Regex("(?:^|[?&])(?:ws|as)=([^&]+)", RegexOption.IGNORE_CASE)
-
-    fun normalizeHttpUrl(raw: String?): String? {
-        val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val lower = clean.lowercase()
-        return if (lower.startsWith("https://") || lower.startsWith("http://")) clean else null
-    }
-
-    fun extractWebSeedsFromMagnet(magnetUri: String): List<String> {
-        if (magnetUri.isBlank()) return emptyList()
-        val seen = LinkedHashSet<String>()
-        for (match in WS_PARAM_REGEX.findAll(magnetUri)) {
-            val decoded = runCatching {
-                URLDecoder.decode(match.groupValues[1], StandardCharsets.UTF_8.name())
-            }.getOrNull()
-            val normalized = normalizeHttpUrl(decoded) ?: continue
-            seen += normalized
-        }
-        return seen.toList()
-    }
-
-    fun buildCandidateWebSeeds(
-        magnetUri: String,
-        taskCloudMirrorUrl: String?,
-        globalCloudBaseUrl: String,
-        webSeedEnabled: Boolean,
-    ): List<String> {
-        val result = LinkedHashSet<String>()
-        normalizeHttpUrl(taskCloudMirrorUrl)?.let { result += it }
-        if (webSeedEnabled) {
-            result.addAll(extractWebSeedsFromMagnet(magnetUri))
-            normalizeHttpUrl(globalCloudBaseUrl)?.let { base ->
-                result += if (base.endsWith("/")) base else "$base/"
-            }
-        }
-        return result.toList()
-    }
-
-    fun resolveDirectMirrorUrls(
-        magnetUri: String,
-        taskCloudMirrorUrl: String?,
-        globalCloudBaseUrl: String,
-        webSeedEnabled: Boolean,
-        filePath: String?,
-    ): List<String> {
-        val candidates = LinkedHashSet<String>()
-        val encodedRelPath = filePath
-            ?.split('/')
-            ?.filter { it.isNotBlank() }
-            ?.joinToString("/") { seg ->
-                URLEncoder.encode(seg, StandardCharsets.UTF_8.name()).replace("+", "%20")
-            }
-
-        normalizeHttpUrl(taskCloudMirrorUrl)?.let { explicit ->
-            if (explicit.endsWith("/")) {
-                if (!encodedRelPath.isNullOrBlank()) {
-                    candidates += "$explicit$encodedRelPath"
-                }
-            } else {
-                candidates += explicit
-            }
-        }
-
-        if (webSeedEnabled) {
-            normalizeHttpUrl(globalCloudBaseUrl)?.let { globalBase ->
-                val baseWithSlash = if (globalBase.endsWith("/")) globalBase else "$globalBase/"
-                if (!encodedRelPath.isNullOrBlank()) {
-                    candidates += "$baseWithSlash$encodedRelPath"
-                }
-            }
-            for (ws in extractWebSeedsFromMagnet(magnetUri)) {
-                if (ws.endsWith("/")) {
-                    if (!encodedRelPath.isNullOrBlank()) {
-                        candidates += "$ws$encodedRelPath"
-                    }
-                } else {
-                    candidates += ws
-                }
-            }
-        }
-        return candidates.toList()
     }
 }
 
@@ -941,7 +857,7 @@ class TorrentEngineManager(
         val existing = Regex("(?:^|[?&])tr=([^&]+)", RegexOption.IGNORE_CASE)
             .findAll(trimmed)
             .mapNotNull { match ->
-                runCatching { URLDecoder.decode(match.groupValues[1], StandardCharsets.UTF_8.name()) }.getOrNull()
+                runCatching { URLDecoder.decode(match.groupValues[1], Charsets.UTF_8.name()) }.getOrNull()
             }
             .map { it.trim().lowercase() }
             .toMutableSet()
@@ -951,7 +867,7 @@ class TorrentEngineManager(
             val clean = raw.trim()
             if (clean.isEmpty()) continue
             if (existing.add(clean.lowercase())) {
-                additions += "tr=${URLEncoder.encode(clean, StandardCharsets.UTF_8.name())}"
+                additions += "tr=${URLEncoder.encode(clean, Charsets.UTF_8.name())}"
             }
             if (additions.size >= MAX_INJECTED_TRACKERS) break
         }
@@ -1318,7 +1234,7 @@ class TorrentEngineManager(
             ?.takeIf { it in LISTEN_PORT_MIN..LISTEN_PORT_MAX }
         val resolved = persisted ?: Random.nextInt(LISTEN_PORT_MIN, LISTEN_PORT_MAX + 1).also { chosen ->
             try {
-                writeAtomicBytes(portFile, chosen.toString().toByteArray(StandardCharsets.UTF_8))
+                writeAtomicBytes(portFile, chosen.toString().toByteArray(Charsets.UTF_8))
             } catch (_: Throwable) {
             }
         }
@@ -1646,7 +1562,8 @@ class TorrentEngineManager(
             return@withContext
         }
 
-        val saveDir = File(task.savePath).takeIf { it.exists() || it.mkdirs() } ?: resolveDownloadDirectory()
+        val downloadRoot = resolveDownloadDirectory()
+        val saveDir = TaskStorageLayout.workingDir(downloadRoot, hash).apply { mkdirs() }
         val cachedTorrent = File(metadataCacheDir, "$hash.torrent")
         val cachedResume = File(metadataCacheDir, "$hash.resume").takeIf { it.exists() && it.length() > 0L }
         val flags = buildFlags(sequential = sequential)
@@ -1658,12 +1575,21 @@ class TorrentEngineManager(
                 null
             }
             if (ti != null && ti.isValid) {
+                val originalRelPaths = (0 until ti.numFiles()).associateWith { idx ->
+                    ti.files().filePath(idx)
+                }
+                val restored = TaskStorageLayout.restoreCompletedFilesToWorkingDir(
+                    downloadRoot = downloadRoot,
+                    workingDir = saveDir,
+                    files = task.files,
+                    originalRelPathByIndex = originalRelPaths,
+                )
                 val selectedSet = incomingSelection
                     ?: desiredSelectionMap[hash]
                     ?: buildDefaultFileEntries(ti).filter { it.selected }.map { it.index }.toSet()
                 desiredSelectionMap[hash] = selectedSet
                 val priorities = buildPriorityArray(ti, selectedSet)
-                val addedWithResume = if (cachedResume != null) {
+                val addedWithResume = if (cachedResume != null && !restored) {
                     try {
                         sessionManager.download(ti, saveDir, cachedResume, priorities, null, flags)
                         true
@@ -1750,17 +1676,12 @@ class TorrentEngineManager(
         File(metadataCacheDir, "$hash.resume.tmp").delete()
 
         if (deleteLocalFiles) {
-            val saveDir = File(task.savePath)
-            task.files.forEach { entry ->
-                val f = File(saveDir, entry.path)
-                if (f.exists()) f.delete()
-            }
-            if (task.title.isNotBlank()) {
-                val subDir = File(saveDir, task.title)
-                if (subDir.exists() && subDir.isDirectory) {
-                    subDir.deleteRecursively()
-                }
-            }
+            TaskStorageLayout.deleteTaskFiles(
+                downloadRoot = resolveDownloadDirectory(),
+                infoHash = hash,
+                recordedSavePath = task.savePath,
+                files = task.files,
+            )
         }
     }
 
@@ -1872,17 +1793,39 @@ class TorrentEngineManager(
                 else -> TaskStatus.WAITING
             }
 
+            val resolvedTitle = ti?.name()?.takeIf { it.isNotBlank() } ?: task.title
+            var finalSavePath = handle.savePath().ifBlank { task.savePath }
+            var finalFiles = updatedFiles
+            if (mappedStatus == TaskStatus.COMPLETED) {
+                val downloadRoot = resolveDownloadDirectory()
+                val currentSaveDir = File(finalSavePath)
+                if (TaskStorageLayout.isWorkingDir(downloadRoot, currentSaveDir)) {
+                    sessionManager.remove(handle, SessionHandle.DELETE_PARTFILE)
+                    File(metadataCacheDir, "$hash.resume").delete()
+                    File(metadataCacheDir, "$hash.resume.tmp").delete()
+                    val finalized = TaskStorageLayout.finalizeCompletedTask(
+                        downloadRoot = downloadRoot,
+                        workingDir = currentSaveDir,
+                        taskTitle = resolvedTitle,
+                        files = updatedFiles,
+                    )
+                    finalSavePath = finalized.finalSaveDir.absolutePath
+                    finalFiles = finalized.updatedFiles
+                }
+            }
+
             task.copy(
-                title = ti?.name()?.takeIf { it.isNotBlank() } ?: task.title,
+                title = resolvedTitle,
+                savePath = finalSavePath,
                 totalBytes = totalWanted,
                 downloadedBytes = totalWantedDone,
-                downloadSpeedBytes = if (mappedStatus == TaskStatus.PAUSED) 0L else st.downloadPayloadRate().toLong(),
+                downloadSpeedBytes = if (mappedStatus == TaskStatus.PAUSED || mappedStatus == TaskStatus.COMPLETED) 0L else st.downloadPayloadRate().toLong(),
                 uploadSpeedBytes = if (mappedStatus == TaskStatus.PAUSED) 0L else st.uploadPayloadRate().toLong(),
                 peers = st.numPeers(),
                 status = mappedStatus,
                 selectedFileIndices = selectedIndices,
                 primaryMediaFile = primaryVideo,
-                files = updatedFiles,
+                files = finalFiles,
                 streamingFileIndex = streamingFileIndex,
                 errorMessage = errorMap[hash],
             )
@@ -1890,21 +1833,29 @@ class TorrentEngineManager(
 
     override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? {
         val hash = task.infoHash.lowercase()
+        val downloadRoot = resolveDownloadDirectory()
         val handle = findHandle(hash)
-        if (handle != null && handle.isValid) {
-            val ti = handle.torrentFile()
-            if (ti != null && fileIndex in 0 until ti.numFiles()) {
-                return File(handle.savePath(), ti.files().filePath(fileIndex))
+        val tiPath = if (handle != null && handle.isValid) {
+            handle.torrentFile()?.takeIf { fileIndex in 0 until it.numFiles() }?.files()?.filePath(fileIndex)
+        } else {
+            val torrentFile = File(metadataCacheDir, "$hash.torrent")
+            if (torrentFile.exists()) {
+                runCatching { TorrentInfo(torrentFile) }.getOrNull()
+                    ?.takeIf { fileIndex in 0 until it.numFiles() }
+                    ?.files()
+                    ?.filePath(fileIndex)
+            } else {
+                null
             }
         }
-        val torrentFile = File(metadataCacheDir, "$hash.torrent")
-        if (torrentFile.exists()) {
-            val ti = runCatching { TorrentInfo(torrentFile) }.getOrNull()
-            if (ti != null && fileIndex in 0 until ti.numFiles()) {
-                return File(task.savePath.ifBlank { resolveDownloadDirectory().absolutePath }, ti.files().filePath(fileIndex))
-            }
-        }
-        return null
+        val taskPath = task.files.firstOrNull { it.index == fileIndex }?.path
+        val candidates = listOfNotNull(tiPath, taskPath).distinct()
+        return TaskStorageLayout.resolveTaskFile(
+            downloadRoot = downloadRoot,
+            infoHash = hash,
+            recordedSavePath = task.savePath,
+            relativePaths = candidates,
+        )
     }
 
     override fun getFileSize(task: DownloadTask, fileIndex: Int): Long {
