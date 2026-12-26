@@ -75,6 +75,7 @@ class DownloadTaskManagerTest {
         val started = mutableListOf<Pair<String, Boolean>>()
         val startedHeaders = mutableMapOf<String, Map<String, String>>()
         val cloudMirrors = mutableListOf<Pair<String, String?>>()
+        val updatedSelections = mutableListOf<Pair<String, List<Int>>>()
         val paused = mutableListOf<String>()
         val removed = mutableListOf<Pair<String, Boolean>>()
         val markedPaused = mutableListOf<String>()
@@ -105,6 +106,10 @@ class DownloadTaskManagerTest {
 
         override fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {
             cloudMirrors += taskId to mirrorUrl
+        }
+
+        override suspend fun updateSelectedFiles(task: DownloadTask, selectedIndices: List<Int>) {
+            updatedSelections += task.infoHash to selectedIndices
         }
 
         override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
@@ -484,7 +489,7 @@ class DownloadTaskManagerTest {
         val libtorrent = FakeProvider(ProtocolFamily.TORRENT, EngineId.LIBTORRENT_VALUE)
         val anacrolix = FakeProvider(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE)
         val http = FakeProvider(ProtocolFamily.HTTP, "fake_http")
-        val registry = EngineRegistry().apply {
+        val registry = EngineRegistry(initialDefaultTorrentEngineId = EngineId.LIBTORRENT_VALUE).apply {
             register(libtorrent)
             register(anacrolix)
             register(http)
@@ -615,5 +620,221 @@ class DownloadTaskManagerTest {
             ).isSuccess,
         )
         assertEquals(mediaSecond, repo.getTask(hashB)?.mediaInfo)
+    }
+
+    @Test
+    fun updateTaskMediaInfo_respectsOverwriteFlag() = runTest {
+        val (manager, repo, _) = createManager()
+        val hash = "9999999999999999999999999999999999999999"
+        val mediaInitial = com.mgp.app.domain.model.MediaInfo(
+            mediaId = "bgm:1",
+            title = "Initial",
+            source = com.mgp.app.domain.model.MediaSource.BANGUMI,
+        )
+        val mediaUpdated = com.mgp.app.domain.model.MediaInfo(
+            mediaId = "tmdb:tv:2",
+            title = "Updated",
+            source = com.mgp.app.domain.model.MediaSource.TMDB,
+        )
+
+        assertTrue(
+            manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$hash&dn=Test.Show")).isSuccess,
+        )
+        assertNull(repo.getTask(hash)?.mediaInfo)
+
+        val persisted = manager.updateTaskMediaInfo(hash, mediaInitial, overwriteExisting = false)
+        assertEquals(mediaInitial, persisted?.mediaInfo)
+        assertEquals(mediaInitial, repo.getTask(hash)?.mediaInfo)
+
+        val kept = manager.updateTaskMediaInfo(hash, mediaUpdated, overwriteExisting = false)
+        assertEquals(mediaInitial, kept?.mediaInfo)
+        assertEquals(mediaInitial, repo.getTask(hash)?.mediaInfo)
+
+        val overwritten = manager.updateTaskMediaInfo(hash, mediaUpdated, overwriteExisting = true)
+        assertEquals(mediaUpdated, overwritten?.mediaInfo)
+        assertEquals(mediaUpdated, repo.getTask(hash)?.mediaInfo)
+    }
+
+    @Test
+    fun updateTaskSelectedFiles_updatesActiveTaskSelectionAndNotifiesEngine() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+        val hash = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        val files = listOf(
+            TorrentFileEntry(0, "ep1.mkv", 1_000L, downloadedBytes = 400L, selected = true, isVideo = true),
+            TorrentFileEntry(1, "ep2.mkv", 2_000L, downloadedBytes = 0L, selected = false, isVideo = true),
+            TorrentFileEntry(2, "extra.txt", 100L, downloadedBytes = 0L, selected = true, isVideo = false),
+        )
+        repo.upsertTask(
+            DownloadTask(
+                infoHash = hash,
+                title = "Show",
+                magnetUri = "magnet:?xt=urn:btih:$hash",
+                savePath = tempFolder.root.absolutePath,
+                totalBytes = 1_100L,
+                downloadedBytes = 400L,
+                downloadSpeedBytes = 50L,
+                uploadSpeedBytes = 10L,
+                peers = 3,
+                status = TaskStatus.DOWNLOADING,
+                selectedFileIndices = listOf(0, 2),
+                primaryMediaFile = "ep1.mkv",
+                files = files,
+            ),
+        )
+
+        val updated = manager.updateTaskSelectedFiles(hash, listOf(1, 0, 1), sequential = false).getOrThrow()
+
+        assertEquals(listOf(0, 1), updated.selectedFileIndices)
+        assertEquals(3_000L, updated.totalBytes)
+        assertEquals(400L, updated.downloadedBytes)
+        assertEquals("ep2.mkv", updated.primaryMediaFile)
+        assertEquals(TaskStatus.DOWNLOADING, updated.status)
+        assertTrue(updated.files[0].selected)
+        assertTrue(updated.files[1].selected)
+        assertFalse(updated.files[2].selected)
+        assertEquals(listOf(hash to listOf(0, 1)), torrent.updatedSelections)
+        assertEquals(listOf(0, 1), repo.getTask(hash)!!.selectedFileIndices)
+    }
+
+    @Test
+    fun updateTaskSelectedFiles_completesTaskWhenOnlyFinishedFilesRemain() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+        manager.updateMaxConcurrentDownloads(1)
+
+        val hash = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+        val queuedHash = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        val files = listOf(
+            TorrentFileEntry(0, "ep1.mkv", 1_000L, downloadedBytes = 1_000L, selected = true, isVideo = true, playable = true),
+            TorrentFileEntry(1, "ep2.mkv", 2_000L, downloadedBytes = 200L, selected = true, isVideo = true),
+        )
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$hash&dn=Active").isSuccess)
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$queuedHash&dn=Queued").isSuccess)
+        assertTrue(queuedHash in manager.queuedTaskIds.value)
+        repo.upsertTask(
+            repo.getTask(hash)!!.copy(
+                totalBytes = 3_000L,
+                downloadedBytes = 1_200L,
+                status = TaskStatus.DOWNLOADING,
+                selectedFileIndices = listOf(0, 1),
+                files = files,
+            ),
+        )
+        torrent.started.clear()
+        torrent.paused.clear()
+
+        val updated = manager.updateTaskSelectedFiles(hash, listOf(0), sequential = false).getOrThrow()
+
+        assertEquals(TaskStatus.COMPLETED, updated.status)
+        assertEquals(1_000L, updated.totalBytes)
+        assertEquals(1_000L, updated.downloadedBytes)
+        assertEquals(0L, updated.downloadSpeedBytes)
+        assertEquals(200L, updated.files[1].downloadedBytes)
+        assertEquals(listOf(hash to listOf(0)), torrent.updatedSelections)
+        assertEquals(listOf(hash), torrent.paused)
+        assertTrue(manager.queuedTaskIds.value.isEmpty())
+        assertEquals(queuedHash, torrent.started.single().first)
+    }
+
+    @Test
+    fun updateTaskSelectedFiles_resumesCompletedTaskWhenNewIncompleteFileAdded() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+        val hash = "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+        val files = listOf(
+            TorrentFileEntry(0, "ep1.mkv", 1_000L, downloadedBytes = 1_000L, selected = true, isVideo = true, playable = true),
+            TorrentFileEntry(1, "ep2.mkv", 2_000L, downloadedBytes = 0L, selected = false, isVideo = true),
+        )
+        repo.upsertTask(
+            DownloadTask(
+                infoHash = hash,
+                title = "Show",
+                magnetUri = "magnet:?xt=urn:btih:$hash",
+                savePath = tempFolder.root.absolutePath,
+                totalBytes = 1_000L,
+                downloadedBytes = 1_000L,
+                downloadSpeedBytes = 0L,
+                uploadSpeedBytes = 0L,
+                peers = 0,
+                status = TaskStatus.COMPLETED,
+                selectedFileIndices = listOf(0),
+                files = files,
+            ),
+        )
+
+        val updated = manager.updateTaskSelectedFiles(hash, listOf(0, 1), sequential = true).getOrThrow()
+
+        assertEquals(TaskStatus.PLAYABLE, updated.status)
+        assertEquals(3_000L, updated.totalBytes)
+        assertEquals(1_000L, updated.downloadedBytes)
+        assertEquals(listOf(hash to listOf(0, 1)), torrent.updatedSelections)
+        assertEquals(listOf(hash to true), torrent.started)
+    }
+
+    @Test
+    fun updateTaskSelectedFiles_keepsPausedStateWithoutResuming() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+        val hash = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+        val files = listOf(
+            TorrentFileEntry(0, "ep1.mkv", 1_000L, downloadedBytes = 500L, selected = true, isVideo = true),
+            TorrentFileEntry(1, "ep2.mkv", 2_000L, downloadedBytes = 0L, selected = false, isVideo = true),
+        )
+        repo.upsertTask(
+            DownloadTask(
+                infoHash = hash,
+                title = "PausedShow",
+                magnetUri = "magnet:?xt=urn:btih:$hash",
+                savePath = tempFolder.root.absolutePath,
+                totalBytes = 1_000L,
+                downloadedBytes = 500L,
+                downloadSpeedBytes = 0L,
+                uploadSpeedBytes = 0L,
+                peers = 0,
+                status = TaskStatus.PAUSED,
+                selectedFileIndices = listOf(0),
+                files = files,
+            ),
+        )
+
+        val updated = manager.updateTaskSelectedFiles(hash, listOf(0, 1), sequential = false).getOrThrow()
+
+        assertEquals(TaskStatus.PAUSED, updated.status)
+        assertEquals(listOf(0, 1), updated.selectedFileIndices)
+        assertEquals(listOf(hash to listOf(0, 1)), torrent.updatedSelections)
+        assertTrue(torrent.started.isEmpty())
+    }
+
+    @Test
+    fun updateTaskSelectedFiles_rejectsEmptyOrInvalidSelection() = runTest {
+        val (manager, repo, providers) = createManager()
+        val (torrent, _) = providers
+        val hash = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+        val files = listOf(
+            TorrentFileEntry(0, "ep1.mkv", 1_000L, selected = true, isVideo = true),
+            TorrentFileEntry(1, "ep2.mkv", 2_000L, selected = false, isVideo = true),
+        )
+        repo.upsertTask(
+            DownloadTask(
+                infoHash = hash,
+                title = "Show",
+                magnetUri = "magnet:?xt=urn:btih:$hash",
+                savePath = tempFolder.root.absolutePath,
+                totalBytes = 1_000L,
+                downloadedBytes = 0L,
+                downloadSpeedBytes = 0L,
+                uploadSpeedBytes = 0L,
+                peers = 0,
+                status = TaskStatus.DOWNLOADING,
+                selectedFileIndices = listOf(0),
+                files = files,
+            ),
+        )
+
+        assertTrue(manager.updateTaskSelectedFiles(hash, emptyList(), sequential = false).isFailure)
+        assertTrue(manager.updateTaskSelectedFiles(hash, listOf(99), sequential = false).isFailure)
+        assertEquals(listOf(0), repo.getTask(hash)!!.selectedFileIndices)
+        assertTrue(torrent.updatedSelections.isEmpty())
     }
 }

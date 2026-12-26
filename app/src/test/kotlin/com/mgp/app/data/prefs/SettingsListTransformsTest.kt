@@ -101,6 +101,7 @@ class SettingsListTransformsTest {
         override suspend fun setMaxConcurrentDownloads(count: Int) = Unit
         override suspend fun setMaxConnections(connections: Int) = Unit
         override suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int) = Unit
+        override suspend fun setCellularDownloadLimitMb(limitMb: Int) = Unit
         override suspend fun setPreferTcpSpeed(enabled: Boolean) = Unit
         override suspend fun setEnableUtp(enabled: Boolean) = Unit
         override suspend fun setForceEncryption(enabled: Boolean) = Unit

@@ -216,6 +216,9 @@ class SettingsRepositoryImpl(
     override suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int) =
         dataStore.setSpeedLimits(downloadKbps, uploadKbps)
 
+    override suspend fun setCellularDownloadLimitMb(limitMb: Int) =
+        dataStore.setCellularDownloadLimitMb(limitMb)
+
     override suspend fun setPreferTcpSpeed(enabled: Boolean) =
         dataStore.setPreferTcpSpeed(enabled)
 
@@ -272,4 +275,13 @@ class SettingsRepositoryImpl(
 
     override suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) =
         dataStore.updateCustomTrackers(transform)
+
+    override suspend fun setAutoCheckUpdate(enabled: Boolean) =
+        dataStore.setAutoCheckUpdate(enabled)
+
+    override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) =
+        dataStore.saveUpdateCheckCache(checkedAtMs, etag, cachedReleaseJson)
+
+    override suspend fun setIgnoredUpdateTag(tag: String) =
+        dataStore.setIgnoredUpdateTag(tag)
 }

@@ -41,6 +41,7 @@ class SettingsDataStore(
         val maxConnections = intPreferencesKey("max_connections")
         val downloadLimitKbps = intPreferencesKey("download_limit_kbps")
         val uploadLimitKbps = intPreferencesKey("upload_limit_kbps")
+        val cellularDownloadLimitMb = intPreferencesKey("cellular_download_limit_mb")
         val preferTcpSpeed = booleanPreferencesKey("prefer_tcp_speed")
         val enableUtp = booleanPreferencesKey("enable_utp")
         val forceEncryption = booleanPreferencesKey("force_encryption")
@@ -62,6 +63,11 @@ class SettingsDataStore(
         val imdbCinemetaBaseUrl = stringPreferencesKey("imdb_cinemeta_base_url")
         val tmdbBaseUrl = stringPreferencesKey("tmdb_base_url")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
+        val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
+        val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
+        val lastUpdateEtag = stringPreferencesKey("last_update_etag")
+        val cachedLatestReleaseJson = stringPreferencesKey("cached_latest_release_json")
+        val ignoredUpdateTag = stringPreferencesKey("ignored_update_tag")
     }
 
     val settingsFlow: Flow<AppSettings> = combine(
@@ -94,7 +100,7 @@ class SettingsDataStore(
             torrentEngineId = prefs[Keys.torrentEngine]
                 ?.let(EngineId::normalizeRaw)
                 ?.takeIf { it.isNotEmpty() }
-                ?: EngineId.LIBTORRENT_VALUE,
+                ?: EngineId.EXTERNAL_VALUE,
             sequentialStreaming = prefs[Keys.sequentialStreaming] ?: false,
             streamingStrategy = prefs[Keys.streamingStrategy]
                 ?.let { raw -> runCatching { StreamingStrategy.valueOf(raw) }.getOrNull() }
@@ -108,6 +114,8 @@ class SettingsDataStore(
                 .coerceIn(50, 2000),
             downloadLimitKbps = (prefs[Keys.downloadLimitKbps] ?: 0).coerceAtLeast(0),
             uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: DEFAULT_UPLOAD_LIMIT_KBPS).coerceAtLeast(0),
+            cellularDownloadLimitMb = (prefs[Keys.cellularDownloadLimitMb]
+                ?: AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB).coerceAtLeast(0),
             preferTcpSpeed = prefs[Keys.preferTcpSpeed] ?: true,
             enableUtp = prefs[Keys.enableUtp] ?: false,
             forceEncryption = prefs[Keys.forceEncryption] ?: false,
@@ -131,6 +139,11 @@ class SettingsDataStore(
             imdbCinemetaBaseUrl = prefs[Keys.imdbCinemetaBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://v3-cinemeta.strem.io",
             tmdbBaseUrl = prefs[Keys.tmdbBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.themoviedb.org/3",
             tmdbApiKey = prefs[Keys.tmdbApiKey] ?: "",
+            autoCheckUpdate = prefs[Keys.autoCheckUpdate] ?: true,
+            lastUpdateCheckAtMs = prefs[Keys.lastUpdateCheckAt] ?: 0L,
+            lastUpdateEtag = prefs[Keys.lastUpdateEtag] ?: "",
+            cachedLatestReleaseJson = prefs[Keys.cachedLatestReleaseJson] ?: "",
+            ignoredUpdateTag = prefs[Keys.ignoredUpdateTag] ?: "",
         )
     }.flowOn(kotlinx.coroutines.Dispatchers.Default)
 
@@ -179,6 +192,12 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun setCellularDownloadLimitMb(limitMb: Int) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.cellularDownloadLimitMb] = limitMb.coerceAtLeast(0)
+        }
+    }
+
     suspend fun setPreferTcpSpeed(enabled: Boolean) {
         context.mgpDataStore.edit { it[Keys.preferTcpSpeed] = enabled }
     }
@@ -201,6 +220,7 @@ class SettingsDataStore(
             prefs[Keys.maxConnections] = DEFAULT_MAX_CONNECTIONS
             prefs[Keys.downloadLimitKbps] = 0
             prefs[Keys.uploadLimitKbps] = DEFAULT_UPLOAD_LIMIT_KBPS
+            prefs[Keys.cellularDownloadLimitMb] = AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB
             prefs[Keys.sequentialStreaming] = false
             prefs[Keys.streamingStrategy] = StreamingStrategy.FAST_SUBPIECE.name
             prefs[Keys.webSeedEnabled] = true
@@ -300,6 +320,26 @@ class SettingsDataStore(
 
     suspend fun setSearchProxyUrl(url: String) {
         context.mgpDataStore.edit { it[Keys.searchProxyUrl] = url.trim() }
+    }
+
+    suspend fun setAutoCheckUpdate(enabled: Boolean) {
+        context.mgpDataStore.edit { it[Keys.autoCheckUpdate] = enabled }
+    }
+
+    suspend fun saveUpdateCheckCache(
+        checkedAtMs: Long,
+        etag: String,
+        cachedReleaseJson: String,
+    ) {
+        context.mgpDataStore.edit { prefs ->
+            prefs[Keys.lastUpdateCheckAt] = checkedAtMs
+            prefs[Keys.lastUpdateEtag] = etag
+            prefs[Keys.cachedLatestReleaseJson] = cachedReleaseJson
+        }
+    }
+
+    suspend fun setIgnoredUpdateTag(tag: String) {
+        context.mgpDataStore.edit { it[Keys.ignoredUpdateTag] = tag.trim() }
     }
 
     suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {

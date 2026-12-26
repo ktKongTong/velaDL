@@ -37,6 +37,11 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        val githubUpdateRepo = providers.gradleProperty("mgp.githubRepo")
+            .orElse("owner/mgp")
+            .get()
+        buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {

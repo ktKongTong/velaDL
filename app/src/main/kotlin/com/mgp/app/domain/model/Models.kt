@@ -136,7 +136,7 @@ data class AppSettings(
     val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
     val dynamicColorEnabled: Boolean = true,
     val preferredPlayerPackage: String = "",
-    val torrentEngineId: String = EngineId.LIBTORRENT_VALUE,
+    val torrentEngineId: String = EngineId.EXTERNAL_VALUE,
     val sequentialStreaming: Boolean = false,
     val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
     val webSeedEnabled: Boolean = true,
@@ -145,6 +145,7 @@ data class AppSettings(
     val maxConnections: Int = DEFAULT_MAX_CONNECTIONS,
     val downloadLimitKbps: Int = 0,
     val uploadLimitKbps: Int = 0,
+    val cellularDownloadLimitMb: Int = DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB,
     val preferTcpSpeed: Boolean = true,
     val enableUtp: Boolean = false,
     val forceEncryption: Boolean = false,
@@ -165,7 +166,15 @@ data class AppSettings(
     val imdbCinemetaBaseUrl: String = "https://v3-cinemeta.strem.io",
     val tmdbBaseUrl: String = "https://api.themoviedb.org/3",
     val tmdbApiKey: String = "",
+    val autoCheckUpdate: Boolean = true,
+    val lastUpdateCheckAtMs: Long = 0L,
+    val lastUpdateEtag: String = "",
+    val cachedLatestReleaseJson: String = "",
+    val ignoredUpdateTag: String = "",
 ) {
+    val cellularDownloadLimitBytes: Long
+        get() = if (cellularDownloadLimitMb <= 0) 0L else cellularDownloadLimitMb.toLong() * 1024L * 1024L
+
     val effectiveTrackers: List<String>
         get() = (customTrackers + syncedTrackers)
             .asSequence()
@@ -179,6 +188,7 @@ data class AppSettings(
         const val MIN_CONCURRENT_DOWNLOADS = 1
         const val MAX_CONCURRENT_DOWNLOADS = 8
         const val DEFAULT_MAX_CONNECTIONS = 500
+        const val DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB = 0
         const val DEFAULT_IPV6_DHT_BOOTSTRAP_NODE = "router.silotis.us:6881"
         const val DEFAULT_DHT_BOOTSTRAP_NODES =
             "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.silotis.us:6881"
@@ -204,6 +214,15 @@ private val VIDEO_EXTENSIONS = setOf(
     "mp4", "mkv", "avi", "mov", "webm", "m4v", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg", "3gp",
 )
 
+private val ARCHIVE_EXTENSIONS = setOf(
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "cbz", "cbr",
+)
+
+private val MULTI_PART_ARCHIVE_REGEX = Regex(
+    """\.(?:part\d+\.(?:rar|zip|7z)|r\d{2}|z\d{2}|\d{3})$""",
+    RegexOption.IGNORE_CASE,
+)
+
 private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx")
 
 fun isVideoFileName(path: String): Boolean {
@@ -211,10 +230,17 @@ fun isVideoFileName(path: String): Boolean {
     return ext in VIDEO_EXTENSIONS
 }
 
+fun isArchiveFileName(path: String): Boolean {
+    val trimmed = path.trim()
+    val ext = trimmed.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return ext in ARCHIVE_EXTENSIONS || MULTI_PART_ARCHIVE_REGEX.containsMatchIn(trimmed)
+}
+
 fun fileKindLabel(path: String): String {
     val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when {
         ext in VIDEO_EXTENSIONS -> "视频"
+        isArchiveFileName(path) -> "压缩包"
         ext in SUBTITLE_EXTENSIONS -> "字幕"
         else -> "其他"
     }

@@ -45,6 +45,22 @@ data class TaskStartResult(
     val alreadyExisted: Boolean,
 )
 
+data class CellularLimitPauseResult(
+    val pausedTasks: List<DownloadTask>,
+    val unknownSizeTaskIds: Set<String>,
+)
+
+internal val ACTIVE_DOWNLOAD_STATUSES: Set<TaskStatus> = setOf(
+    TaskStatus.PARSING,
+    TaskStatus.WAITING,
+    TaskStatus.DOWNLOADING,
+    TaskStatus.PLAYABLE,
+    TaskStatus.STREAMING,
+)
+
+internal fun remainingDownloadBytes(task: DownloadTask): Long =
+    (task.totalBytes - task.downloadedBytes).coerceAtLeast(0L)
+
 /**
  * Business-layer orchestrator for all download tasks regardless of engine backend
  * (registered in [EngineRegistry]: `libtorrent4j`, `anacrolix/torrent`, `OkHttp`, or future engines).
@@ -588,6 +604,7 @@ class DownloadTaskManager internal constructor(
         }
         lockFor(id).withLock {
             val task = taskRepository.getTask(id) ?: return@withLock
+            if (task.status == TaskStatus.COMPLETED) return@withLock
             engineFor(task)?.pause(id)
             if (id !in deletingSet && taskRepository.getTask(id) != null) {
                 taskRepository.upsertTask(
@@ -595,10 +612,79 @@ class DownloadTaskManager internal constructor(
                         status = TaskStatus.PAUSED,
                         downloadSpeedBytes = 0L,
                         uploadSpeedBytes = 0L,
+                        streamingFileIndex = null,
                     ),
                 )
             }
         }
+    }
+
+    private suspend fun pauseTasksReturningPaused(taskIds: Collection<String>): List<DownloadTask> {
+        val paused = ArrayList<DownloadTask>()
+        for (rawId in taskIds) {
+            val id = rawId.lowercase()
+            val before = taskRepository.getTask(id) ?: continue
+            if (before.status !in ACTIVE_DOWNLOAD_STATUSES) continue
+            pauseTaskInternal(before.infoHash)
+            val after = taskRepository.getTask(id)
+            if (after != null && after.status == TaskStatus.PAUSED) {
+                paused += after
+            }
+        }
+        // Promote only after all violating tasks (including queued ones) are paused.
+        promoteQueuedTasks()
+        return paused
+    }
+
+    suspend fun pauseActiveTasksExceedingLimit(
+        limitBytes: Long,
+        shouldProceed: () -> Boolean = { true },
+    ): CellularLimitPauseResult =
+        withContext(Dispatchers.IO) {
+            if (limitBytes <= 0L || !shouldProceed()) {
+                return@withContext CellularLimitPauseResult(emptyList(), emptySet())
+            }
+            val exceedingIds = ArrayList<String>()
+            val unknownSizeIds = LinkedHashSet<String>()
+            for (task in taskRepository.getAllTasks()) {
+                if (task.status !in ACTIVE_DOWNLOAD_STATUSES) continue
+                if (task.totalBytes <= 0L) {
+                    unknownSizeIds += task.infoHash.lowercase()
+                } else if (remainingDownloadBytes(task) > limitBytes) {
+                    exceedingIds += task.infoHash.lowercase()
+                }
+            }
+            if (!shouldProceed()) {
+                return@withContext CellularLimitPauseResult(emptyList(), emptySet())
+            }
+            val paused = if (exceedingIds.isNotEmpty()) {
+                pauseTasksReturningPaused(exceedingIds)
+            } else {
+                emptyList()
+            }
+            CellularLimitPauseResult(
+                pausedTasks = paused,
+                unknownSizeTaskIds = unknownSizeIds,
+            )
+        }
+
+    suspend fun pauseTasksIfExceedingLimit(
+        taskIds: Collection<String>,
+        limitBytes: Long,
+        shouldProceed: () -> Boolean = { true },
+    ): List<DownloadTask> = withContext(Dispatchers.IO) {
+        if (limitBytes <= 0L || taskIds.isEmpty() || !shouldProceed()) return@withContext emptyList()
+        val exceedingIds = ArrayList<String>()
+        for (rawId in taskIds) {
+            val task = taskRepository.getTask(rawId.lowercase()) ?: continue
+            if (task.status in ACTIVE_DOWNLOAD_STATUSES &&
+                task.totalBytes > 0L &&
+                remainingDownloadBytes(task) > limitBytes
+            ) {
+                exceedingIds += task.infoHash.lowercase()
+            }
+        }
+        if (exceedingIds.isEmpty() || !shouldProceed()) emptyList() else pauseTasksReturningPaused(exceedingIds)
     }
 
     suspend fun pauseTask(taskId: String) = withContext(Dispatchers.IO) {
@@ -922,6 +1008,121 @@ class DownloadTaskManager internal constructor(
             if (engine != null && engine.descriptor.supports(EngineCapability.CLOUD_MIRROR)) {
                 (engine as? TorrentCapability)?.setWebSeedMirror(id, normalized)
             }
+        }
+    }
+
+    suspend fun updateTaskMediaInfo(
+        infoHash: String,
+        mediaInfo: MediaInfo?,
+        overwriteExisting: Boolean = false,
+    ): DownloadTask? = withContext(Dispatchers.IO) {
+        val id = infoHash.lowercase()
+        lockFor(id).withLock {
+            if (id in deletingSet) return@withLock null
+            val latest = taskRepository.getTask(id) ?: return@withLock null
+            if (!overwriteExisting && latest.mediaInfo != null) return@withLock latest
+            if (latest.mediaInfo == mediaInfo) return@withLock latest
+            latest.copy(mediaInfo = mediaInfo).also { taskRepository.upsertTask(it) }
+        }
+    }
+
+    suspend fun updateTaskSelectedFiles(
+        infoHash: String,
+        selectedIndices: List<Int>,
+        sequential: Boolean,
+    ): Result<DownloadTask> = withContext(Dispatchers.IO) {
+        var shouldPromoteQueue = false
+        var clearedPriority = false
+        runCatching {
+            val id = infoHash.lowercase()
+            val updated = lockFor(id).withLock {
+                if (id in deletingSet) error("任务不存在")
+                val existing = taskRepository.getTask(id) ?: error("任务不存在")
+                if (existing.files.isEmpty()) error("任务文件列表尚未就绪")
+
+                val validIndices = existing.files.map { it.index }.toSet()
+                val chosenIndices = selectedIndices.filter { it in validIndices }.distinct().sorted()
+                if (chosenIndices.isEmpty()) error("请至少选择一个文件")
+
+                val chosenSet = chosenIndices.toSet()
+                val updatedFiles = existing.files.map { file ->
+                    file.copy(selected = file.index in chosenSet)
+                }
+                val selectedFiles = updatedFiles.filter { it.selected }
+                val selectedTotal = selectedFiles.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                val selectedDownloaded = selectedFiles.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+                val primaryVideo = selectedFiles
+                    .filter { it.isVideo }
+                    .maxByOrNull { it.sizeBytes }?.path
+                    ?: selectedFiles.firstOrNull()?.path
+                    ?: existing.primaryMediaFile
+                val allSelectedDone = selectedFiles.any { it.sizeBytes > 0L } &&
+                    selectedFiles.all { it.sizeBytes <= 0L || it.downloadedBytes >= it.sizeBytes }
+                val hasPlayableSelected = selectedFiles.any { it.isVideo && it.playable }
+
+                val wasPaused = existing.status == TaskStatus.PAUSED
+                val wasError = existing.status == TaskStatus.ERROR
+                val wasCompleted = existing.status == TaskStatus.COMPLETED
+                val nextStatus = when {
+                    allSelectedDone -> TaskStatus.COMPLETED
+                    wasPaused -> TaskStatus.PAUSED
+                    wasError -> TaskStatus.ERROR
+                    wasCompleted -> if (hasPlayableSelected) TaskStatus.PLAYABLE else TaskStatus.WAITING
+                    else -> existing.status
+                }
+                val isInactive = nextStatus == TaskStatus.COMPLETED ||
+                    nextStatus == TaskStatus.PAUSED ||
+                    nextStatus == TaskStatus.ERROR
+
+                val nextTask = existing.copy(
+                    selectedFileIndices = chosenIndices,
+                    totalBytes = selectedTotal,
+                    downloadedBytes = selectedDownloaded.coerceAtMost(selectedTotal.coerceAtLeast(selectedDownloaded)),
+                    downloadSpeedBytes = if (isInactive) 0L else existing.downloadSpeedBytes,
+                    uploadSpeedBytes = if (isInactive) 0L else existing.uploadSpeedBytes,
+                    primaryMediaFile = primaryVideo,
+                    files = updatedFiles,
+                    status = nextStatus,
+                    errorMessage = if (allSelectedDone || wasCompleted) null else existing.errorMessage,
+                )
+                taskRepository.upsertTask(nextTask)
+                val cached = streamingTaskCache.get()
+                if (cached != null && cached.infoHash.equals(id, ignoreCase = true)) {
+                    streamingTaskCache.set(nextTask)
+                }
+
+                val engine = engineFor(nextTask)
+                (engine as? TorrentCapability)?.updateSelectedFiles(nextTask, chosenIndices)
+
+                when {
+                    allSelectedDone -> {
+                        engine?.pause(id)
+                        clearedPriority = synchronized(scheduleLock) {
+                            dispatchedIds.remove(id)
+                            queuedTasks.remove(id)
+                            val wasPriority = prioritizedPlaybackId == id
+                            if (wasPriority) {
+                                prioritizedPlaybackId = null
+                                lastPlaybackBurstMs = 0L
+                            }
+                            emitQueueLocked()
+                            wasPriority
+                        }
+                        shouldPromoteQueue = true
+                    }
+                    wasCompleted -> {
+                        startOrQueue(nextTask, sequential)
+                    }
+                }
+                nextTask
+            }
+            if (clearedPriority) {
+                notifyProvidersPlaybackPriority(null, throttleBackground = false)
+            }
+            if (shouldPromoteQueue) {
+                promoteQueuedTasks()
+            }
+            updated
         }
     }
 

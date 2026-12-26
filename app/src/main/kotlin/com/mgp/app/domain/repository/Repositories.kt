@@ -50,6 +50,7 @@ interface SettingsRepository {
     suspend fun setMaxConcurrentDownloads(count: Int)
     suspend fun setMaxConnections(connections: Int)
     suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int)
+    suspend fun setCellularDownloadLimitMb(limitMb: Int)
     suspend fun setPreferTcpSpeed(enabled: Boolean)
     suspend fun setEnableUtp(enabled: Boolean)
     suspend fun setForceEncryption(enabled: Boolean)
@@ -73,4 +74,7 @@ interface SettingsRepository {
     suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) {
         saveCustomTrackers(transform(settings.first().customTrackers))
     }
+    suspend fun setAutoCheckUpdate(enabled: Boolean) = Unit
+    suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) = Unit
+    suspend fun setIgnoredUpdateTag(tag: String) = Unit
 }
