@@ -79,8 +79,6 @@ data class AppProxyConfig(
                     AppProxyMode.HTTP to trimmed.substring(7)
                 trimmed.startsWith("socks5://", ignoreCase = true) ->
                     AppProxyMode.SOCKS5 to trimmed.substring(9)
-                trimmed.startsWith("socks://", ignoreCase = true) ->
-                    AppProxyMode.SOCKS5 to trimmed.substring(8)
                 "://" in trimmed -> return null
                 fallbackMode == AppProxyMode.DIRECT -> return DIRECT
                 else -> fallbackMode to trimmed

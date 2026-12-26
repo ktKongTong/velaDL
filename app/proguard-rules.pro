@@ -29,8 +29,6 @@
 -dontwarn com.dokar.quickjs.**
 
 # Koin DI (uses Kotlin metadata / reflection for scope and viewmodel wiring)
--keep class io.insert.koin.** { *; }
--dontwarn io.insert.koin.**
 -keep class org.koin.** { *; }
 -dontwarn org.koin.**
 

@@ -12,7 +12,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 
@@ -70,7 +69,7 @@ class ImdbMetadataClient(
 
     private suspend fun fetchSuggestionJson(query: String): String {
         val bucket = resolveSuggestionBucket(query)
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        val encoded = URLEncoder.encode(query, Charsets.UTF_8.name()).replace("+", "%20")
         val origin = normalizeScraperOrigin(suggestionBaseUrlProvider(), "https://v3.sg.media-imdb.com")
         return metadataCall {
             if (origin == "https://v3.sg.media-imdb.com") {

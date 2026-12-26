@@ -19,6 +19,7 @@ import com.mgp.app.engine.DownloadEngine
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineDiagnostics
 import com.mgp.app.engine.EngineNetworkConfig
+import com.mgp.app.engine.WebSeedHelper
 import com.mgp.app.engine.RangeReadable
 import com.mgp.app.engine.TaskPrioritySchedulable
 import com.mgp.app.engine.TorrentCapability
@@ -32,8 +33,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.util.Base64
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.random.Random
@@ -297,7 +298,7 @@ class AnacrolixEngineManager(
             val rawJson = Gotorrent.fetchMagnetMetadata(magnetUri.trim(), timeoutMs, trackersCsv)
             val dto = json.decodeFromString<GoParsedMetadataDto>(rawJson)
             val torrentBytes = dto.torrentBase64.takeIf { it.isNotEmpty() }?.let {
-                Base64.getDecoder().decode(it)
+                Base64.decode(it)
             }
             if (torrentBytes != null && torrentBytes.isNotEmpty() && dto.infoHash.isNotBlank()) {
                 writeAtomicBytes(File(metadataCacheDir, "${dto.infoHash.lowercase()}.torrent"), torrentBytes)
@@ -593,7 +594,7 @@ class AnacrolixEngineManager(
             ?.takeIf { it in LISTEN_PORT_MIN..LISTEN_PORT_MAX }
         val resolved = persisted ?: Random.nextInt(LISTEN_PORT_MIN, LISTEN_PORT_MAX + 1).also { chosen ->
             try {
-                writeAtomicBytes(portFile, chosen.toString().toByteArray(StandardCharsets.UTF_8))
+                writeAtomicBytes(portFile, chosen.toString().toByteArray(Charsets.UTF_8))
             } catch (_: Throwable) {
             }
         }

@@ -41,8 +41,7 @@ class AppProxyConfigTest {
         val socks = AppProxyConfig.parse("socks5://10.0.0.2:1080/", AppProxyMode.HTTP)
         assertEquals(AppProxyConfig(AppProxyMode.SOCKS5, "10.0.0.2", 1080), socks)
 
-        val socksAlias = AppProxyConfig.parse("socks://proxy.local:1080", AppProxyMode.HTTP)
-        assertEquals(AppProxyConfig(AppProxyMode.SOCKS5, "proxy.local", 1080), socksAlias)
+        assertEquals(null, AppProxyConfig.parse("socks://proxy.local:1080", AppProxyMode.HTTP))
 
         val http = AppProxyConfig.parse("http://127.0.0.1:7890/path", AppProxyMode.SOCKS5)
         assertEquals(AppProxyConfig(AppProxyMode.HTTP, "127.0.0.1", 7890), http)

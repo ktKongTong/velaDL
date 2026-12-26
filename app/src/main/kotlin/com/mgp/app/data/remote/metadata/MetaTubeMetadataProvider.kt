@@ -13,7 +13,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -58,8 +57,8 @@ class MetaTubeApiClient(
         val id = rest.substringAfter(':', missingDelimiterValue = "")
         if (provider.isBlank() || id.isBlank()) return match
 
-        val encodedProvider = URLEncoder.encode(provider, StandardCharsets.UTF_8.name()).replace("+", "%20")
-        val encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
+        val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
         val detailRaw = try {
             metadataCall {
                 api.fetchMovieDetail(
@@ -134,8 +133,8 @@ class MetaTubeApiClient(
                 else -> rawTitle
             }
 
-            val encodedProvider = URLEncoder.encode(provider, StandardCharsets.UTF_8.name()).replace("+", "%20")
-            val encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8.name()).replace("+", "%20")
+            val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
+            val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
             val coverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
             val backdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
 
@@ -172,7 +171,7 @@ class MetaTubeApiClient(
                 }
                 .take(12)
                 .map { imgUrl ->
-                    val encodedImg = URLEncoder.encode(imgUrl, StandardCharsets.UTF_8.name())
+                    val encodedImg = URLEncoder.encode(imgUrl, Charsets.UTF_8.name())
                     "$origin/v1/images/backdrop/$encodedProvider/$encodedId?url=$encodedImg"
                 }
             val subjectUrl = obj["homepage"].asJsonStringOrNull()?.trim()?.takeIf { it.startsWith("http") }
@@ -243,8 +242,8 @@ class MetaTubeApiClient(
                     (if (actors.isNotEmpty()) 10 else 0) +
                     prefRank
 
-                val encodedProvider = URLEncoder.encode(provider, StandardCharsets.UTF_8.name()).replace("+", "%20")
-                val encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8.name()).replace("+", "%20")
+                val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
+                val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
                 val proxyCoverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
                 val proxyBackdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
 

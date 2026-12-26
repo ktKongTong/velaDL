@@ -17,7 +17,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 private const val DEFAULT_BANGUMI_ORIGIN = "https://api.bgm.tv"
@@ -133,7 +132,7 @@ class BangumiApiClient(
         baseKeyword: String,
         season: Int?,
     ): MediaInfo? {
-        val encoded = URLEncoder.encode(queryKeyword, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        val encoded = URLEncoder.encode(queryKeyword, Charsets.UTF_8.name()).replace("+", "%20")
         val origin = currentBaseUrl()
         val auth = authHeader()
         val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {

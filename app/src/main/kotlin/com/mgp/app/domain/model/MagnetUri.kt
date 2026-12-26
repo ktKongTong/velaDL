@@ -2,12 +2,11 @@ package com.mgp.app.domain.model
 
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 fun buildMagnetUri(infoHash: String, displayName: String): String {
     val cleanHash = infoHash.trim().lowercase(Locale.ROOT)
-    val encodedName = URLEncoder.encode(displayName.trim(), StandardCharsets.UTF_8.name())
+    val encodedName = URLEncoder.encode(displayName.trim(), Charsets.UTF_8.name())
     return "magnet:?xt=urn:btih:$cleanHash&dn=$encodedName"
 }
 
@@ -27,7 +26,7 @@ fun extractMagnetDisplayName(magnetUri: String): String? {
     val idx = magnetUri.indexOf("dn=", ignoreCase = true)
     if (idx < 0) return null
     val raw = magnetUri.substring(idx + 3).substringBefore('&')
-    return runCatching { URLDecoder.decode(raw, StandardCharsets.UTF_8.name()) }.getOrDefault(raw)
+    return runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
 }
 
 private fun base32ToHex(input: String): String? {

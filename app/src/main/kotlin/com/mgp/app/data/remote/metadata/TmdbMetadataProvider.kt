@@ -13,7 +13,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -60,7 +59,7 @@ class TmdbMetadataClient(
         val clean = keyword.trim()
         if (clean.length < 2) return null
         val origin = normalizeOrigin(baseUrl) ?: return null
-        val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        val encoded = URLEncoder.encode(clean, Charsets.UTF_8.name()).replace("+", "%20")
 
         val queries = mutableListOf<String>()
         val preferTv = season != null
@@ -104,7 +103,7 @@ class TmdbMetadataClient(
             finalUrl = appendQuery(baseWithPath, "language", "zh-CN").removeDuplicateLanguage()
             authHeader = "Bearer $cleanKey"
         } else {
-            finalUrl = appendQuery(baseWithPath, "api_key", URLEncoder.encode(cleanKey, StandardCharsets.UTF_8.name()))
+            finalUrl = appendQuery(baseWithPath, "api_key", URLEncoder.encode(cleanKey, Charsets.UTF_8.name()))
             authHeader = null
         }
         return metadataCall { http.get(finalUrl, authHeader) }
@@ -115,8 +114,16 @@ class TmdbMetadataClient(
         return "$url$sep$key=$value"
     }
 
-    private fun String.removeDuplicateLanguage(): String =
-        if (count { it == '?' } == 1 && contains("&language=")) replaceFirst("?language=zh-CN&", "?") else this
+    private fun String.removeDuplicateLanguage(): String {
+        val qIdx = indexOf('?')
+        if (qIdx < 0) return this
+        val prefix = substring(0, qIdx)
+        val seen = LinkedHashSet<String>()
+        val deduped = substring(qIdx + 1)
+            .split('&')
+            .filter { it.isNotEmpty() && seen.add(it.substringBefore('=')) }
+        return if (deduped.isEmpty()) prefix else "$prefix?${deduped.joinToString("&")}"
+    }
 
     internal companion object {
         private const val DEFAULT_ORIGIN = "https://api.themoviedb.org/3"

@@ -9,16 +9,17 @@ import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.scalars.ScalarsConverterFactory
-import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 internal const val METADATA_USER_AGENT = "mgp/0.1 (Android; https://github.com/mgp-app/mgp)"
 
 internal fun metadataOkHttpClient(base: OkHttpClient): OkHttpClient =
     base.newBuilder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(6.seconds.toJavaDuration())
+        .readTimeout(8.seconds.toJavaDuration())
+        .writeTimeout(8.seconds.toJavaDuration())
+        .callTimeout(10.seconds.toJavaDuration())
         .addInterceptor { chain ->
             val request = chain.request()
             val withUserAgent = if (request.header("User-Agent") == null) {

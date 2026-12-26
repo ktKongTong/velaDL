@@ -40,7 +40,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.net.InetAddress
 import java.net.URI
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -294,7 +293,7 @@ class QuickJsPluginRuntime(
             put("status", fetched.status.value)
             put("statusText", fetched.status.description)
             put("headers", responseHeaders)
-            put("body", String(fetched.bytes, StandardCharsets.UTF_8))
+            put("body", String(fetched.bytes, Charsets.UTF_8))
         }.toString()
     }
 
@@ -341,7 +340,7 @@ class QuickJsPluginRuntime(
 
         internal fun loadShimSource(): String =
             QuickJsPluginRuntime::class.java.getResourceAsStream(SHIM_RESOURCE)
-                ?.bufferedReader(StandardCharsets.UTF_8)
+                ?.bufferedReader(Charsets.UTF_8)
                 ?.use { it.readText() }
                 ?: error("Missing plugin runtime shim resource: $SHIM_RESOURCE")
 
