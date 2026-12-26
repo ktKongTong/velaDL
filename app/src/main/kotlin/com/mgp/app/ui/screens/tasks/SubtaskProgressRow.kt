@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Subtitles
@@ -60,6 +61,7 @@ internal fun SubtaskProgressRow(
     val kind = remember(file.path) { fileKindLabel(file.path) }
     val leadingIcon = when {
         file.isVideo -> Icons.Rounded.Movie
+        kind == "压缩包" -> Icons.Rounded.FolderZip
         kind == "字幕" -> Icons.Rounded.Subtitles
         else -> Icons.Rounded.Description
     }

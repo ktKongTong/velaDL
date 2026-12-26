@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mgp.app.data.media.TaskMediaScraper
+import com.mgp.app.data.media.TaskScrapeOutcome
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.ParsedTorrentMetadata
+import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
@@ -21,13 +24,14 @@ import com.mgp.app.resolver.DownloadLinkResolverPipeline
 import com.mgp.app.server.LocalStreamServer
 import com.mgp.app.server.StreamServerStatus
 import com.mgp.app.service.TorrentForegroundService
+import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.components.MagnetSheetState
 import com.mgp.app.ui.components.isValidHttpLink
 import com.mgp.app.ui.components.isValidMagnetLink
+import com.mgp.app.ui.screens.tasks.ACTIVE_TASK_STATUSES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 enum class TaskFilter(val label: String) {
     ALL("全部"),
@@ -76,6 +81,19 @@ private data class SelectionUiFlags(
     val pendingPlayKey: Pair<String, Int?>?,
 )
 
+private data class HeaderUiFlags(
+    val filter: TaskFilter,
+    val sortOrder: TaskSortOrder,
+    val isSelectionMode: Boolean,
+    val selectedHashes: Set<String>,
+)
+
+private data class FooterUiFlags(
+    val expandedHashes: Set<String>,
+    val notice: String?,
+    val pendingPlayKey: Pair<String, Int?>?,
+)
+
 class TasksViewModel(
     private val appContext: Context,
     private val taskRepository: TaskRepository,
@@ -84,6 +102,8 @@ class TasksViewModel(
     private val downloadTaskManager: DownloadTaskManager,
     private val localStreamServer: LocalStreamServer,
     private val linkResolverPipeline: DownloadLinkResolverPipeline,
+    private val taskMediaScraper: TaskMediaScraper,
+    private val appToastController: AppToastController,
 ) : ViewModel() {
     private val selectedFilterFlow = MutableStateFlow(TaskFilter.ALL)
     private val sortOrderFlow = MutableStateFlow(TaskSortOrder.DEFAULT)
@@ -92,6 +112,7 @@ class TasksViewModel(
     private val expandedHashesFlow = MutableStateFlow<Set<String>>(emptySet())
     private val noticeBannerFlow = MutableStateFlow<String?>(null)
     private val pendingPlayKeyFlow = MutableStateFlow<Pair<String, Int?>?>(null)
+    private val autoScrapeJobs = ConcurrentHashMap<String, Job>()
     private val preferredPlayerFlow = settingsRepository.settings
         .map { it.preferredPlayerPackage }
         .stateIn(
@@ -103,21 +124,21 @@ class TasksViewModel(
     private val uiFlagsFlow = combine(
         combine(selectedFilterFlow, sortOrderFlow, isSelectionModeFlow, selectedTaskHashesFlow) {
                 filter, sortOrder, isSelectionMode, selectedHashes ->
-            listOf(filter, sortOrder, isSelectionMode, selectedHashes)
+            HeaderUiFlags(filter, sortOrder, isSelectionMode, selectedHashes)
         },
-        combine(expandedHashesFlow, noticeBannerFlow, pendingPlayKeyFlow) { expandedHashes, notice, pendingPlayKey ->
-            Triple(expandedHashes, notice, pendingPlayKey)
+        combine(expandedHashesFlow, noticeBannerFlow, pendingPlayKeyFlow) {
+                expandedHashes, notice, pendingPlayKey ->
+            FooterUiFlags(expandedHashes, notice, pendingPlayKey)
         },
-    ) { header, (expandedHashes, notice, pendingPlayKey) ->
-        @Suppress("UNCHECKED_CAST")
+    ) { header, footer ->
         SelectionUiFlags(
-            filter = header[0] as TaskFilter,
-            sortOrder = header[1] as TaskSortOrder,
-            isSelectionMode = header[2] as Boolean,
-            selectedHashes = header[3] as Set<String>,
-            expandedHashes = expandedHashes,
-            notice = notice,
-            pendingPlayKey = pendingPlayKey,
+            filter = header.filter,
+            sortOrder = header.sortOrder,
+            isSelectionMode = header.isSelectionMode,
+            selectedHashes = header.selectedHashes,
+            expandedHashes = footer.expandedHashes,
+            notice = footer.notice,
+            pendingPlayKey = footer.pendingPlayKey,
         )
     }
 
@@ -152,19 +173,38 @@ class TasksViewModel(
     private var parseJob: Job? = null
     private var enqueueJob: Job? = null
     private var playPrepJob: Job? = null
-    private var noticeDismissJob: Job? = null
 
-    private fun showNotice(message: String, autoDismissMs: Long? = null) {
-        noticeDismissJob?.cancel()
-        noticeBannerFlow.value = message
-        if (autoDismissMs != null) {
-            noticeDismissJob = viewModelScope.launch {
-                delay(autoDismissMs)
-                if (noticeBannerFlow.value == message) {
-                    noticeBannerFlow.value = null
+    init {
+        viewModelScope.launch {
+            taskRepository.observeTasks().collect { tasks ->
+                for (task in tasks) {
+                    val existingMedia = task.mediaInfo
+                    if (existingMedia != null && !existingMedia.isSparsePluginSeed) continue
+                    if (!taskMediaScraper.shouldAutoScrape(task)) continue
+                    val hash = task.infoHash.lowercase()
+                    if (autoScrapeJobs[hash]?.isActive == true) continue
+                    val job = launch(Dispatchers.IO) {
+                        val outcome = taskMediaScraper.scrape(task, force = false)
+                        if (outcome is TaskScrapeOutcome.Found) {
+                            downloadTaskManager.updateTaskMediaInfo(
+                                infoHash = task.infoHash,
+                                mediaInfo = outcome.mediaInfo,
+                                overwriteExisting = existingMedia != null,
+                            )
+                        }
+                    }
+                    autoScrapeJobs[hash] = job
+                    job.invokeOnCompletion { autoScrapeJobs.remove(hash, job) }
                 }
             }
         }
+    }
+
+    private fun showNotice(message: String, autoDismissMs: Long? = null) {
+        appToastController.show(
+            message = message,
+            autoDismissMs = autoDismissMs ?: 3_000L,
+        )
     }
 
     fun setFilter(filter: TaskFilter) {
@@ -315,16 +355,20 @@ class TasksViewModel(
     }
 
     fun dismissNotice() {
-        noticeDismissJob?.cancel()
+        appToastController.dismiss()
         noticeBannerFlow.value = null
     }
 
     fun supportsCloudMirror(task: DownloadTask): Boolean =
         downloadTaskManager.supportsCloudMirror(task)
 
-    fun engineLabel(task: DownloadTask): String =
-        engineRegistry.get(task.engineId)?.descriptor?.shortLabel?.takeIf { it.isNotBlank() }
+    fun engineDisplayName(task: DownloadTask): String =
+        engineRegistry.get(task.engineId)?.descriptor?.displayName?.takeIf { it.isNotBlank() }
             ?: if (task.protocolFamily == ProtocolFamily.HTTP) "HTTPS" else "BT"
+
+    fun notifyCopied(message: String = "已复制") {
+        showNotice(message, autoDismissMs = 2_000L)
+    }
 
     fun notifyLinkCopied() {
         showNotice("已复制下载链接", autoDismissMs = 2_000L)
@@ -337,6 +381,34 @@ class TasksViewModel(
                 if (mirrorUrl.isNullOrBlank()) "已清除任务加速源" else "已绑定 HTTP/WebSeed 加速源",
                 autoDismissMs = 2_500L,
             )
+        }
+    }
+
+    fun updateTaskSelectedFiles(infoHash: String, selectedIndices: List<Int>) {
+        viewModelScope.launch {
+            val previous = taskRepository.getTask(infoHash.lowercase())
+            val wasCompleted = previous?.status == TaskStatus.COMPLETED
+            val seq = settingsRepository.settings.first().sequentialStreaming
+            val result = downloadTaskManager.updateTaskSelectedFiles(
+                infoHash = infoHash,
+                selectedIndices = selectedIndices,
+                sequential = seq,
+            )
+            result.onSuccess { updated ->
+                if (updated.status in ACTIVE_TASK_STATUSES) {
+                    TorrentForegroundService.ensureRunning(appContext)
+                }
+                val count = updated.selectedFileIndices.size
+                val message = when {
+                    updated.status == TaskStatus.COMPLETED -> "已更新下载文件（所选 $count 个文件均已完成）"
+                    wasCompleted -> "已更新下载文件，开始下载新增文件（共 $count 个）"
+                    else -> "已更新下载文件（已选 $count 个）"
+                }
+                showNotice(message, autoDismissMs = 2_800L)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                showNotice(err.message ?: "更新下载文件失败", autoDismissMs = 2_800L)
+            }
         }
     }
 

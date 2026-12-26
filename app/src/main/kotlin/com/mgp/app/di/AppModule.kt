@@ -7,6 +7,7 @@ import com.mgp.app.data.media.DefaultMediaMetadataResolver
 import com.mgp.app.data.media.MediaMetadataResolver
 import com.mgp.app.data.media.MetadataProvider
 import com.mgp.app.data.media.SearchMediaEnricher
+import com.mgp.app.data.media.TaskMediaScraper
 import com.mgp.app.data.plugin.ImageRequestPolicy
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
@@ -15,6 +16,7 @@ import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.remote.TorrentFileClient
 import com.mgp.app.data.remote.TrackerListClient
 import com.mgp.app.data.remote.createAppHttpClient
+import com.mgp.app.data.update.AppUpdateChecker
 import com.mgp.app.data.remote.metadata.BangumiApiClient
 import com.mgp.app.data.remote.metadata.BangumiMetadataProvider
 import com.mgp.app.data.remote.metadata.ImdbMetadataClient
@@ -34,8 +36,11 @@ import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.domain.resolver.RemoteTorrentFetcher
 import com.mgp.app.domain.resolver.TorrentMetadataPort
+import com.mgp.app.download.CellularDownloadGuard
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.network.AndroidNetworkMonitor
+import com.mgp.app.network.NetworkMonitor
 import com.mgp.app.resolver.DirectHttpLinkResolver
 import com.mgp.app.resolver.DownloadLinkResolverPipeline
 import com.mgp.app.resolver.LinkResolverRegistry
@@ -73,8 +78,10 @@ val appModule = module {
 
     single { DynamicAppProxySelector() }
     single {
+        val proxySelector = get<DynamicAppProxySelector>()
         OkHttpClient.Builder()
-            .proxySelector(get<DynamicAppProxySelector>())
+            .proxySelector(proxySelector)
+            .proxyAuthenticator(proxySelector.httpProxyAuthenticator())
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -102,6 +109,7 @@ val appModule = module {
     single { TrackerListClient(get()) }
     single { TorrentFileClient(get()) }
     single<RemoteTorrentFetcher> { get<TorrentFileClient>() }
+    single { AppUpdateChecker(get(), get(), get()) }
 
     single { SettingsDataStore(androidContext(), get(), get()) }
 
@@ -171,14 +179,15 @@ val appModule = module {
         )
     }
     single { SearchMediaEnricher(get()) }
+    single { TaskMediaScraper(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
     single { ExternalEngineManager(androidContext(), get()) }
     // anacrolix not registered until libgojni.so packages libc++_shared.so.
     single {
         EngineRegistry().apply {
-            register(get<TorrentEngineManager>())
             register(get<ExternalEngineManager>())
+            register(get<TorrentEngineManager>())
         }
     }
     single<TorrentMetadataPort> {
@@ -217,11 +226,13 @@ val appModule = module {
             remoteTorrentFetcher = get(),
         )
     }
+    single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
     single { DownloadTaskManager(androidContext(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
     single { AppToastController() }
+    single { CellularDownloadGuard(get(), get(), get(), get(), get()) }
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

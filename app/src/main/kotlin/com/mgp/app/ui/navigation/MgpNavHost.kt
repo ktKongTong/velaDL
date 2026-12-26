@@ -1,11 +1,9 @@
 package com.mgp.app.ui.navigation
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -44,7 +41,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -59,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,19 +87,18 @@ import com.mgp.app.intent.PendingExternalInput
 import com.mgp.app.ui.screens.SearchScreen
 import com.mgp.app.ui.screens.SearchViewModel
 import com.mgp.app.ui.screens.SettingsScreen
+import com.mgp.app.data.update.AppReleaseInfo
+import com.mgp.app.data.update.UpdateCheckResult
+import com.mgp.app.ui.screens.settings.AboutDetailScreen
+import com.mgp.app.ui.screens.settings.AppUpdateSheet
 import com.mgp.app.ui.screens.settings.SourcesDetailScreen
 import com.mgp.app.ui.screens.settings.TrackersDetailScreen
 import com.mgp.app.data.prefs.TrackerSubscriptionStore
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.koin.compose.koinInject
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksScreen
 import com.mgp.app.ui.screens.TasksViewModel
 import com.mgp.app.ui.theme.ThemePresetStore
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
 import com.mgp.app.ui.components.liquid.LiquidBottomTab
 import com.mgp.app.ui.components.liquid.LiquidBottomTabs
@@ -177,6 +171,10 @@ fun MgpAppShell(
     }
     val sheetState by tasksViewModel.sheetState.collectAsStateWithLifecycle()
     val tasksUiStateForDock by tasksViewModel.uiState.collectAsStateWithLifecycle()
+    val isCheckingUpdate by settingsViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val availableUpdate by settingsViewModel.availableUpdate.collectAsStateWithLifecycle()
+    val pendingUpdatePrompt by settingsViewModel.pendingUpdatePrompt.collectAsStateWithLifecycle()
+    var manualUpdateSheetRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -291,6 +289,7 @@ fun MgpAppShell(
                         contentPadding = screenPadding,
                         onOpenSources = { detailStack.add("sources") },
                         onOpenTrackers = { detailStack.add("trackers") },
+                        onOpenAbout = { detailStack.add("about") },
                         viewModel = settingsViewModel,
                     )
                 }
@@ -351,6 +350,31 @@ fun MgpAppShell(
                                 onRemovePlugin = settingsViewModel::removePlugin,
                                 onInstallFromUri = settingsViewModel::installPluginFromUri,
                                 onInstallFromUrl = settingsViewModel::installPluginFromUrl,
+                                onBack = popTopDetail,
+                            )
+
+                            "about" -> AboutDetailScreen(
+                                autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
+                                isCheckingUpdate = isCheckingUpdate,
+                                availableUpdate = availableUpdate,
+                                onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
+                                onCheckForUpdate = {
+                                    settingsViewModel.checkForUpdateManually { result ->
+                                        when (result) {
+                                            UpdateCheckResult.RepoNotConfigured ->
+                                                appToastController.show("暂未配置 GitHub 发布仓库")
+                                            UpdateCheckResult.UpToDate ->
+                                                appToastController.show("当前已是最新版本")
+                                            is UpdateCheckResult.UpdateAvailable ->
+                                                manualUpdateSheetRelease = result.release
+                                            is UpdateCheckResult.Failed ->
+                                                appToastController.show("检查更新失败：${result.message}")
+                                        }
+                                    }
+                                },
+                                onOpenAvailableUpdate = { release ->
+                                    manualUpdateSheetRelease = release
+                                },
                                 onBack = popTopDetail,
                             )
                         }
@@ -494,6 +518,21 @@ fun MgpAppShell(
                 backdrop = dockBackdrop,
             )
         }
+    }
+
+    val activeUpdateRelease = manualUpdateSheetRelease ?: pendingUpdatePrompt
+    if (activeUpdateRelease != null) {
+        AppUpdateSheet(
+            release = activeUpdateRelease,
+            onIgnore = {
+                manualUpdateSheetRelease = null
+                settingsViewModel.ignoreUpdate(activeUpdateRelease.tagName)
+            },
+            onDismiss = {
+                manualUpdateSheetRelease = null
+                settingsViewModel.dismissUpdatePrompt()
+            },
+        )
     }
 
     MagnetPickerSheet(

@@ -39,28 +39,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
-import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
-import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
+import com.mgp.app.BuildConfig
 import com.mgp.app.ui.screens.settings.AppearanceSectionCard
+import com.mgp.app.ui.screens.settings.OtherSectionCard
 import com.mgp.app.ui.screens.settings.CustomBackgroundDialog
 import com.mgp.app.ui.screens.settings.DhtBootstrapSheet
 import com.mgp.app.ui.screens.settings.DownloadSectionCard
 import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.ScraperSectionCard
 import com.mgp.app.ui.screens.settings.ScraperProviderSheet
-import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.data.prefs.ScraperProviderKey
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
+import com.mgp.app.ui.screens.settings.CellularDownloadLimitSheet
+import com.mgp.app.ui.screens.settings.MaxConcurrentDownloadsSheet
+import com.mgp.app.ui.screens.settings.MaxConnectionsSheet
 import com.mgp.app.ui.screens.settings.RateLimitSliderSheet
 import com.mgp.app.ui.screens.settings.SearchProxySheet
 import com.mgp.app.ui.screens.settings.DOWNLOAD_RATE_STEPS
@@ -74,7 +74,6 @@ import com.mgp.app.ui.theme.ThemePresetStore
 import com.mgp.app.ui.theme.resolvePresetPrimaryForSwatch
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
-import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
 import com.mgp.app.ui.components.LocalAppToastController
@@ -84,18 +83,20 @@ fun SettingsScreen(
     contentPadding: PaddingValues,
     onOpenSources: () -> Unit = {},
     onOpenTrackers: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
+    val networkState by viewModel.networkState.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val selectedThemePreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val customBgPath by ThemePresetStore.customBackgroundPath.collectAsStateWithLifecycle()
     val followDesktopBg by ThemePresetStore.followDesktopBackground.collectAsStateWithLifecycle()
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
-    val subscriptions by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
     val appToast = LocalAppToastController.current
     val liquidMenu = LocalLiquidMenuController.current
     val isDarkThemeForSwatch = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -141,6 +142,9 @@ fun SettingsScreen(
 
     var editingScraperProvider by remember { mutableStateOf<ScraperProviderKey?>(null) }
     var rateLimitSheetTarget by remember { mutableStateOf<String?>(null) }
+    var showCellularLimitSheet by remember { mutableStateOf(false) }
+    var showMaxConcurrentSheet by remember { mutableStateOf(false) }
+    var showMaxConnectionsSheet by remember { mutableStateOf(false) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
     var showSearchProxySheet by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel) {
@@ -261,21 +265,10 @@ fun SettingsScreen(
                         )
                     },
                     onRequestStoragePermission = ::requestPublicStoragePermission,
-                    onEditMaxConcurrent = { anchor ->
-                        liquidMenu?.show(
-                            anchorBoundsInRoot = anchor,
-                            alignEnd = true,
-                            items = listOf(1, 3, 5, 8, 10, 20).map { count ->
-                                LiquidMenuItem(
-                                    label = "$count",
-                                    selected = settings.maxConcurrentDownloads == count,
-                                    onClick = { viewModel.setMaxConcurrentDownloads(count) },
-                                )
-                            },
-                        )
-                    },
+                    onEditMaxConcurrent = { showMaxConcurrentSheet = true },
                     onEditDownloadLimit = { rateLimitSheetTarget = "download" },
                     onEditUploadLimit = { rateLimitSheetTarget = "upload" },
+                    onEditCellularDownloadLimit = { showCellularLimitSheet = true },
                 )
             }
 
@@ -287,19 +280,7 @@ fun SettingsScreen(
                     networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,
-                    onEditMaxConnections = { anchor ->
-                        liquidMenu?.show(
-                            anchorBoundsInRoot = anchor,
-                            alignEnd = true,
-                            items = listOf(100, 200, 300, 500, 800, 1200, 2000).map { count ->
-                                LiquidMenuItem(
-                                    label = "$count",
-                                    selected = settings.maxConnections == count,
-                                    onClick = { viewModel.setMaxConnections(count) },
-                                )
-                            },
-                        )
-                    },
+                    onEditMaxConnections = { showMaxConnectionsSheet = true },
                     onToggleIpv6 = { enabled ->
                         viewModel.setIpv6Mode(if (enabled) Ipv6Mode.AUTO else Ipv6Mode.IPV4_ONLY)
                     },
@@ -389,6 +370,15 @@ fun SettingsScreen(
                     onEditBackground = { showCustomBgDialog = true },
                 )
             }
+
+            item { SettingsSectionHeader(title = "其他") }
+            item {
+                OtherSectionCard(
+                    versionName = BuildConfig.VERSION_NAME,
+                    hasUpdate = availableUpdate != null,
+                    onOpenAbout = onOpenAbout,
+                )
+            }
         }
 
         // Soft top scrim so scrolled content never clashes with system status bar icons
@@ -444,6 +434,37 @@ fun SettingsScreen(
                 rateLimitSheetTarget = null
             },
             onDismiss = { rateLimitSheetTarget = null },
+        )
+    }
+    if (showCellularLimitSheet) {
+        CellularDownloadLimitSheet(
+            currentLimitMb = settings.cellularDownloadLimitMb,
+            networkSnapshot = networkState,
+            onSelect = { limitMb ->
+                viewModel.setCellularDownloadLimitMb(limitMb)
+                showCellularLimitSheet = false
+            },
+            onDismiss = { showCellularLimitSheet = false },
+        )
+    }
+    if (showMaxConcurrentSheet) {
+        MaxConcurrentDownloadsSheet(
+            currentCount = settings.maxConcurrentDownloads,
+            onSelect = { count ->
+                viewModel.setMaxConcurrentDownloads(count)
+                showMaxConcurrentSheet = false
+            },
+            onDismiss = { showMaxConcurrentSheet = false },
+        )
+    }
+    if (showMaxConnectionsSheet) {
+        MaxConnectionsSheet(
+            currentConnections = settings.maxConnections,
+            onSelect = { count ->
+                viewModel.setMaxConnections(count)
+                showMaxConnectionsSheet = false
+            },
+            onDismiss = { showMaxConnectionsSheet = false },
         )
     }
     if (showDhtBootstrapSheet) {

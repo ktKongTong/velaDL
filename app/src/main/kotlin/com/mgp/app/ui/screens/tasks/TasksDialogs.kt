@@ -64,7 +64,7 @@ internal fun DeleteTasksConfirmDialog(
                         onCheckedChange = onDeleteLocalFilesChange,
                     )
                     Text(
-                        text = "同时删除 Download/mgp/ 下的本地文件",
+                        text = "同时删除本地已下载文件",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -104,16 +105,16 @@ internal fun DownloadSectionCard(
     onEditTorrentEngine: (Rect) -> Unit,
     onEditStorageLocation: (Rect) -> Unit,
     onRequestStoragePermission: () -> Unit,
-    onEditMaxConcurrent: (Rect) -> Unit,
+    onEditMaxConcurrent: () -> Unit,
     onEditDownloadLimit: () -> Unit,
     onEditUploadLimit: () -> Unit,
+    onEditCellularDownloadLimit: () -> Unit,
 ) {
     val needsPermissionBanner =
         settings.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD && !hasAllFilesAccess
 
     var engineAnchor by remember { mutableStateOf(Rect.Zero) }
     var storageAnchor by remember { mutableStateOf(Rect.Zero) }
-    var maxConcurrentAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "下载引擎",
@@ -141,8 +142,7 @@ internal fun DownloadSectionCard(
             title = "同时下载数",
             icon = Icons.Rounded.Layers,
             value = "${settings.maxConcurrentDownloads}",
-            modifier = Modifier.onGloballyPositioned { maxConcurrentAnchor = it.boundsInRoot() },
-            onClick = { onEditMaxConcurrent(maxConcurrentAnchor) },
+            onClick = onEditMaxConcurrent,
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -162,6 +162,15 @@ internal fun DownloadSectionCard(
             value = formatRateLimitLabel(settings.uploadLimitKbps),
             onClick = onEditUploadLimit,
         )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "移动网络下载限制",
+            icon = Icons.Rounded.SignalCellularAlt,
+            value = formatCellularLimitLabel(settings.cellularDownloadLimitMb),
+            onClick = onEditCellularDownloadLimit,
+        )
     }
 }
 
@@ -172,7 +181,7 @@ internal fun NetworkDiscoverySectionCard(
     networkDiagnostics: EngineDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
-    onEditMaxConnections: (Rect) -> Unit,
+    onEditMaxConnections: () -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onTogglePreferTcpSpeed: (Boolean) -> Unit,
     onToggleEnableUtp: (Boolean) -> Unit,
@@ -185,7 +194,6 @@ internal fun NetworkDiscoverySectionCard(
     val supportsTcpPriority = activeEngineDescriptor?.supports(
         EngineCapability.TCP_PRIORITY,
     ) ?: false
-    var maxConnAnchor by remember { mutableStateOf(Rect.Zero) }
     val ipv6Enabled = settings.ipv6Mode != Ipv6Mode.IPV4_ONLY
     val bootstrapCount = settings.dhtBootstrapNodes
         .split(',')
@@ -196,8 +204,7 @@ internal fun NetworkDiscoverySectionCard(
             title = "最大连接数",
             icon = Icons.Rounded.Hub,
             value = "${settings.maxConnections}",
-            modifier = Modifier.onGloballyPositioned { maxConnAnchor = it.boundsInRoot() },
-            onClick = { onEditMaxConnections(maxConnAnchor) },
+            onClick = onEditMaxConnections,
         )
 
         SettingsDivider(insetStartDp = 52)

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -20,12 +19,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -255,4 +252,10 @@ internal fun formatRateLimitLabel(kbps: Int): String = when {
     kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
     kbps >= 1024 -> String.format(Locale.US, "%.1f MB/s", kbps / 1024f)
     else -> "$kbps KB/s"
+}
+
+internal fun formatCellularLimitLabel(limitMb: Int): String = when {
+    limitMb <= 0 -> "无限制"
+    limitMb >= 1024 && limitMb % 1024 == 0 -> "${limitMb / 1024} GB"
+    else -> "$limitMb MB"
 }

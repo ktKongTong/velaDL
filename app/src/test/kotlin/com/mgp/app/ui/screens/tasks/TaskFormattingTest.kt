@@ -2,6 +2,8 @@ package com.mgp.app.ui.screens.tasks
 
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
+import com.mgp.app.domain.model.fileKindLabel
+import com.mgp.app.domain.model.isArchiveFileName
 import com.mgp.app.engine.ProtocolFamily
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,5 +71,26 @@ class TaskFormattingTest {
             totalUploadSpeed = 0L,
         )
         assertEquals("已暂停 3 个任务", summary)
+    }
+
+    @Test
+    fun archiveClassification_andFileKindLabel() {
+        assertTrue(isArchiveFileName("movie.zip"))
+        assertTrue(isArchiveFileName("movie.rar"))
+        assertTrue(isArchiveFileName("movie.7z"))
+        assertTrue(isArchiveFileName("release.part1.rar"))
+        assertTrue(isArchiveFileName("archive.tar.gz"))
+        assertTrue(isArchiveFileName("split.001"))
+        assertFalse(isArchiveFileName("movie.mp4"))
+        assertFalse(isArchiveFileName("movie.2024"))
+
+        assertEquals("压缩包", fileKindLabel("movie.zip"))
+        assertEquals("压缩包", fileKindLabel("movie.rar"))
+        assertEquals("压缩包", fileKindLabel("movie.7z"))
+        assertEquals("压缩包", fileKindLabel("release.part1.rar"))
+        assertEquals("压缩包", fileKindLabel("archive.tar.gz"))
+        assertEquals("视频", fileKindLabel("movie.mkv"))
+        assertEquals("字幕", fileKindLabel("movie.ass"))
+        assertEquals("其他", fileKindLabel("readme.txt"))
     }
 }

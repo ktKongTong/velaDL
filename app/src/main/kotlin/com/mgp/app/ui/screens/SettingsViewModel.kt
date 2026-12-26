@@ -14,6 +14,9 @@ import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.data.remote.AppProxyConfig
 import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.remote.TrackerListClient
+import com.mgp.app.data.update.AppReleaseInfo
+import com.mgp.app.data.update.AppUpdateChecker
+import com.mgp.app.data.update.UpdateCheckResult
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.data.remote.metadata.TmdbMetadataClient
 import com.mgp.app.data.remote.metadata.BangumiApiClient
@@ -27,18 +30,18 @@ import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.domain.repository.SettingsRepository
+import com.mgp.app.download.CellularDownloadGuard
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.engine.EngineDescriptor
 import com.mgp.app.engine.EngineDiagnostics
 import com.mgp.app.engine.EngineNetworkConfig
 import com.mgp.app.engine.EngineRegistry
 import com.mgp.app.engine.ProtocolFamily
+import com.mgp.app.network.NetworkMonitor
+import com.mgp.app.network.NetworkSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
@@ -88,7 +91,14 @@ class SettingsViewModel(
     private val httpClient: HttpClient,
     private val json: Json,
     private val proxySelector: DynamicAppProxySelector,
+    private val networkMonitor: NetworkMonitor,
+    private val cellularDownloadGuard: CellularDownloadGuard,
+    private val appUpdateChecker: AppUpdateChecker,
 ) : ViewModel() {
+    val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
+    val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
+    val availableUpdate: StateFlow<AppReleaseInfo?> = appUpdateChecker.availableUpdate
+    val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = appUpdateChecker.pendingAutoPrompt
     fun appContextPublic(): android.content.Context = appContext
 
     val manifestsById: Map<String, PluginManifest>
@@ -157,6 +167,25 @@ class SettingsViewModel(
 
     fun setDynamicColor(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setDynamicColorEnabled(enabled) }
+    }
+
+    fun setAutoCheckUpdate(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoCheckUpdate(enabled) }
+    }
+
+    fun checkForUpdateManually(onResult: (UpdateCheckResult) -> Unit) {
+        viewModelScope.launch {
+            val result = appUpdateChecker.checkManually()
+            onResult(result)
+        }
+    }
+
+    fun dismissUpdatePrompt() {
+        appUpdateChecker.dismissAutoPrompt()
+    }
+
+    fun ignoreUpdate(tagName: String) {
+        viewModelScope.launch { appUpdateChecker.ignoreUpdate(tagName) }
     }
 
     fun setStorageMode(mode: DownloadStorageMode) {
@@ -239,6 +268,14 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setSpeedLimits(dl, ul)
             pushEngineConfig(downloadLimitKbps = dl, uploadLimitKbps = ul)
+        }
+    }
+
+    fun setCellularDownloadLimitMb(limitMb: Int) {
+        val clamped = limitMb.coerceAtLeast(0)
+        viewModelScope.launch {
+            settingsRepository.setCellularDownloadLimitMb(clamped)
+            cellularDownloadGuard.onLimitChanged(clamped)
         }
     }
 

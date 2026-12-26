@@ -43,7 +43,9 @@ import com.mgp.app.ui.navigation.LocalWallpaperBackdrop
 import com.mgp.app.ui.screens.tasks.ACTIVE_TASK_STATUSES
 import com.mgp.app.ui.screens.tasks.CloudMirrorDialog
 import com.mgp.app.ui.screens.tasks.DeleteTasksConfirmDialog
+import com.mgp.app.ui.screens.tasks.EditTaskFilesSheet
 import com.mgp.app.ui.screens.tasks.TaskCard
+import com.mgp.app.ui.screens.tasks.TaskDetailSheet
 import com.mgp.app.ui.screens.tasks.TasksGroupStatusHeader
 import com.mgp.app.ui.screens.tasks.TasksSelectionBatchBar
 import com.mgp.app.ui.screens.tasks.TasksTopBar
@@ -63,6 +65,8 @@ fun TasksScreen(
     var deleteCandidate by remember { mutableStateOf<DownloadTask?>(null) }
     var deleteLocalFilesChecked by remember { mutableStateOf(false) }
     var cloudMirrorCandidate by remember { mutableStateOf<DownloadTask?>(null) }
+    var detailTaskHash by remember { mutableStateOf<String?>(null) }
+    var editFilesTaskHash by remember { mutableStateOf<String?>(null) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var batchDeleteLocalFiles by remember { mutableStateOf(false) }
     var showClearCompletedDialog by remember { mutableStateOf(false) }
@@ -178,7 +182,7 @@ fun TasksScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(
                         start = 20.dp,
                         end = 20.dp,
@@ -220,7 +224,6 @@ fun TasksScreen(
                         val isQueued = task.infoHash.lowercase() in state.queuedTaskIds
                         TaskCard(
                             task = task,
-                            engineLabel = viewModel.engineLabel(task),
                             isQueued = isQueued,
                             isSelectionMode = state.isSelectionMode,
                             isSelected = task.infoHash in state.selectedTaskHashes,
@@ -228,6 +231,7 @@ fun TasksScreen(
                             isLaunchingPlay = state.pendingPlayKey?.first == task.infoHash,
                             pendingPlayFileIndex = pendingFileIndex,
                             modifier = Modifier.animateItem(),
+                            onOpenDetail = { detailTaskHash = task.infoHash },
                             onToggleExpand = { viewModel.toggleExpanded(task.infoHash) },
                             onEnterSelectionMode = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -244,6 +248,7 @@ fun TasksScreen(
                             },
                             supportsCloudMirror = viewModel.supportsCloudMirror(task),
                             onEditCloudMirror = { cloudMirrorCandidate = task },
+                            onEditFiles = { editFilesTaskHash = task.infoHash },
                             onRequestDelete = {
                                 deleteLocalFilesChecked = false
                                 deleteCandidate = task
@@ -314,6 +319,38 @@ fun TasksScreen(
         }
     }
 
+    val detailTask = detailTaskHash?.let { hash -> state.tasks.firstOrNull { it.infoHash == hash } }
+    detailTask?.let { task ->
+        val pendingFileIndex = if (state.pendingPlayKey?.first == task.infoHash) {
+            state.pendingPlayKey?.second
+        } else {
+            null
+        }
+        TaskDetailSheet(
+            task = task,
+            engineDisplayName = viewModel.engineDisplayName(task),
+            isQueued = task.infoHash.lowercase() in state.queuedTaskIds,
+            isLaunchingPlay = state.pendingPlayKey?.first == task.infoHash,
+            pendingPlayFileIndex = pendingFileIndex,
+            supportsCloudMirror = viewModel.supportsCloudMirror(task),
+            onDismiss = { detailTaskHash = null },
+            onPause = { viewModel.pauseTask(task.infoHash) },
+            onResume = { viewModel.resumeTask(task.infoHash) },
+            onPlayFile = { file -> viewModel.playTaskFile(task, file) },
+            onEditCloudMirror = { cloudMirrorCandidate = task },
+            onEditFiles = { editFilesTaskHash = task.infoHash },
+            onCopyText = { label, text, toastMessage ->
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+                viewModel.notifyCopied(toastMessage)
+            },
+            onRequestDelete = {
+                deleteLocalFilesChecked = false
+                deleteCandidate = task
+            },
+        )
+    }
+
     deleteCandidate?.let { candidate ->
         DeleteTasksConfirmDialog(
             title = "删除任务",
@@ -322,6 +359,12 @@ fun TasksScreen(
             deleteLocalFiles = deleteLocalFilesChecked,
             onDeleteLocalFilesChange = { deleteLocalFilesChecked = it },
             onConfirm = {
+                if (detailTaskHash == candidate.infoHash) {
+                    detailTaskHash = null
+                }
+                if (editFilesTaskHash == candidate.infoHash) {
+                    editFilesTaskHash = null
+                }
                 viewModel.deleteTask(candidate, deleteLocalFilesChecked)
                 deleteCandidate = null
             },
@@ -368,6 +411,18 @@ fun TasksScreen(
                 cloudMirrorCandidate = null
             },
             onDismiss = { cloudMirrorCandidate = null },
+        )
+    }
+
+    val editFilesTask = editFilesTaskHash?.let { hash -> state.tasks.firstOrNull { it.infoHash == hash } }
+    editFilesTask?.let { task ->
+        EditTaskFilesSheet(
+            task = task,
+            onDismiss = { editFilesTaskHash = null },
+            onSave = { selectedIndices ->
+                editFilesTaskHash = null
+                viewModel.updateTaskSelectedFiles(task.infoHash, selectedIndices)
+            },
         )
     }
 }
