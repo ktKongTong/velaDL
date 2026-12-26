@@ -8,14 +8,15 @@
   "configSchema": [
     {
       "key": "baseUrl",
-      "label": "RSS 镜像地址",
+      "label": "RSS 地址",
       "type": "url",
       "required": true,
-      "default": "https://nyaa.si/?page=rss",
-      "placeholder": "https://nyaa.si/?page=rss",
+      "default": "https://nyaa.si",
+      "placeholder": "https://nyaa.si",
       "presets": [
-        { "label": "Nyaa.si", "value": "https://nyaa.si/?page=rss" },
-        { "label": "Nyaa.land 镜像", "value": "https://nyaa.land/?page=rss" }
+        { "label": "Nyaa.si", "value": "https://nyaa.si" },
+        { "label": "Nyaa.land", "value": "https://nyaa.land" },
+        { "label": "cn.nyaa.net", "value": "https://cn.nyaa.net" }
       ]
     }
   ],
@@ -27,7 +28,7 @@
     "supportsSeeders": true,
     "supportsSize": true
   },
-  "allowedHosts": ["nyaa.si", "nyaa.land"],
+  "allowedHosts": ["nyaa.si", "nyaa.land", "cn.nyaa.net"],
   "sortOptions": [
     { "id": "default", "label": "综合", "metric": "default" },
     { "id": "seeders", "label": "做种", "metric": "seeders" },

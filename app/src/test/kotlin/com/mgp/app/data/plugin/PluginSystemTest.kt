@@ -57,7 +57,7 @@ class PluginSystemTest {
             mapOf(
                 "mikan_rss" to PluginSourceOverride(
                     enabled = false,
-                    config = mapOf("baseUrl" to "https://mikanime.tv/RSS/Search"),
+                    config = mapOf("baseUrl" to "https://mikanime.tv"),
                 ),
                 "removed_plugin" to PluginSourceOverride(enabled = true),
             ),
@@ -65,7 +65,7 @@ class PluginSystemTest {
         assertEquals(2, overridden.size)
         val mikanResolved = overridden.first { it.id == "mikan_rss" }
         assertFalse(mikanResolved.enabled)
-        assertEquals("https://mikanime.tv/RSS/Search", mikanResolved.baseUrl)
+        assertEquals("https://mikanime.tv", mikanResolved.baseUrl)
     }
 
     @Test
@@ -156,14 +156,14 @@ class PluginSystemTest {
 
         val raw = """
             {
-              "mikan_rss": {"enabled": true, "config": {"baseUrl": "https://mikanime.tv/RSS/Search"}},
+              "mikan_rss": {"enabled": true, "config": {"baseUrl": "https://mikanime.tv"}},
               "broken": "not-an-object",
               "knaben": {"enabled": false}
             }
         """.trimIndent()
         val decoded = SettingsDataStore.decodeOverridesLeniently(json, raw)
         assertEquals(setOf("mikan_rss", "knaben"), decoded.keys)
-        assertEquals("https://mikanime.tv/RSS/Search", decoded["mikan_rss"]?.config?.get("baseUrl"))
+        assertEquals("https://mikanime.tv", decoded["mikan_rss"]?.config?.get("baseUrl"))
         assertEquals(false, decoded["knaben"]?.enabled)
     }
 
@@ -198,6 +198,46 @@ class PluginSystemTest {
             ),
         )
         assertTrue(configuredAndEnabled.single().enabled)
+    }
+
+    @Test
+    fun pluginManifestDocsUrl_isDeclaredInJavbusAndRejectsUnsafeSchemes() {
+        val javbus = loadPlugin("javbus_api")
+        assertEquals("https://github.com/ovnrain/javbus-api", javbus.manifest.safeDocsUrl)
+        assertEquals("查看 JavBus API 文档", javbus.manifest.docsLabel)
+
+        val httpAllowed = PluginManifest(id = "a", name = "A", docsUrl = " http://example.com/docs ")
+        assertEquals("http://example.com/docs", httpAllowed.safeDocsUrl)
+
+        listOf("javascript:alert(1)", "file:///etc/passwd", "intent://foo", "   ", null).forEach { bad ->
+            val m = PluginManifest(id = "x", name = "X", docsUrl = bad)
+            assertEquals("Expected null for docsUrl=$bad", null, m.safeDocsUrl)
+        }
+    }
+
+    @Test
+    fun builtinPlugins_declareBareOriginBaseUrls() {
+        val originRegex = Regex("^https://[^/?#]+$")
+        listOf(
+            "nyaa_rss",
+            "sukebei_rss",
+            "acgrip_rss",
+            "mikan_rss",
+            "knaben",
+            "torrentscsv",
+            "yts",
+        ).forEach { id ->
+            val manifest = loadPlugin(id).manifest
+            assertTrue("$id defaultBaseUrl should be bare origin: ${manifest.defaultBaseUrl}", originRegex.matches(manifest.defaultBaseUrl))
+            manifest.baseUrlPresets.forEach { preset ->
+                assertTrue("$id preset '${preset.label}' should be bare origin: ${preset.value}", originRegex.matches(preset.value))
+                assertFalse("$id preset '${preset.label}' should not contain 镜像", preset.label.contains("镜像"))
+                assertFalse("$id preset '${preset.label}' should not contain 官方", preset.label.contains("官方"))
+            }
+            manifest.configSchema.forEach { field ->
+                assertFalse("$id field '${field.label}' should not contain 镜像", field.label.contains("镜像"))
+            }
+        }
     }
 
     @Test

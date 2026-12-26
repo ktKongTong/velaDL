@@ -11,13 +11,13 @@
       "label": "API 节点地址",
       "type": "url",
       "required": true,
-      "default": "https://yts.pw/api/v2",
-      "placeholder": "https://yts.pw/api/v2",
+      "default": "https://yts.pw",
+      "placeholder": "https://yts.pw",
       "presets": [
-        { "label": "YTS.PW (官方)", "value": "https://yts.pw/api/v2" },
-        { "label": "Accel 镜像", "value": "https://movies-api.accel.li/api/v2" },
-        { "label": "YTS.GG", "value": "https://yts.gg/api/v2" },
-        { "label": "YTS.LT", "value": "https://yts.lt/api/v2" }
+        { "label": "YTS.PW", "value": "https://yts.pw" },
+        { "label": "movies-api.accel.li", "value": "https://movies-api.accel.li" },
+        { "label": "YTS.GG", "value": "https://yts.gg" },
+        { "label": "YTS.LT", "value": "https://yts.lt" }
       ]
     }
   ],

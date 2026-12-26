@@ -11,10 +11,10 @@
       "label": "API 地址",
       "type": "url",
       "required": true,
-      "default": "https://api.knaben.org/v1",
-      "placeholder": "https://api.knaben.org/v1",
+      "default": "https://api.knaben.org",
+      "placeholder": "https://api.knaben.org",
       "presets": [
-        { "label": "官方 API", "value": "https://api.knaben.org/v1" }
+        { "label": "api.knaben.org", "value": "https://api.knaben.org" }
       ]
     }
   ],

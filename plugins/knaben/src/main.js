@@ -1,10 +1,11 @@
+import { resolveEndpointUrl } from "../../_shared/http.js";
 import { extractInfoHash } from "../../_shared/magnet.js";
 import { classifyKnabenCategory, buildKnabenItem } from "./item.js";
 
 const PAGE_SIZE = 35;
 
 export async function search(req) {
-  const baseUrl = (req.source.baseUrl || "").trim();
+  const baseUrl = resolveEndpointUrl(req.source.baseUrl, "https://api.knaben.org", "/v1");
   const from = Math.max(0, parseInt(req.cursor || "0", 10) || 0);
   const payload = JSON.stringify({
     query: (req.query || "").trim(),

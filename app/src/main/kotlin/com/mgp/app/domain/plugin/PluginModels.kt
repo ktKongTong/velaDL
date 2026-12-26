@@ -16,6 +16,8 @@ data class PluginManifest(
     val version: String = "1.0.0",
     val description: String = "",
     val icon: String = "rss",
+    val docsUrl: String? = null,
+    val docsLabel: String? = null,
     val defaultEnabled: Boolean = true,
     val configSchema: List<PluginConfigFieldSpec> = emptyList(),
     val capabilities: PluginCapabilities = PluginCapabilities(),
@@ -44,6 +46,12 @@ data class PluginManifest(
 
     val defaultBaseUrl: String
         get() = configSchema.firstOrNull { it.key == "baseUrl" }?.default.orEmpty()
+
+    val safeDocsUrl: String?
+        get() = docsUrl?.trim()?.takeIf { url ->
+            url.startsWith("https://", ignoreCase = true) ||
+                url.startsWith("http://", ignoreCase = true)
+        }
 
     /** True when every required field has a non-blank value in [config]. */
     fun isConfigured(config: Map<String, String>): Boolean =

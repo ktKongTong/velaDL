@@ -1,10 +1,10 @@
-import { fetchText } from "../../_shared/http.js";
+import { fetchText, resolveEndpointUrl } from "../../_shared/http.js";
 import { findRssItems } from "../../_shared/rss.js";
 import { parseMikanItem } from "./parser.js";
 import { buildMikanItem } from "./item.js";
 
 export async function search(req) {
-  const base = (req.source.baseUrl || "https://mikanani.me/RSS/Search").trim();
+  const base = resolveEndpointUrl(req.source.baseUrl, "https://mikanani.me", "/RSS/Search");
   const encoded = encodeURIComponent((req.query || "").trim());
   const sep = base.indexOf("?") >= 0 ? "&" : "?";
   const xml = await fetchText(base + sep + "searchstr=" + encoded);

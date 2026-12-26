@@ -1,8 +1,8 @@
-import { fetchText } from "../../_shared/http.js";
+import { fetchText, resolveEndpointUrl } from "../../_shared/http.js";
 import { PAGE_SIZE, buildYtsTorrents, buildYtsSearchItem, buildYtsDetail } from "./item.js";
 
 export async function search(req) {
-  const base = (req.source.baseUrl || "https://yts.pw/api/v2").trim().replace(/\/+$/, "");
+  const base = resolveEndpointUrl(req.source.baseUrl, "https://yts.pw", "/api/v2");
   const page = Math.max(1, parseInt(req.cursor || "1", 10) || 1);
   const encoded = encodeURIComponent((req.query || "").trim());
   const url = base + "/list_movies.json?query_term=" + encoded + "&limit=" + PAGE_SIZE + "&page=" + page + "&sort_by=seeds";

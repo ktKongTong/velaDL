@@ -11,10 +11,10 @@
       "label": "API 地址",
       "type": "url",
       "required": true,
-      "default": "https://torrents-csv.com/service/search",
-      "placeholder": "https://torrents-csv.com/service/search",
+      "default": "https://torrents-csv.com",
+      "placeholder": "https://torrents-csv.com",
       "presets": [
-        { "label": "官方站", "value": "https://torrents-csv.com/service/search" }
+        { "label": "torrents-csv.com", "value": "https://torrents-csv.com" }
       ]
     }
   ],

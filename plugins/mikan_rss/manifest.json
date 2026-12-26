@@ -8,14 +8,14 @@
   "configSchema": [
     {
       "key": "baseUrl",
-      "label": "RSS 镜像地址",
+      "label": "RSS 地址",
       "type": "url",
       "required": true,
-      "default": "https://mikanani.me/RSS/Search",
-      "placeholder": "https://mikanani.me/RSS/Search",
+      "default": "https://mikanani.me",
+      "placeholder": "https://mikanani.me",
       "presets": [
-        { "label": "Mikanani.me", "value": "https://mikanani.me/RSS/Search" },
-        { "label": "Mikanime.tv 镜像", "value": "https://mikanime.tv/RSS/Search" }
+        { "label": "Mikanani.me", "value": "https://mikanani.me" },
+        { "label": "Mikanime.tv", "value": "https://mikanime.tv" }
       ]
     }
   ],

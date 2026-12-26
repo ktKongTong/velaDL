@@ -2,24 +2,24 @@ package com.mgp.app.ui.screens.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -35,23 +35,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginConfigFieldSpec
 import com.mgp.app.domain.plugin.PluginManifest
@@ -60,7 +56,6 @@ import com.mgp.app.ui.screens.isValidHttpUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.mgp.app.ui.components.liquid.LiquidButton
-import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.liquid.LiquidSwitch
 import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
@@ -70,6 +65,8 @@ import com.mgp.app.ui.components.AppSheetAction
 import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.components.PluginSourceIcon
 import com.mgp.app.ui.components.PrismSection
+import com.mgp.app.ui.components.PrismSpacing
+import com.mgp.app.ui.components.PrismText
 
 /**
  * Source plugin management detail page (full page inside rootBackdrop layer, not a sheet).
@@ -351,6 +348,7 @@ private fun SourceConfigFormSheet(
 ) {
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
+    val uriHandler = LocalUriHandler.current
     val defaultConfig = remember(manifest.id) { manifest.defaultConfig() }
     var draft by remember(source.id) {
         mutableStateOf(LinkedHashMap<String, String>().apply {
@@ -504,6 +502,36 @@ private fun SourceConfigFormSheet(
                             title = "默认配置",
                             value = "无需设置",
                             showChevron = false,
+                        )
+                    }
+                }
+                val docsUrl = manifest.safeDocsUrl
+                if (docsUrl != null) {
+                    val docsLabel = manifest.docsLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "查看官方文档"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(horizontal = PrismSpacing.pageMargin)
+                            .padding(top = PrismSpacing.footerTopGap)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                runCatching { uriHandler.openUri(docsUrl) }
+                                    .onFailure { toast?.show("无法打开文档链接") }
+                            },
+                    ) {
+                        Text(
+                            text = docsLabel,
+                            style = PrismText.footnote,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
                         )
                     }
                 }

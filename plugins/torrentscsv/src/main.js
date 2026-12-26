@@ -1,3 +1,4 @@
+import { resolveEndpointUrl } from "../../_shared/http.js";
 import { buildMagnetUri } from "../../_shared/magnet.js";
 import { buildTorrentsCsvItem } from "./item.js";
 
@@ -8,7 +9,7 @@ function utf8ByteLength(str) {
 }
 
 export async function search(req) {
-  const base = (req.source.baseUrl || "").trim();
+  const base = resolveEndpointUrl(req.source.baseUrl, "https://torrents-csv.com", "/service/search");
   const query = (req.query || "").trim();
   if (utf8ByteLength(query) < 3) {
     throw new Error("关键词过短（至少需要 3 个字符或 1 个汉字）");

@@ -8,14 +8,14 @@
   "configSchema": [
     {
       "key": "baseUrl",
-      "label": "RSS 镜像地址",
+      "label": "RSS 地址",
       "type": "url",
       "required": true,
-      "default": "https://sukebei.nyaa.si/?page=rss",
-      "placeholder": "https://sukebei.nyaa.si/?page=rss",
+      "default": "https://sukebei.nyaa.si",
+      "placeholder": "https://sukebei.nyaa.si",
       "presets": [
-        { "label": "Sukebei.nyaa.si", "value": "https://sukebei.nyaa.si/?page=rss" },
-        { "label": "Sukebei.land 镜像", "value": "https://sukebei.nyaa.land/?page=rss" }
+        { "label": "Sukebei.nyaa.si", "value": "https://sukebei.nyaa.si" },
+        { "label": "Sukebei.nyaa.land", "value": "https://sukebei.nyaa.land" }
       ]
     }
   ],

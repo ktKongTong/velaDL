@@ -197,7 +197,7 @@ test("nyaa_rss parses raw XML with txml including CDATA, entities, and nyaa:* fi
 </rss>`;
   const url = "https://nyaa.si/?page=rss&q=frieren";
   const ns = await loadBundledPlugin("nyaa_rss", createMockBridge({ [url]: xml }));
-  const res = await ns.search({ source: { id: "nyaa_rss", baseUrl: "https://nyaa.si/?page=rss" }, query: "frieren" });
+  const res = await ns.search({ source: { id: "nyaa_rss", baseUrl: "https://nyaa.si" }, query: "frieren" });
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].infoHash, "a".repeat(40));
   assert.equal(res.items[0].title, "[SubsPlease] Frieren & Friends '01' (1080p).mkv");
@@ -221,7 +221,7 @@ test("mikan_rss parses raw XML with nested <torrent> element and entity decoding
 </item></channel></rss>`;
   const url = "https://mikanani.me/RSS/Search?searchstr=tom";
   const ns = await loadBundledPlugin("mikan_rss", createMockBridge({ [url]: xml }));
-  const res = await ns.search({ source: { id: "mikan_rss", baseUrl: "https://mikanani.me/RSS/Search" }, query: "tom" });
+  const res = await ns.search({ source: { id: "mikan_rss", baseUrl: "https://mikanani.me" }, query: "tom" });
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].title, "Tom & Jerry 'EP02'");
   assert.equal(res.items[0].infoHash, hash);
@@ -251,7 +251,8 @@ test("torznab_rss parses raw XML with <torznab:attr>", async () => {
 });
 
 test("knaben uses fetch POST with JSON body", async () => {
-  const url = "https://knaben.example/api";
+  const baseUrl = "https://knaben.example";
+  const url = `${baseUrl}/v1`;
   const body = JSON.stringify({
     hits: [
       {
@@ -268,7 +269,7 @@ test("knaben uses fetch POST with JSON body", async () => {
   });
   const bridge = createMockBridge({ [`POST ${url}`]: body });
   const ns = await loadBundledPlugin("knaben", bridge);
-  const res = await ns.search({ source: { id: "knaben", baseUrl: url }, query: "frieren" });
+  const res = await ns.search({ source: { id: "knaben", baseUrl }, query: "frieren" });
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].infoHash, "d".repeat(40));
   assert.equal(bridge.calls[0].method, "POST");
@@ -284,7 +285,60 @@ test("plugin fetch surfaces HTTP failures as errors", async () => {
     createMockBridge({ [url]: { status: 503, statusText: "Service Unavailable", body: "busy" } })
   );
   await assert.rejects(
-    () => ns.search({ source: { id: "nyaa_rss", baseUrl: "https://nyaa.si/?page=rss" }, query: "frieren" }),
+    () => ns.search({ source: { id: "nyaa_rss", baseUrl: "https://nyaa.si" }, query: "frieren" }),
     /HTTP 503/
   );
+});
+
+test("bare origin baseUrls resolve to default plugin endpoints", async () => {
+  const emptyRss = `<rss version="2.0"><channel></channel></rss>`;
+
+  const nyaa = await loadBundledPlugin(
+    "nyaa_rss",
+    createMockBridge({ "GET https://nyaa.land/?page=rss&q=frieren": emptyRss })
+  );
+  const nyaaRes = await nyaa.search({ source: { id: "nyaa_rss", baseUrl: "https://nyaa.land/" }, query: "frieren" });
+  assert.equal(nyaaRes.items.length, 0);
+
+  const sukebei = await loadBundledPlugin(
+    "sukebei_rss",
+    createMockBridge({ "GET https://sukebei.nyaa.si/?page=rss&q=abc": emptyRss })
+  );
+  assert.equal((await sukebei.search({ source: { id: "sukebei_rss", baseUrl: "https://sukebei.nyaa.si" }, query: "abc" })).items.length, 0);
+
+  const acgrip = await loadBundledPlugin(
+    "acgrip_rss",
+    createMockBridge({ "GET https://acg.rip/.xml?term=frieren": emptyRss })
+  );
+  assert.equal((await acgrip.search({ source: { id: "acgrip_rss", baseUrl: "https://acg.rip" }, query: "frieren" })).items.length, 0);
+
+  const mikan = await loadBundledPlugin(
+    "mikan_rss",
+    createMockBridge({ "GET https://mikanani.me/RSS/Search?searchstr=frieren": emptyRss })
+  );
+  assert.equal((await mikan.search({ source: { id: "mikan_rss", baseUrl: "https://mikanani.me" }, query: "frieren" })).items.length, 0);
+
+  const knabenBridge = createMockBridge({
+    "POST https://api.knaben.org/v1": JSON.stringify({ hits: [], total: { value: 0 } })
+  });
+  const knaben = await loadBundledPlugin("knaben", knabenBridge);
+  assert.equal((await knaben.search({ source: { id: "knaben", baseUrl: "https://api.knaben.org" }, query: "frieren" })).items.length, 0);
+  assert.equal(knabenBridge.calls[0].url, "https://api.knaben.org/v1");
+
+  const tcsv = await loadBundledPlugin(
+    "torrentscsv",
+    createMockBridge({ "GET https://torrents-csv.com/service/search?q=frieren&size=30": JSON.stringify({ torrents: [] }) })
+  );
+  assert.equal((await tcsv.search({ source: { id: "torrentscsv", baseUrl: "https://torrents-csv.com" }, query: "frieren" })).items.length, 0);
+
+  const yts = await loadBundledPlugin(
+    "yts",
+    createMockBridge({
+      "GET https://yts.pw/api/v2/list_movies.json?query_term=dune&limit=20&page=1&sort_by=seeds": JSON.stringify({
+        status: "ok",
+        data: { movies: [], movie_count: 0 }
+      })
+    })
+  );
+  assert.equal((await yts.search({ source: { id: "yts", baseUrl: "https://yts.pw" }, query: "dune" })).items.length, 0);
 });

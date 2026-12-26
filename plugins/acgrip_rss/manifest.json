@@ -11,10 +11,10 @@
       "label": "RSS 地址",
       "type": "url",
       "required": true,
-      "default": "https://acg.rip/.xml",
-      "placeholder": "https://acg.rip/.xml",
+      "default": "https://acg.rip",
+      "placeholder": "https://acg.rip",
       "presets": [
-        { "label": "ACG.RIP", "value": "https://acg.rip/.xml" }
+        { "label": "ACG.RIP", "value": "https://acg.rip" }
       ]
     }
   ],
