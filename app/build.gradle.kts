@@ -1,19 +1,6 @@
-import java.io.File
-import javax.inject.Inject
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.Property
-import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
+import mgp.build.CollectBuiltinPluginsTask
+import mgp.build.registerMgpPluginTasks
 import org.gradle.api.tasks.testing.Test
-import org.gradle.process.ExecOperations
 
 plugins {
     alias(libs.plugins.android.application)
@@ -137,95 +124,13 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
-abstract class BuildBuiltinPluginsTask : DefaultTask() {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val pluginSources: ConfigurableFileCollection
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val buildScript: RegularFileProperty
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val rootPackageJson: RegularFileProperty
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val workspaceYaml: RegularFileProperty
-
-    @get:Input
-    abstract val workingDirPath: Property<String>
-
-    @get:Input
-    abstract val nodeExecutable: Property<String>
-
-    @get:OutputDirectory
-    abstract val outputDir: DirectoryProperty
-
-    @get:Inject
-    abstract val execOperations: ExecOperations
-
-    @TaskAction
-    fun buildPlugins() {
-        val repoRoot = File(workingDirPath.get())
-        val tsdownDir = File(repoRoot, "node_modules/tsdown")
-        if (!tsdownDir.exists()) {
-            error("Missing node_modules/tsdown. Run `pnpm install` in ${repoRoot.absolutePath} first.")
-        }
-        val outPluginsDir = outputDir.get().dir("plugins").asFile
-        execOperations.exec {
-            workingDir = repoRoot
-            commandLine(
-                nodeExecutable.get(),
-                buildScript.get().asFile.absolutePath,
-                "--out",
-                outPluginsDir.absolutePath,
-            )
-        }
-    }
-}
-
-private fun resolveNodeExecutable(): String {
-    System.getenv("NODE_BINARY")?.takeIf { it.isNotBlank() && File(it).canExecute() }?.let { return it }
-    val pathEntries = System.getenv("PATH").orEmpty().split(File.pathSeparator)
-    for (dir in pathEntries) {
-        if (dir.isBlank()) continue
-        val candidate = File(dir, if (File.separatorChar == '\\') "node.exe" else "node")
-        if (candidate.canExecute()) return candidate.absolutePath
-    }
-    val home = System.getProperty("user.home").orEmpty()
-    val fallbacks = listOf(
-        "$home/.local/share/mise/installs/node/latest/bin/node",
-        "/opt/homebrew/bin/node",
-        "/usr/local/bin/node",
-        "/usr/bin/node",
-    )
-    return fallbacks.firstOrNull { File(it).canExecute() } ?: "node"
-}
-
-val repoRootDir = rootProject.layout.projectDirectory
-val buildBuiltinPlugins = tasks.register<BuildBuiltinPluginsTask>("buildBuiltinPlugins") {
-    group = "build"
-    description = "Bundles built-in JS plugins from the root pnpm workspace into Android assets."
-    pluginSources.from(
-        repoRootDir.dir("plugins").asFileTree.matching {
-            exclude("**/node_modules/**", "**/dist/**", "**/*.test.*")
-        },
-    )
-    buildScript.set(repoRootDir.file("scripts/build-plugins.mjs"))
-    rootPackageJson.set(repoRootDir.file("package.json"))
-    workspaceYaml.set(repoRootDir.file("pnpm-workspace.yaml"))
-    workingDirPath.set(repoRootDir.asFile.absolutePath)
-    nodeExecutable.set(providers.provider { resolveNodeExecutable() })
-    outputDir.set(layout.buildDirectory.dir("generated/builtin-plugins"))
-}
+val buildBuiltinPlugins = registerMgpPluginTasks()
 
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(
             buildBuiltinPlugins,
-            BuildBuiltinPluginsTask::outputDir,
+            CollectBuiltinPluginsTask::outputDir,
         )
     }
 }
