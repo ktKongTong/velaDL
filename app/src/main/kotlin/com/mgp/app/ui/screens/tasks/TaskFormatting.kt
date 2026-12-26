@@ -3,7 +3,6 @@ package com.mgp.app.ui.screens.tasks
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.formatSpeed
-import com.mgp.app.engine.ProtocolFamily
 import java.util.Locale
 
 internal val ACTIVE_TASK_STATUSES: Set<TaskStatus> = setOf(
@@ -74,7 +73,7 @@ internal fun formatTaskGroupSummary(
             append(" · 排队 $queuedCount")
         }
         append(" · ↓ ${formatSpeed(totalDownloadSpeed)}")
-        if (totalUploadSpeed > 0L || runningTasks.any { it.protocolFamily == ProtocolFamily.TORRENT }) {
+        if (totalUploadSpeed > 0L) {
             append(" · ↑ ${formatSpeed(totalUploadSpeed)}")
         }
     }

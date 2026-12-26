@@ -14,6 +14,7 @@ import com.mgp.app.domain.resolver.ResolverContext
 import com.mgp.app.download.DownloadTaskManager
 import com.mgp.app.download.resolveToSpec
 import com.mgp.app.engine.EngineRegistry
+import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.player.ExternalPlayerLauncher
 import com.mgp.app.player.PlayerLaunchResult
 import com.mgp.app.resolver.DownloadLinkResolverPipeline
@@ -320,6 +321,10 @@ class TasksViewModel(
 
     fun supportsCloudMirror(task: DownloadTask): Boolean =
         downloadTaskManager.supportsCloudMirror(task)
+
+    fun engineLabel(task: DownloadTask): String =
+        engineRegistry.get(task.engineId)?.descriptor?.shortLabel?.takeIf { it.isNotBlank() }
+            ?: if (task.protocolFamily == ProtocolFamily.HTTP) "HTTPS" else "BT"
 
     fun notifyLinkCopied() {
         showNotice("已复制下载链接", autoDismissMs = 2_000L)

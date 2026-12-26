@@ -8,6 +8,7 @@ import androidx.room3.Query
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
 import com.mgp.app.domain.model.DownloadTask
+import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.engine.ProtocolFamily
@@ -40,12 +41,16 @@ data class DownloadTaskEntity(
     val cloudMirrorUrl: String? = null,
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
+    val mediaInfoJson: String? = null,
 )
 
 fun DownloadTaskEntity.toDomain(): DownloadTask {
     val parsedFiles = runCatching {
         dbJson.decodeFromString<List<TorrentFileEntry>>(filesJson)
     }.getOrDefault(emptyList())
+    val parsedMediaInfo = mediaInfoJson?.let { raw ->
+        runCatching { dbJson.decodeFromString<MediaInfo>(raw) }.getOrNull()
+    }
 
     return DownloadTask(
         infoHash = infoHash,
@@ -70,6 +75,7 @@ fun DownloadTaskEntity.toDomain(): DownloadTask {
         cloudMirrorUrl = cloudMirrorUrl,
         errorMessage = errorMessage,
         createdAtEpochMs = createdAtEpochMs,
+        mediaInfo = parsedMediaInfo,
     )
 }
 
@@ -93,6 +99,7 @@ fun DownloadTask.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
     cloudMirrorUrl = cloudMirrorUrl,
     errorMessage = errorMessage,
     createdAtEpochMs = createdAtEpochMs,
+    mediaInfoJson = mediaInfo?.let { dbJson.encodeToString(it) },
 )
 
 @Dao
@@ -115,7 +122,7 @@ interface DownloadTaskDao {
 
 @Database(
     entities = [DownloadTaskEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

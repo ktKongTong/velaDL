@@ -12,6 +12,7 @@ import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
+import com.mgp.app.domain.model.MediaSource
 import com.mgp.app.domain.model.ParsedReleaseTitle
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginFilterState
@@ -355,6 +356,19 @@ class SearchViewModel(
         onViewTasks: (() -> Unit)? = null,
     ) {
         val action = resource.downloadAction
+        val detail = pluginDetailFlow.value.detail
+        val detailMedia = detail?.takeIf {
+            !it.backdropUrl.isNullOrBlank() || it.title.isNotBlank()
+        }?.let { d ->
+            MediaInfo(
+                mediaId = "plugin:${sourceName}:${d.title.ifBlank { resource.id }}",
+                title = d.title.ifBlank { resource.title },
+                originalTitle = d.originalTitle,
+                coverUrl = d.backdropUrl?.takeIf { it.isNotBlank() },
+                summary = d.summary,
+                source = MediaSource.PLUGIN,
+            )
+        }
         val synthetic = MagnetResult(
             id = resource.id,
             title = action?.title?.takeIf { it.isNotBlank() } ?: resource.title,
@@ -365,6 +379,7 @@ class SearchViewModel(
             leechers = 0,
             sourceName = sourceName,
             torrentUrl = action?.torrentUrl ?: resource.torrentUrl,
+            inlineMedia = detailMedia,
         )
         startResultDownload(synthetic, onViewTasks)
     }
@@ -588,11 +603,25 @@ class SearchViewModel(
         }
     }
 
+    private fun resolveMediaForResult(result: MagnetResult): MediaInfo? {
+        resolvedMediaFlow.value[result.id]?.let { return it }
+        result.inlineMedia?.let { return it }
+        val card = result.pluginItem?.card ?: return null
+        val cover = card.coverUrl?.takeIf { it.isNotBlank() } ?: return null
+        return MediaInfo(
+            mediaId = "plugin:${result.sourceId.ifBlank { result.sourceName }}:${result.id}",
+            title = card.title.ifBlank { result.title },
+            coverUrl = cover,
+            source = MediaSource.PLUGIN,
+        )
+    }
+
     fun startResultDownload(
         result: MagnetResult,
         onViewTasks: (() -> Unit)? = null,
     ) {
         if (result.id in enqueuingIdsFlow.value) return
+        val media = resolveMediaForResult(result)
         viewModelScope.launch {
             enqueuingIdsFlow.update { it + result.id }
             try {
@@ -610,6 +639,7 @@ class SearchViewModel(
                         ),
                         sequential = sequential,
                         context = ResolverContext(),
+                        mediaInfo = media,
                     )
                     specResult.onSuccess { spec ->
                         val res = downloadTaskManager.enqueue(spec).getOrThrow()
@@ -634,6 +664,7 @@ class SearchViewModel(
                         titleHint = result.title,
                         totalBytesHint = result.sizeBytes,
                         sequential = sequential,
+                        mediaInfo = media,
                     ),
                 ).onSuccess { res ->
                     addedIdsFlow.update { it + result.id }

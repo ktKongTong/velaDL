@@ -4,6 +4,7 @@ import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
 import com.mgp.app.domain.model.Ipv6Mode
+import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.StreamingStrategy
 import com.mgp.app.domain.model.ParsedTorrentMetadata
 import kotlinx.coroutines.flow.StateFlow
@@ -156,12 +157,14 @@ sealed interface DownloadSpec {
     val titleHint: String?
     val totalBytesHint: Long
     val sequential: Boolean
+    val mediaInfo: MediaInfo?
 
     data class Magnet(
         val uri: String,
         override val titleHint: String? = null,
         override val totalBytesHint: Long = 0L,
         override val sequential: Boolean = false,
+        override val mediaInfo: MediaInfo? = null,
     ) : DownloadSpec {
         override val protocolFamily: ProtocolFamily = ProtocolFamily.TORRENT
     }
@@ -172,6 +175,7 @@ sealed interface DownloadSpec {
         override val titleHint: String? = metadata.title,
         override val totalBytesHint: Long = metadata.totalBytes,
         override val sequential: Boolean = false,
+        override val mediaInfo: MediaInfo? = null,
     ) : DownloadSpec {
         override val protocolFamily: ProtocolFamily = ProtocolFamily.TORRENT
     }
@@ -183,6 +187,7 @@ sealed interface DownloadSpec {
         override val titleHint: String? = fileName,
         override val totalBytesHint: Long = 0L,
         override val sequential: Boolean = false,
+        override val mediaInfo: MediaInfo? = null,
     ) : DownloadSpec {
         override val protocolFamily: ProtocolFamily = ProtocolFamily.HTTP
     }

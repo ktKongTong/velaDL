@@ -560,4 +560,60 @@ class DownloadTaskManagerTest {
         )
         assertFalse(manager.supportsCloudMirror(task))
     }
+
+    @Test
+    fun enqueueMagnet_persistsMediaInfo_andBackfillsExistingTaskWithoutOverwriting() = runTest {
+        val (manager, repo, _) = createManager()
+        val hashA = "7777777777777777777777777777777777777777"
+        val hashB = "8888888888888888888888888888888888888888"
+        val mediaFirst = com.mgp.app.domain.model.MediaInfo(
+            mediaId = "tmdb:movie:1",
+            title = "First Title",
+            coverUrl = "https://img.example.com/1.jpg",
+            year = 2025,
+            rating = 8.6,
+            source = com.mgp.app.domain.model.MediaSource.TMDB,
+        )
+        val mediaSecond = com.mgp.app.domain.model.MediaInfo(
+            mediaId = "tmdb:movie:2",
+            title = "Second Title",
+            coverUrl = "https://img.example.com/2.jpg",
+            source = com.mgp.app.domain.model.MediaSource.TMDB,
+        )
+
+        val createdA = manager.enqueue(
+            DownloadSpec.Magnet(
+                uri = "magnet:?xt=urn:btih:$hashA&dn=Raw.Release",
+                mediaInfo = mediaFirst,
+            ),
+        ).getOrThrow().task
+        assertEquals(mediaFirst, createdA.mediaInfo)
+        assertEquals(mediaFirst, repo.getTask(hashA)?.mediaInfo)
+
+        // Re-enqueueing with different mediaInfo keeps the original stored metadata.
+        assertTrue(
+            manager.enqueue(
+                DownloadSpec.Magnet(
+                    uri = "magnet:?xt=urn:btih:$hashA&dn=Raw.Release",
+                    mediaInfo = mediaSecond,
+                ),
+            ).isSuccess,
+        )
+        assertEquals(mediaFirst, repo.getTask(hashA)?.mediaInfo)
+
+        // Existing task without mediaInfo gets backfilled on subsequent enqueue.
+        val createdB = manager.enqueue(
+            DownloadSpec.Magnet(uri = "magnet:?xt=urn:btih:$hashB&dn=Raw.B"),
+        ).getOrThrow().task
+        assertNull(createdB.mediaInfo)
+        assertTrue(
+            manager.enqueue(
+                DownloadSpec.Magnet(
+                    uri = "magnet:?xt=urn:btih:$hashB&dn=Raw.B",
+                    mediaInfo = mediaSecond,
+                ),
+            ).isSuccess,
+        )
+        assertEquals(mediaSecond, repo.getTask(hashB)?.mediaInfo)
+    }
 }

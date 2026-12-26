@@ -45,4 +45,5 @@ fun mediaSourceLabel(source: MediaSource): String = when (source) {
     MediaSource.IMDB -> "IMDb"
     MediaSource.METATUBE -> "MetaTube"
     MediaSource.TMDB -> "TMDB"
+    MediaSource.PLUGIN -> "插件"
 }

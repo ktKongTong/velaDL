@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,19 +35,17 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,7 +62,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
@@ -78,15 +74,17 @@ import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.domain.model.formatSpeed
-import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.torrent.WebSeedHelper
+import com.mgp.app.ui.components.PosterThumbnail
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun TaskCard(
     task: DownloadTask,
+    engineLabel: String,
     isQueued: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -112,6 +110,7 @@ internal fun TaskCard(
     val completedSubtaskCount = remember(subtaskFiles) {
         subtaskFiles.count { it.sizeBytes > 0L && it.downloadedBytes >= it.sizeBytes }
     }
+    val hasVideo = remember(task.files) { task.files.any { it.isVideo } }
     val liquidMenu = LocalLiquidMenuController.current
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     val chevronRotation by animateFloatAsState(
@@ -129,28 +128,41 @@ internal fun TaskCard(
     val isCompleted = visualState == TaskVisualState.COMPLETED
     val isParsing = visualState == TaskVisualState.PARSING
     val isWaiting = task.status == TaskStatus.WAITING
-    val hasAcceleratedSeed = remember(task.cloudMirrorUrl, task.magnetUri) {
-        !task.cloudMirrorUrl.isNullOrBlank() ||
-            WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).isNotEmpty()
+
+    val hasAcceleratedSeed = remember(supportsCloudMirror, task.cloudMirrorUrl, task.magnetUri) {
+        supportsCloudMirror && (
+            !task.cloudMirrorUrl.isNullOrBlank() ||
+                WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).isNotEmpty()
+            )
     }
-    val protocolTag = when {
-        task.protocolFamily == ProtocolFamily.HTTP -> "HTTPS"
-        hasAcceleratedSeed -> "BT·加速"
-        else -> "BT"
-    }
-    val statusDotColor: Color? = when (visualState) {
-        TaskVisualState.PLAYABLE -> MaterialTheme.colorScheme.primary
-        TaskVisualState.COMPLETED -> MaterialTheme.colorScheme.secondary
-        TaskVisualState.ERROR -> MaterialTheme.colorScheme.error
-        TaskVisualState.PARSING, TaskVisualState.QUEUED -> MaterialTheme.colorScheme.tertiary
-        else -> null
-    }
+    val badgeText = if (hasAcceleratedSeed) "$engineLabel·加速" else engineLabel
+
     val accentColor = when (visualState) {
         TaskVisualState.PAUSED -> MaterialTheme.colorScheme.outline
         TaskVisualState.ERROR -> MaterialTheme.colorScheme.error
         TaskVisualState.COMPLETED -> MaterialTheme.colorScheme.secondary
         TaskVisualState.PARSING -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
+    }
+
+    val mediaInfo = task.mediaInfo
+    val displayTitle = mediaInfo?.title?.takeIf { it.isNotBlank() } ?: task.title
+    val coverUrl = mediaInfo?.coverUrl?.takeIf { it.isNotBlank() }
+    val mediaSubtitle = remember(mediaInfo, task.title) {
+        if (mediaInfo == null) {
+            null
+        } else {
+            val parts = buildList {
+                mediaInfo.year?.takeIf { it > 0 }?.let { add("$it") }
+                mediaInfo.rating?.takeIf { it > 0.0 }?.let {
+                    add("★ ${String.format(Locale.US, "%.1f", it)}")
+                }
+                if (task.title.isNotBlank() && !task.title.equals(mediaInfo.title, ignoreCase = true)) {
+                    add(task.title)
+                }
+            }
+            parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        }
     }
 
     val etaText = if (!isPaused && !isError && !isCompleted && task.totalBytes > task.downloadedBytes) {
@@ -166,21 +178,23 @@ internal fun TaskCard(
         else -> ""
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
+    val showPlayButton = hasVideo &&
+        !isPaused &&
+        !isError &&
+        (isCompleted || task.isPlayable || task.downloadedBytes > 0L)
+
+    val cardShape = RoundedCornerShape(18.dp)
     val cardContainerColor = when {
         isSelectionMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f)
-        visualState == TaskVisualState.ERROR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.20f)
-        visualState == TaskVisualState.PAUSED -> MaterialTheme.colorScheme.surfaceContainerLow
-        visualState == TaskVisualState.COMPLETED -> MaterialTheme.colorScheme.surfaceContainerLow
-        else -> MaterialTheme.colorScheme.surfaceContainer
+        isError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.20f)
+        isPaused || isCompleted -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.82f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f)
     }
-    val cardBorder: BorderStroke? = when {
+    val cardBorder = when {
         isSelectionMode && isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        visualState == TaskVisualState.ERROR -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.36f))
-        visualState == TaskVisualState.PAUSED -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-        visualState == TaskVisualState.COMPLETED -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
-        visualState == TaskVisualState.PLAYABLE -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
-        else -> null
+        isError -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+        visualState == TaskVisualState.PLAYABLE -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+        else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
     }
 
     Card(
@@ -202,65 +216,321 @@ internal fun TaskCard(
                 },
             ),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            // Layer 1: Title + compact protocol/state pill + selection checkbox or overflow menu
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = if (isPaused) {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.74f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                if (coverUrl != null) {
+                    PosterThumbnail(
+                        coverUrl = coverUrl,
+                        contentDescription = displayTitle,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 68.dp)
+                            .border(
+                                width = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(10.dp),
+                            ),
+                    )
+                }
+
+                Column(
                     modifier = Modifier.weight(1f),
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = if (isPaused) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (mediaSubtitle != null) {
+                        Text(
+                            text = mediaSubtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (!isCompleted) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (statusDotColor != null) {
-                                Box(
+                            if (isParsing || (isWaiting && task.totalBytes <= 0L)) {
+                                LinearProgressIndicator(
                                     modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(statusDotColor),
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(CircleShape),
+                                    color = accentColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(CircleShape),
+                                    color = accentColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                 )
                             }
+                            if (task.totalBytes > 0L) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = formatProgressPercent(task.progress),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else accentColor,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.widthIn(min = 38.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        ) {
                             Text(
-                                text = protocolTag,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+
+                        when (visualState) {
+                            TaskVisualState.PARSING -> {
+                                TaskMetaText("解析中…", MaterialTheme.colorScheme.tertiary, FontWeight.Medium)
+                                if (task.peers > 0) {
+                                    PeerMetric(task.peers)
+                                }
+                            }
+                            TaskVisualState.QUEUED -> {
+                                TaskMetaText("排队中", MaterialTheme.colorScheme.onSurfaceVariant, FontWeight.Medium)
+                                if (progressBytesText.isNotEmpty()) {
+                                    TaskMetaText(progressBytesText, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            TaskVisualState.ERROR -> {
+                                Text(
+                                    text = "失败 · ${task.errorMessage ?: "请重试"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TaskVisualState.PAUSED -> {
+                                TaskMetaText("已暂停", MaterialTheme.colorScheme.onSurfaceVariant, FontWeight.Medium)
+                                if (progressBytesText.isNotEmpty()) {
+                                    TaskMetaText(progressBytesText, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            TaskVisualState.COMPLETED -> {
+                                TaskMetaText("已完成", MaterialTheme.colorScheme.secondary, FontWeight.Medium)
+                                if (progressBytesText.isNotEmpty()) {
+                                    TaskMetaText(progressBytesText, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            TaskVisualState.PLAYABLE, TaskVisualState.DOWNLOADING -> {
+                                if (visualState == TaskVisualState.PLAYABLE) {
+                                    TaskMetaText("可播", MaterialTheme.colorScheme.primary, FontWeight.Medium)
+                                }
+                                if (task.uploadSpeedBytes > 0L) {
+                                    TaskMetaText(
+                                        "↓ ${formatSpeed(task.downloadSpeedBytes)}",
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TaskMetaText(
+                                        "↑ ${formatSpeed(task.uploadSpeedBytes)}",
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    TaskMetaText(
+                                        formatSpeed(task.downloadSpeedBytes),
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (task.peers > 0) {
+                                    PeerMetric(task.peers)
+                                }
+                                if (progressBytesText.isNotEmpty()) {
+                                    TaskMetaText(progressBytesText, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (etaText != null) {
+                                    TaskMetaText(etaText, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasSubtasks) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onToggleExpand)
+                                .padding(horizontal = 2.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (isCompleted) {
+                                    "${subtaskFiles.size} 个文件"
+                                } else {
+                                    "$completedSubtaskCount/${subtaskFiles.size} 文件"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false,
                             )
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = if (expanded) "收起子任务" else "展开子任务",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation },
+                            )
                         }
                     }
-                    if (isSelectionMode) {
-                        SelectionCheckBadge(isSelected = isSelected)
-                    } else {
+                }
+
+                if (isSelectionMode) {
+                    SelectionCheckBadge(isSelected = isSelected)
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (showPlayButton) {
+                            FilledTonalIconButton(
+                                onClick = { onPlayFile(null) },
+                                enabled = !isLaunchingPlay,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                if (isLaunchingPlay) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "播放",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        when (visualState) {
+                            TaskVisualState.PAUSED -> {
+                                FilledTonalIconButton(
+                                    onClick = onResume,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "继续",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            TaskVisualState.ERROR -> {
+                                FilledTonalIconButton(
+                                    onClick = onResume,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                    ),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "重试",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            TaskVisualState.COMPLETED -> Unit
+                            else -> {
+                                FilledTonalIconButton(
+                                    onClick = onPause,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Pause,
+                                        contentDescription = "暂停",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .onGloballyPositioned { menuAnchor = it.boundsInRoot() }
                                 .clip(CircleShape)
                                 .clickable(
@@ -314,293 +584,14 @@ internal fun TaskCard(
                 }
             }
 
-            // Layer 2: Smooth rounded progress bar + right-aligned tabular percentage
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isParsing || (isWaiting && task.totalBytes <= 0L)) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(6.dp)
-                            .clip(CircleShape),
-                        color = accentColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        strokeCap = StrokeCap.Round,
-                        gapSize = 0.dp,
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(6.dp)
-                            .clip(CircleShape),
-                        color = accentColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        strokeCap = StrokeCap.Round,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {},
-                    )
-                }
-                if (task.totalBytes > 0L) {
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = formatProgressPercent(task.progress),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else accentColor,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.widthIn(min = 42.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    when (visualState) {
-                        TaskVisualState.PARSING -> {
-                            if (task.peers > 0) {
-                                TaskMetricItem(
-                                    icon = Icons.Rounded.Hub,
-                                    label = "${task.peers}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TaskStateText("解析元数据中", MaterialTheme.colorScheme.tertiary)
-                        }
-                        TaskVisualState.QUEUED -> {
-                            TaskMetricItem(
-                                icon = Icons.Rounded.Schedule,
-                                label = "排队中",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TaskVisualState.ERROR -> {
-                            Text(
-                                text = "失败 · ${task.errorMessage ?: "请重试"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TaskVisualState.PAUSED -> {
-                            TaskStateText("已暂停", MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TaskVisualState.COMPLETED -> {
-                            TaskStateText("已完成", MaterialTheme.colorScheme.secondary)
-                        }
-                        TaskVisualState.PLAYABLE, TaskVisualState.DOWNLOADING -> {
-                            if (visualState == TaskVisualState.PLAYABLE) {
-                                TaskStateText("可边下边播", MaterialTheme.colorScheme.primary)
-                            }
-                            if (task.protocolFamily == ProtocolFamily.TORRENT) {
-                                TaskMetricItem(
-                                    icon = Icons.Rounded.Hub,
-                                    label = "${task.peers}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = if (task.protocolFamily == ProtocolFamily.TORRENT || task.uploadSpeedBytes > 0L) {
-                                    "↓ ${formatSpeed(task.downloadSpeedBytes)}"
-                                } else {
-                                    formatSpeed(task.downloadSpeedBytes)
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            if (task.protocolFamily == ProtocolFamily.TORRENT || task.uploadSpeedBytes > 0L) {
-                                Text(
-                                    text = "↑ ${formatSpeed(task.uploadSpeedBytes)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                            if (etaText != null) {
-                                TaskMetricItem(
-                                    icon = Icons.Rounded.Schedule,
-                                    label = etaText,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (progressBytesText.isNotEmpty()) {
-                    Text(
-                        text = progressBytesText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-
-            // Layer 3: Expandable file-count pill (left) + balanced tonal control & primary play CTA (right)
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                if (hasSubtasks) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleExpand),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (isCompleted) {
-                                    "${subtaskFiles.size} 个文件"
-                                } else {
-                                    "$completedSubtaskCount/${subtaskFiles.size} 文件"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = if (expanded) "收起子任务" else "展开子任务",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .graphicsLayer { rotationZ = chevronRotation },
-                            )
-                        }
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-
-                if (!isSelectionMode) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when (visualState) {
-                            TaskVisualState.PAUSED -> {
-                                FilledTonalIconButton(
-                                    onClick = onResume,
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Download,
-                                        contentDescription = "继续",
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                            TaskVisualState.ERROR -> {
-                                FilledTonalIconButton(
-                                    onClick = onResume,
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = "重试",
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                            TaskVisualState.COMPLETED -> Unit
-                            else -> {
-                                FilledTonalIconButton(
-                                    onClick = onPause,
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Pause,
-                                        contentDescription = "暂停",
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        if (task.files.any { it.isVideo }) {
-                            Button(
-                                onClick = { onPlayFile(null) },
-                                enabled = !isPaused && !isLaunchingPlay && (task.isPlayable || task.downloadedBytes > 0L),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                modifier = Modifier.height(40.dp),
-                            ) {
-                                if (isLaunchingPlay) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "播放",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             AnimatedVisibility(
                 visible = expanded && subtaskFiles.isNotEmpty(),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     subtaskFiles.forEach { file ->
                         SubtaskProgressRow(
@@ -648,10 +639,17 @@ private fun SelectionCheckBadge(isSelected: Boolean) {
 }
 
 @Composable
-private fun TaskStateText(label: String, color: Color) {
+private fun TaskMetaText(
+    text: String,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Normal,
+) {
     Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = fontWeight,
+            fontFeatureSettings = "tnum",
+        ),
         color = color,
         maxLines = 1,
         softWrap = false,
@@ -659,23 +657,20 @@ private fun TaskStateText(label: String, color: Color) {
 }
 
 @Composable
-private fun TaskMetricItem(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-) {
+private fun PeerMetric(peers: Int) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = Icons.Rounded.Hub,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(12.dp),
         )
         Text(
-            text = label,
+            text = "$peers",
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = tint,
             maxLines = 1,

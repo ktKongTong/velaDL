@@ -1,5 +1,6 @@
 package com.mgp.app.download
 
+import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.resolver.DownloadInput
 import com.mgp.app.domain.resolver.ResolvedDownload
 import com.mgp.app.domain.resolver.ResolverContext
@@ -15,6 +16,7 @@ suspend fun ResolvedDownload.toDownloadSpec(
     sequential: Boolean = false,
     selectedIndices: List<Int> = emptyList(),
     context: ResolverContext = ResolverContext(),
+    mediaInfo: MediaInfo? = null,
 ): Result<DownloadSpec> = when (this) {
     is ResolvedDownload.Magnet -> Result.success(
         DownloadSpec.Magnet(
@@ -22,6 +24,7 @@ suspend fun ResolvedDownload.toDownloadSpec(
             titleHint = title,
             totalBytesHint = totalBytes,
             sequential = sequential,
+            mediaInfo = mediaInfo,
         ),
     )
 
@@ -33,6 +36,7 @@ suspend fun ResolvedDownload.toDownloadSpec(
             titleHint = fileName,
             totalBytesHint = sizeBytes,
             sequential = sequential || streamable,
+            mediaInfo = mediaInfo,
         ),
     )
 
@@ -42,6 +46,7 @@ suspend fun ResolvedDownload.toDownloadSpec(
                 metadata = meta,
                 selectedIndices = selectedIndices,
                 sequential = sequential,
+                mediaInfo = mediaInfo,
             )
         }
     }
@@ -59,6 +64,7 @@ suspend fun DownloadLinkResolverPipeline.resolveToSpec(
     sequential: Boolean = false,
     selectedIndices: List<Int> = emptyList(),
     context: ResolverContext = ResolverContext(),
+    mediaInfo: MediaInfo? = null,
 ): Result<DownloadSpec> {
     val resolved = resolve(input, context).getOrElse { return Result.failure(it) }
     return resolved.toDownloadSpec(
@@ -66,5 +72,6 @@ suspend fun DownloadLinkResolverPipeline.resolveToSpec(
         sequential = sequential,
         selectedIndices = selectedIndices,
         context = context,
+        mediaInfo = mediaInfo,
     )
 }

@@ -94,6 +94,7 @@ data class DownloadTask(
     val cloudMirrorUrl: String? = null,
     val errorMessage: String? = null,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val mediaInfo: MediaInfo? = null,
 ) {
     val progress: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f

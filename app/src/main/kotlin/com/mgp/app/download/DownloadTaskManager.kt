@@ -10,6 +10,7 @@ import com.mgp.app.domain.model.extractInfoHash
 import com.mgp.app.domain.model.extractMagnetDisplayName
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
+import com.mgp.app.domain.model.MediaInfo
 import com.mgp.app.domain.model.TaskStatus
 import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.isVideoFileName
@@ -237,6 +238,7 @@ class DownloadTaskManager internal constructor(
             titleHint = spec.titleHint,
             totalBytesHint = spec.totalBytesHint,
             sequential = spec.sequential,
+            mediaInfo = spec.mediaInfo,
         )
         is DownloadSpec.Torrent -> withContext(Dispatchers.IO) {
             runCatching {
@@ -244,6 +246,7 @@ class DownloadTaskManager internal constructor(
                     metadata = spec.metadata,
                     selectedIndices = spec.selectedIndices,
                     sequential = spec.sequential,
+                    mediaInfo = spec.mediaInfo,
                 )
             }
         }
@@ -256,6 +259,7 @@ class DownloadTaskManager internal constructor(
                     totalBytesHint = spec.totalBytesHint,
                     sequential = spec.sequential,
                     requestHeaders = spec.headers,
+                    mediaInfo = spec.mediaInfo,
                 )
             }
         }
@@ -289,6 +293,7 @@ class DownloadTaskManager internal constructor(
         titleHint: String? = null,
         totalBytesHint: Long = 0L,
         sequential: Boolean = false,
+        mediaInfo: MediaInfo? = null,
     ): Result<TaskStartResult> = withContext(Dispatchers.IO) {
         runCatching {
             ensureStorageModeSynced()
@@ -307,14 +312,21 @@ class DownloadTaskManager internal constructor(
                 if (existing != null) {
                     val shouldResume = existing.status == TaskStatus.PAUSED || existing.status == TaskStatus.ERROR
                     val effectiveMagnet = existing.magnetUri.ifBlank { cleanMagnet }
+                    val mergedMedia = existing.mediaInfo ?: mediaInfo
                     val updated = if (shouldResume) {
                         existing.copy(
                             magnetUri = effectiveMagnet,
                             status = if (existing.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
                             errorMessage = null,
+                            mediaInfo = mergedMedia,
                         ).also { taskRepository.upsertTask(it) }
-                    } else if (existing.magnetUri.isBlank() && cleanMagnet.isNotBlank()) {
-                        existing.copy(magnetUri = cleanMagnet).also { taskRepository.upsertTask(it) }
+                    } else if ((existing.magnetUri.isBlank() && cleanMagnet.isNotBlank()) ||
+                        (existing.mediaInfo == null && mediaInfo != null)
+                    ) {
+                        existing.copy(
+                            magnetUri = effectiveMagnet,
+                            mediaInfo = mergedMedia,
+                        ).also { taskRepository.upsertTask(it) }
                     } else {
                         existing
                     }
@@ -338,6 +350,7 @@ class DownloadTaskManager internal constructor(
                     status = TaskStatus.PARSING,
                     protocolFamily = ProtocolFamily.TORRENT,
                     engineId = assignedEngineId,
+                    mediaInfo = mediaInfo,
                 )
                 taskRepository.upsertTask(initial)
                 val finalTask = if (startOrQueue(initial, sequential)) {
@@ -354,6 +367,7 @@ class DownloadTaskManager internal constructor(
         metadata: ParsedTorrentMetadata,
         selectedIndices: List<Int>,
         sequential: Boolean,
+        mediaInfo: MediaInfo? = null,
     ): TaskStartResult = withContext(Dispatchers.IO) {
         ensureStorageModeSynced()
         val hash = metadata.infoHash.lowercase()
@@ -411,6 +425,7 @@ class DownloadTaskManager internal constructor(
                     files = mergedFiles,
                     status = nextStatus,
                     errorMessage = null,
+                    mediaInfo = existing.mediaInfo ?: mediaInfo,
                 )
                 taskRepository.upsertTask(updated)
                 if (updated.status != TaskStatus.COMPLETED) {
@@ -445,6 +460,7 @@ class DownloadTaskManager internal constructor(
                 selectedFileIndices = chosenIndices,
                 primaryMediaFile = primaryVideo,
                 files = updatedFiles,
+                mediaInfo = mediaInfo,
             )
             taskRepository.upsertTask(initialTask)
             startOrQueue(initialTask, sequential)
@@ -458,6 +474,7 @@ class DownloadTaskManager internal constructor(
         totalBytesHint: Long,
         sequential: Boolean,
         requestHeaders: Map<String, String> = emptyMap(),
+        mediaInfo: MediaInfo? = null,
     ): TaskStartResult {
         val taskId = sha256Hex(url)
         val saveDir = resolveDownloadDirectory()
@@ -473,8 +490,17 @@ class DownloadTaskManager internal constructor(
             val existing = taskRepository.getTask(taskId)
             if (existing != null) {
                 val shouldResume = existing.status == TaskStatus.PAUSED || existing.status == TaskStatus.ERROR
+                val mergedMedia = existing.mediaInfo ?: mediaInfo
                 val updated = if (shouldResume) {
-                    existing.copy(status = TaskStatus.WAITING, errorMessage = null).also {
+                    existing.copy(
+                        status = TaskStatus.WAITING,
+                        errorMessage = null,
+                        mediaInfo = mergedMedia,
+                    ).also {
+                        taskRepository.upsertTask(it)
+                    }
+                } else if (existing.mediaInfo == null && mediaInfo != null) {
+                    existing.copy(mediaInfo = mergedMedia).also {
                         taskRepository.upsertTask(it)
                     }
                 } else {
@@ -509,6 +535,7 @@ class DownloadTaskManager internal constructor(
                 selectedFileIndices = listOf(0),
                 primaryMediaFile = fileName,
                 files = listOf(entry),
+                mediaInfo = mediaInfo,
             )
             taskRepository.upsertTask(task)
             startOrQueue(task, sequential, requestHeaders)

@@ -90,11 +90,11 @@ internal fun SubtaskProgressRow(
     }
 
     val canTapToPlay = file.isVideo && !isParentPaused && !isLaunchingPlay
-    val innerShape = RoundedCornerShape(14.dp)
+    val innerShape = RoundedCornerShape(12.dp)
 
     Surface(
         shape = innerShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.60f),
         modifier = Modifier
             .fillMaxWidth()
             .clip(innerShape)
@@ -167,41 +167,42 @@ internal fun SubtaskProgressRow(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LinearProgressIndicator(
-                    progress = { animatedFileProgress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = when {
-                        isParentError -> MaterialTheme.colorScheme.error
-                        isParentPaused -> MaterialTheme.colorScheme.outline
-                        isFileDone -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = formatProgressPercent(if (isFileDone) 1f else file.progress),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = statusColor,
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.widthIn(min = 38.dp),
-                )
+            if (!isFileDone) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LinearProgressIndicator(
+                        progress = { animatedFileProgress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = when {
+                            isParentError -> MaterialTheme.colorScheme.error
+                            isParentPaused -> MaterialTheme.colorScheme.outline
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = formatProgressPercent(file.progress),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = statusColor,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.widthIn(min = 38.dp),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -209,7 +210,9 @@ internal fun SubtaskProgressRow(
                 text = buildString {
                     append(statusText)
                     append(" · ")
-                    if (file.sizeBytes > 0L) {
+                    if (isFileDone && file.sizeBytes > 0L) {
+                        append(formatBytes(file.sizeBytes))
+                    } else if (file.sizeBytes > 0L) {
                         append("${formatBytes(file.downloadedBytes)} / ${formatBytes(file.sizeBytes)}")
                     } else {
                         append(formatBytes(file.downloadedBytes))

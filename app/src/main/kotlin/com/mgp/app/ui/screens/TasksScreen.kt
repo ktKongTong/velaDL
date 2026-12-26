@@ -178,7 +178,7 @@ fun TasksScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(
                         start = 20.dp,
                         end = 20.dp,
@@ -220,6 +220,7 @@ fun TasksScreen(
                         val isQueued = task.infoHash.lowercase() in state.queuedTaskIds
                         TaskCard(
                             task = task,
+                            engineLabel = viewModel.engineLabel(task),
                             isQueued = isQueued,
                             isSelectionMode = state.isSelectionMode,
                             isSelected = task.infoHash in state.selectedTaskHashes,
