@@ -249,9 +249,6 @@ class SettingsRepositoryImpl(
     override suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) =
         dataStore.updatePluginSourceOverride(pluginId, override)
 
-    override suspend fun clearPluginSourceOverrides() =
-        dataStore.clearPluginSourceOverrides()
-
     override suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String, token: String) =
         dataStore.setScraperProviderConfig(provider, baseUrl, token)
 

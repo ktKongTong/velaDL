@@ -105,7 +105,6 @@ class CellularDownloadGuardTest {
         override suspend fun removeSearchHistory(query: String) = Unit
         override suspend fun clearSearchHistory() = Unit
         override suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) = Unit
-        override suspend fun clearPluginSourceOverrides() = Unit
         override suspend fun setScraperProviderConfig(provider: ScraperProviderKey, baseUrl: String, token: String) = Unit
         override suspend fun setDhtEnabled(enabled: Boolean) = Unit
         override suspend fun setDhtBootstrapNodes(nodes: String) = Unit

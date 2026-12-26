@@ -61,7 +61,6 @@ interface SettingsRepository {
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()
     suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?)
-    suspend fun clearPluginSourceOverrides()
     suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String = "", token: String = "")
     suspend fun setDhtEnabled(enabled: Boolean)
     suspend fun setDhtBootstrapNodes(nodes: String)

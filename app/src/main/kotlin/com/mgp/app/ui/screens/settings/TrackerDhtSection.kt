@@ -4,7 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.RssFeed
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import com.mgp.app.domain.model.AppSettings
 

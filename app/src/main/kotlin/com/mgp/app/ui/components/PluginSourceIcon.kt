@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
@@ -17,11 +16,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.mgp.app.data.plugin.LoadedPlugin
-import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.ui.screens.search.pluginIconVector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 private object PluginIconMemoryCache {
@@ -86,27 +83,6 @@ fun PluginSourceIcon(
         imageVector = fallbackVector,
         contentDescription = contentDescription ?: plugin?.manifest?.name,
         tint = tintColor,
-        modifier = modifier,
-    )
-}
-
-/** Overload taking a bare manifest (e.g. for fallback Material icon display). */
-@Composable
-fun PluginSourceIcon(
-    manifest: PluginManifest?,
-    modifier: Modifier = Modifier,
-    tint: androidx.compose.ui.graphics.Color? = null,
-    contentDescription: String? = null,
-) {
-    val iconKey = manifest?.icon.orEmpty()
-    val vector = remember(iconKey) {
-        val cleaned = iconKey.trim()
-        pluginIconVector(if (cleaned.contains(".") || cleaned.contains("/")) "rss" else cleaned)
-    }
-    Icon(
-        imageVector = vector,
-        contentDescription = contentDescription ?: manifest?.name,
-        tint = tint ?: MaterialTheme.colorScheme.onSurface,
         modifier = modifier,
     )
 }

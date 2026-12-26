@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.mgp.app.ui.theme.pickSeedColorFromPixels
 import com.mgp.app.ui.theme.seedColorScheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

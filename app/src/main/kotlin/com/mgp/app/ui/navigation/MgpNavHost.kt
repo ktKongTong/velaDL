@@ -343,7 +343,6 @@ fun MgpAppShell(
                                 sources = sourcesUiState.settings.sources,
                                 manifestsById = settingsViewModel.manifestsById,
                                 userPluginIds = userPluginIds,
-                                probeStates = sourcesUiState.probeStates,
                                 onToggleSource = settingsViewModel::toggleSource,
                                 onProbeMirror = settingsViewModel::probeMirror,
                                 onSaveConfig = settingsViewModel::updateSourceConfig,

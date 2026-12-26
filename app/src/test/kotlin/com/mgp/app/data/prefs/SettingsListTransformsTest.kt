@@ -116,7 +116,6 @@ class SettingsListTransformsTest {
             override: com.mgp.app.domain.plugin.PluginSourceOverride?,
         ) = Unit
 
-        override suspend fun clearPluginSourceOverrides() = Unit
         override suspend fun setScraperProviderConfig(
             provider: ScraperProviderKey,
             baseUrl: String,

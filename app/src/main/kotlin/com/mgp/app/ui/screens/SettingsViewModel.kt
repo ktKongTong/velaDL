@@ -50,13 +50,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 sealed interface SourceProbeState {
-    data object Probing : SourceProbeState
     data class Ok(val latencyMs: Long, val hitCount: Int) : SourceProbeState
     data class Failed(val message: String) : SourceProbeState
 }
@@ -67,8 +65,6 @@ data class SettingsUiState(
         maxConnections = SettingsDataStore.DEFAULT_MAX_CONNECTIONS,
         uploadLimitKbps = SettingsDataStore.DEFAULT_UPLOAD_LIMIT_KBPS,
     ),
-    val probeStates: Map<String, SourceProbeState> = emptyMap(),
-    val isBatchProbing: Boolean = false,
     val isSyncingTrackerList: Boolean = false,
     val trackerSyncMessage: String? = null,
     val dhtRunning: Boolean = false,
@@ -104,19 +100,12 @@ class SettingsViewModel(
     val manifestsById: Map<String, PluginManifest>
         get() = pluginRegistry.all().associate { it.id to it.manifest }
     val userPluginIds: StateFlow<Set<String>> = pluginRegistry.userPluginIdsFlow
-    private val probeStatesFlow = MutableStateFlow<Map<String, SourceProbeState>>(emptyMap())
-    private val isBatchProbingFlow = MutableStateFlow(false)
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
     // Default placeholder avoids synchronous ConnectivityManager Binder IPC during ViewModel construction;
     // real diagnostics are refreshed asynchronously in refreshDhtStatus().
     private val networkDiagFlow = MutableStateFlow(EngineDiagnostics())
-    private var batchProbeJob: Job? = null
     private var trackerSyncJob: Job? = null
-
-    private val probeMetaFlow = combine(probeStatesFlow, isBatchProbingFlow) { probes, batchProbing ->
-        probes to batchProbing
-    }
 
     private val networkMetaFlow = combine(
         isSyncingTrackerListFlow,
@@ -128,13 +117,10 @@ class SettingsViewModel(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
-        probeMetaFlow,
         networkMetaFlow,
-    ) { settings, (probes, batchProbing), (syncing, syncMessage, diag) ->
+    ) { settings, (syncing, syncMessage, diag) ->
         SettingsUiState(
             settings = settings,
-            probeStates = probes,
-            isBatchProbing = batchProbing,
             isSyncingTrackerList = syncing,
             trackerSyncMessage = syncMessage,
             dhtRunning = diag.dhtRunning,
@@ -614,16 +600,6 @@ class SettingsViewModel(
                 config = diffConfig,
             )
             settingsRepository.updatePluginSourceOverride(sourceId, override)
-            probeStatesFlow.update { it - sourceId }
-        }
-    }
-
-    fun resetDefaultSources() {
-        batchProbeJob?.cancel()
-        isBatchProbingFlow.value = false
-        probeStatesFlow.value = emptyMap()
-        viewModelScope.launch {
-            settingsRepository.clearPluginSourceOverrides()
         }
     }
 
@@ -663,19 +639,6 @@ class SettingsViewModel(
                 }
             }
             Result.success(msg)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-
-    suspend fun probeMetaTube(baseUrl: String, token: String): Result<Int> =
-        try {
-            Result.success(
-                withTimeout(12_000L) {
-                    metaTubeClient.probeProviders(baseUrl, token)
-                },
-            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -728,8 +691,6 @@ class SettingsViewModel(
     fun removePlugin(pluginId: String) {
         viewModelScope.launch {
             pluginRegistry.removePlugin(pluginId)
-            settingsRepository.updatePluginSourceOverride(pluginId, null)
-            probeStatesFlow.update { it - pluginId }
         }
     }
 
