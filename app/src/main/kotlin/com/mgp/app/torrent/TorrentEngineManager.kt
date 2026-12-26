@@ -1442,6 +1442,30 @@ class TorrentEngineManager(
         }
     }
 
+    override suspend fun updateSelectedFiles(
+        task: DownloadTask,
+        selectedIndices: List<Int>,
+    ): Unit = withContext(Dispatchers.IO) {
+        val hash = task.infoHash.lowercase()
+        val chosen = selectedIndices.distinct().sorted().toSet()
+        if (chosen.isEmpty()) return@withContext
+        desiredSelectionMap[hash] = chosen
+        val handle = findHandle(hash) ?: return@withContext
+        if (!handle.isValid) return@withContext
+        configureHandlePriorities(handle)
+        val shouldResume = task.status != TaskStatus.COMPLETED &&
+            task.status != TaskStatus.PAUSED &&
+            task.status != TaskStatus.ERROR &&
+            hash !in pausedSet &&
+            handle.status().flags().and_(TorrentFlags.PAUSED).non_zero()
+        if (shouldResume) {
+            handle.resume()
+        }
+        if (handle.needSaveResumeData()) {
+            handle.saveResumeData()
+        }
+    }
+
     override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -1833,13 +1857,16 @@ class TorrentEngineManager(
 
             val totalWanted = st.totalWanted().takeIf { it > 0L } ?: task.totalBytes
             val totalWantedDone = st.totalWantedDone().coerceAtLeast(0L)
+            val hasIncompleteSelected = updatedFiles.any {
+                it.selected && it.sizeBytes > 0L && it.downloadedBytes < it.sizeBytes
+            }
 
             val mappedStatus = when {
                 errorMap[hash] != null -> TaskStatus.ERROR
                 hash in pausedSet -> TaskStatus.PAUSED
                 streamingFileIndex != null -> TaskStatus.STREAMING
                 !st.hasMetadata() -> TaskStatus.PARSING
-                isFinishedOrSeeding || (totalWanted > 0L && totalWantedDone >= totalWanted) -> TaskStatus.COMPLETED
+                !hasIncompleteSelected && (isFinishedOrSeeding || (totalWanted > 0L && totalWantedDone >= totalWanted)) -> TaskStatus.COMPLETED
                 updatedFiles.any { it.isVideo && it.playable } -> TaskStatus.PLAYABLE
                 st.state() == TorrentStatus.State.DOWNLOADING && (st.downloadPayloadRate() > 0 || st.numPeers() > 0) -> TaskStatus.DOWNLOADING
                 else -> TaskStatus.WAITING

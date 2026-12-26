@@ -89,13 +89,13 @@ class EngineRegistryTest {
         registry.register(libtorrent)
         registry.register(external)
 
-        assertFalse(registry.setDefaultEngine(ProtocolFamily.TORRENT, "LIBTORRENT"))
+        assertFalse(registry.setDefaultEngine(ProtocolFamily.TORRENT, "EXTERNAL"))
         assertSame(external, registry.defaultEngineFor(ProtocolFamily.HTTP))
         assertSame(external, registry.resolveByUri("https://example.com/file.mp4"))
-        assertSame(libtorrent, registry.resolveByUri("magnet:?xt=urn:btih:0123"))
-
-        assertTrue(registry.setDefaultEngine(ProtocolFamily.TORRENT, "external"))
         assertSame(external, registry.resolveByUri("magnet:?xt=urn:btih:0123"))
+
+        assertTrue(registry.setDefaultEngine(ProtocolFamily.TORRENT, "libtorrent"))
+        assertSame(libtorrent, registry.resolveByUri("magnet:?xt=urn:btih:0123"))
         assertEquals(listOf(libtorrent, external), registry.enginesForFamily(ProtocolFamily.TORRENT))
         assertEquals(listOf(external), registry.enginesForFamily(ProtocolFamily.HTTP))
     }

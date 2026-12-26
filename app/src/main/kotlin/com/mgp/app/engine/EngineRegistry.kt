@@ -15,7 +15,7 @@ import com.mgp.app.domain.model.DownloadStorageMode
  *   silently swapping engines.
  */
 class EngineRegistry(
-    initialDefaultTorrentEngineId: String = EngineId.LIBTORRENT_VALUE,
+    initialDefaultTorrentEngineId: String = EngineId.EXTERNAL_VALUE,
     initialDefaultHttpEngineId: String? = null,
 ) {
     private val lock = Any()
@@ -24,7 +24,7 @@ class EngineRegistry(
 
     init {
         defaultsByFamily[ProtocolFamily.TORRENT] = EngineId.normalizeRaw(initialDefaultTorrentEngineId)
-            .ifEmpty { EngineId.LIBTORRENT_VALUE }
+            .ifEmpty { EngineId.EXTERNAL_VALUE }
         initialDefaultHttpEngineId
             ?.let(EngineId::normalizeRaw)
             ?.takeIf { it.isNotEmpty() }
@@ -32,7 +32,7 @@ class EngineRegistry(
     }
 
     val defaultTorrentEngineId: String
-        get() = synchronized(lock) { defaultsByFamily[ProtocolFamily.TORRENT] ?: EngineId.LIBTORRENT_VALUE }
+        get() = synchronized(lock) { defaultsByFamily[ProtocolFamily.TORRENT] ?: EngineId.EXTERNAL_VALUE }
 
     /**
      * Registers or replaces an engine under its normalized descriptor ID.

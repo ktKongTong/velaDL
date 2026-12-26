@@ -8,14 +8,21 @@ import org.junit.Test
 class BuiltinEngineDescriptorsTest {
 
     @Test
-    fun `libtorrent declares full capability set while anacrolix omits unsupported capabilities`() {
+    fun `external is default non-experimental engine and libtorrent declares full capabilities`() {
+        val external = BuiltinEngineDescriptors.external
         val libtorrent = BuiltinEngineDescriptors.libtorrent
         val anacrolix = BuiltinEngineDescriptors.anacrolix
+
+        assertEquals(EngineId.EXTERNAL, external.id)
+        assertEquals("外部引擎", external.displayName)
+        assertEquals("默认", external.badge)
+        assertFalse(external.isExperimental)
 
         assertEquals(EngineId.LIBTORRENT, libtorrent.id)
         assertEquals(EngineId.ANACROLIX, anacrolix.id)
         assertEquals(setOf(ProtocolFamily.TORRENT), libtorrent.supportedProtocols)
         assertEquals(setOf(ProtocolFamily.TORRENT), anacrolix.supportedProtocols)
+        assertEquals(null, libtorrent.badge)
         assertFalse(libtorrent.isExperimental)
         assertTrue(anacrolix.isExperimental)
 

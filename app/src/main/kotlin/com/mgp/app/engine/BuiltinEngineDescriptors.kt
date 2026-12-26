@@ -11,8 +11,8 @@ object BuiltinEngineDescriptors {
         supportedProtocols = setOf(ProtocolFamily.TORRENT),
         displayName = "libtorrent4j",
         shortLabel = "libtorrent4j",
-        description = "稳定均衡，推荐日常使用",
-        badge = "默认",
+        description = "开源通用，稳定均衡",
+        badge = null,
         isExperimental = false,
         capabilities = EngineCapability.entries.toSet(),
     )
@@ -29,9 +29,9 @@ object BuiltinEngineDescriptors {
         supportedProtocols = setOf(ProtocolFamily.TORRENT),
         displayName = "外部引擎",
         shortLabel = "外部引擎",
-        description = "实验性引擎，支持 P2P/CDN 加速与本地直链边下边播",
-        badge = "实验",
-        isExperimental = true,
+        description = "默认推荐，支持加速与边下边播",
+        badge = "默认",
+        isExperimental = false,
         capabilities = setOf(
             EngineCapability.CONCURRENT_LIMIT,
             EngineCapability.SPEED_LIMIT,

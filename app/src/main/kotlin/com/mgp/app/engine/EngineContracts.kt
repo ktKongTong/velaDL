@@ -299,6 +299,8 @@ interface TorrentCapability {
 
     fun cacheMetadata(infoHash: String, torrentBytes: ByteArray?, selectedIndices: List<Int>) {}
 
+    suspend fun updateSelectedFiles(task: DownloadTask, selectedIndices: List<Int>) {}
+
     fun setSequentialActive(sequential: Boolean) {}
 
     fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {}
