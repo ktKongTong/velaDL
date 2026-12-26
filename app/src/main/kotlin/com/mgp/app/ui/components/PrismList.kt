@@ -17,11 +17,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -29,29 +36,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mgp.app.ui.screens.search.pluginIconVector
 import com.mgp.app.ui.components.liquid.LiquidSwitch
@@ -111,6 +116,10 @@ internal sealed class PrismRowEntry {
         val keyboardType: KeyboardType,
         val onValueChange: (String) -> Unit,
         val isError: Boolean = false,
+        val imeAction: ImeAction = ImeAction.Done,
+        val onImeAction: (() -> Unit)? = null,
+        val focusRequester: FocusRequester? = null,
+        val showClearButton: Boolean = false,
     ) : PrismRowEntry()
 }
 
@@ -185,6 +194,15 @@ class PrismGroupScope {
         isSecret: Boolean = false,
         isUrl: Boolean = false,
         isError: Boolean = false,
+        keyboardType: KeyboardType = when {
+            isUrl -> KeyboardType.Uri
+            isSecret -> KeyboardType.Password
+            else -> KeyboardType.Text
+        },
+        imeAction: ImeAction = ImeAction.Done,
+        onImeAction: (() -> Unit)? = null,
+        focusRequester: FocusRequester? = null,
+        showClearButton: Boolean = false,
         onValueChange: (String) -> Unit,
     ) {
         entries.add(
@@ -193,9 +211,13 @@ class PrismGroupScope {
                 value = value,
                 placeholder = placeholder,
                 isSecret = isSecret,
-                keyboardType = if (isUrl) KeyboardType.Uri else KeyboardType.Text,
+                keyboardType = keyboardType,
                 onValueChange = onValueChange,
                 isError = isError,
+                imeAction = imeAction,
+                onImeAction = onImeAction,
+                focusRequester = focusRequester,
+                showClearButton = showClearButton,
             ),
         )
     }
@@ -403,24 +425,99 @@ private fun InlineTextFieldContent(
     enabledColor: Color,
 ) {
     var visible by remember(entry.title) { mutableStateOf(false) }
-    var fieldValue by remember(entry.title) {
-        mutableStateOf(TextFieldValue(text = entry.value, selection = TextRange(entry.value.length)))
+    val internalFocusRequester = remember(entry.title) { FocusRequester() }
+    val effectiveFocusRequester = entry.focusRequester ?: internalFocusRequester
+    val textFieldState = remember(entry.title) {
+        TextFieldState(
+            initialText = entry.value,
+            initialSelection = TextRange(entry.value.length),
+        )
     }
-    // Sync external programmatic changes (e.g. preset selection or reset) into the field.
+    val scrollState = rememberScrollState()
+    val currentEntryValue by rememberUpdatedState(entry.value)
+    val currentOnValueChange by rememberUpdatedState(entry.onValueChange)
+
+    // Sync user edits outward and reconcile post-frame if the caller filters or splits the text.
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }
+            .collect { currentText ->
+                if (currentText != currentEntryValue) {
+                    currentOnValueChange(currentText)
+                    withFrameNanos { }
+                    val latestExternal = currentEntryValue
+                    if (textFieldState.text.toString() != latestExternal) {
+                        textFieldState.edit {
+                            replace(0, length, latestExternal)
+                            selection = TextRange(length)
+                        }
+                    }
+                }
+            }
+    }
+
+    // Sync external programmatic changes (e.g. preset selection, filtering, or paste auto-split).
     LaunchedEffect(entry.value) {
-        if (entry.value != fieldValue.text) {
-            fieldValue = TextFieldValue(text = entry.value, selection = TextRange(entry.value.length))
+        if (textFieldState.text.toString() != entry.value) {
+            textFieldState.edit {
+                replace(0, length, entry.value)
+                selection = TextRange(length)
+            }
         }
     }
 
     val textColor = if (entry.isError) MaterialTheme.colorScheme.error else onSurface
+    val hasTrailingAction = entry.isSecret || (entry.showClearButton && textFieldState.text.isNotEmpty())
+    val fieldStyle = PrismText.body.copy(color = textColor, textAlign = TextAlign.End)
+    val fieldCursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+    val fieldKeyboardOptions = KeyboardOptions(
+        keyboardType = entry.keyboardType,
+        imeAction = entry.imeAction,
+    )
+    val fieldKeyboardActionHandler = entry.onImeAction?.let { handler ->
+        KeyboardActionHandler { handler() }
+    }
+    val fieldModifier = Modifier
+        .focusRequester(effectiveFocusRequester)
+    val fieldDecorator = TextFieldDecorator { innerTextField ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 28.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            if (textFieldState.text.isEmpty() && entry.placeholder.isNotEmpty()) {
+                Text(
+                    text = entry.placeholder,
+                    style = PrismText.body,
+                    color = onSurfaceVariant.copy(alpha = 0.8f),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                propagateMinConstraints = true,
+            ) {
+                innerTextField()
+            }
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = PrismSpacing.rowMinHeight)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                effectiveFocusRequester.requestFocus()
+            }
             .padding(
                 start = PrismSpacing.rowHorizontalPadding,
-                end = if (entry.isSecret) 8.dp else PrismSpacing.rowHorizontalPadding,
+                end = if (hasTrailingAction) 8.dp else PrismSpacing.rowHorizontalPadding,
                 top = PrismSpacing.rowSingleLineVPadding,
                 bottom = PrismSpacing.rowSingleLineVPadding,
             ),
@@ -433,45 +530,35 @@ private fun InlineTextFieldContent(
             color = onSurface,
             maxLines = 1,
         )
-        BasicTextField(
-            value = fieldValue,
-            onValueChange = { next ->
-                fieldValue = next
-                if (next.text != entry.value) entry.onValueChange(next.text)
-            },
-            singleLine = true,
-            textStyle = PrismText.body.copy(color = textColor, textAlign = TextAlign.End),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            visualTransformation = if (entry.isSecret && !visible) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = entry.keyboardType, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { /* IME handles dismiss */ }),
-            modifier = Modifier.weight(1f),
-            decorationBox = { innerTextField ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 28.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    if (fieldValue.text.isEmpty() && entry.placeholder.isNotEmpty()) {
-                        Text(
-                            text = entry.placeholder,
-                            style = PrismText.body,
-                            color = onSurfaceVariant.copy(alpha = 0.8f),
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    innerTextField()
-                }
-            },
-        )
+        if (entry.isSecret) {
+            BasicSecureTextField(
+                state = textFieldState,
+                textObfuscationMode = if (visible) {
+                    TextObfuscationMode.Visible
+                } else {
+                    TextObfuscationMode.Hidden
+                },
+                scrollState = scrollState,
+                textStyle = fieldStyle,
+                cursorBrush = fieldCursorBrush,
+                keyboardOptions = fieldKeyboardOptions,
+                onKeyboardAction = fieldKeyboardActionHandler,
+                decorator = fieldDecorator,
+                modifier = fieldModifier.weight(1f),
+            )
+        } else {
+            BasicTextField(
+                state = textFieldState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                scrollState = scrollState,
+                textStyle = fieldStyle,
+                cursorBrush = fieldCursorBrush,
+                keyboardOptions = fieldKeyboardOptions,
+                onKeyboardAction = fieldKeyboardActionHandler,
+                decorator = fieldDecorator,
+                modifier = fieldModifier.weight(1f),
+            )
+        }
         if (entry.isSecret) {
             Icon(
                 imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -480,6 +567,21 @@ private fun InlineTextFieldContent(
                 modifier = Modifier
                     .size(32.dp)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { visible = !visible }
+                    .padding(6.dp),
+            )
+        } else if (entry.showClearButton && textFieldState.text.isNotEmpty()) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "清除",
+                tint = onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        textFieldState.edit {
+                            replace(0, length, "")
+                        }
+                        entry.onValueChange("")
+                    }
                     .padding(6.dp),
             )
         }

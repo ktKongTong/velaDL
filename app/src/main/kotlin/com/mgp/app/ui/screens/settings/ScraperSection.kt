@@ -2,20 +2,32 @@ package com.mgp.app.ui.screens.settings
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.mgp.app.R
@@ -26,6 +38,8 @@ import com.mgp.app.ui.components.AppBottomSheet
 import com.mgp.app.ui.components.AppSheetAction
 import com.mgp.app.ui.components.LocalAppToastController
 import com.mgp.app.ui.components.PrismSection
+import com.mgp.app.ui.components.PrismSpacing
+import com.mgp.app.ui.components.PrismText
 
 @Composable
 private fun ProviderLogo(@DrawableRes resId: Int, contentDescription: String) {
@@ -99,6 +113,7 @@ internal fun ScraperProviderSheet(
 ) {
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
+    val uriHandler = LocalUriHandler.current
 
     val title: String
     val initialBaseUrl: String
@@ -108,7 +123,8 @@ internal fun ScraperProviderSheet(
     val hasTokenField: Boolean
     val tokenLabel: String
     val tokenPlaceholder: String
-    val footerText: String
+    val docLinkLabel: String
+    val docUrl: String
 
     when (provider) {
         ScraperProviderKey.METATUBE -> {
@@ -120,7 +136,8 @@ internal fun ScraperProviderSheet(
             hasTokenField = true
             tokenLabel = "Bearer Token"
             tokenPlaceholder = "可选（无鉴权时留空）"
-            footerText = "用于成人影视元数据（番号识别、封面代理、评分与演员）。需指定 metatube-server 地址，未配置时不参与刮削。"
+            docLinkLabel = "查看 Metatube 文档"
+            docUrl = "https://metatube-community.github.io/"
         }
         ScraperProviderKey.BANGUMI -> {
             title = "Bangumi"
@@ -131,7 +148,8 @@ internal fun ScraperProviderSheet(
             hasTokenField = true
             tokenLabel = "Access Token"
             tokenPlaceholder = "可选（留空匿名访问）"
-            footerText = "用于番剧元数据（简介、评分、封面、集数）。Access Token 可选，留空则匿名访问。"
+            docLinkLabel = "前往 Bangumi 主站"
+            docUrl = "https://bgm.tv/"
         }
         ScraperProviderKey.TMDB -> {
             title = "TMDB"
@@ -142,7 +160,8 @@ internal fun ScraperProviderSheet(
             hasTokenField = true
             tokenLabel = "API Key"
             tokenPlaceholder = "填入 TMDB API Key 或 v4 Token"
-            footerText = "用于电影与剧集中文元数据（简介、评分、海报）。填写 API Key（或 v4 长 Token）后优先使用 TMDB，未配置或未命中时自动回退 IMDb。"
+            docLinkLabel = "查看 TMDB API 文档"
+            docUrl = "https://developer.themoviedb.org/docs/getting-started"
         }
         ScraperProviderKey.IMDB -> {
             title = "IMDb"
@@ -153,7 +172,8 @@ internal fun ScraperProviderSheet(
             hasTokenField = false
             tokenLabel = ""
             tokenPlaceholder = ""
-            footerText = "用于电影与剧集元数据（IMDb 评分、简介、封面），默认使用免 Key 的 IMDb Suggestion + Cinemeta 服务，作为 TMDB 的后备源。"
+            docLinkLabel = "查看 Cinemeta / Stremio 文档"
+            docUrl = "https://github.com/Stremio/stremio-addon-sdk"
         }
     }
 
@@ -206,7 +226,6 @@ internal fun ScraperProviderSheet(
         PrismSection(
             title = "常规",
             isFirst = true,
-            footer = footerText,
         ) {
             textFieldRow(
                 title = baseUrlLabel,
@@ -225,6 +244,32 @@ internal fun ScraperProviderSheet(
                     onValueChange = { token = it },
                 )
             }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(horizontal = PrismSpacing.pageMargin)
+                .padding(top = PrismSpacing.footerTopGap)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    runCatching { uriHandler.openUri(docUrl) }
+                        .onFailure { toast?.show("无法打开文档链接") }
+                },
+        ) {
+            Text(
+                text = docLinkLabel,
+                style = PrismText.footnote,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 }
