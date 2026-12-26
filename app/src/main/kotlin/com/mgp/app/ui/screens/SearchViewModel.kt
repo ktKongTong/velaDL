@@ -6,8 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.media.TaskReleaseTagExtractor
-import com.mgp.app.data.plugin.PluginRegistry
-import com.mgp.app.data.plugin.QuickJsPluginRuntime
+import com.mgp.app.data.plugin.PluginManager
 import com.mgp.app.domain.media.ReleaseTitleParser
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
@@ -43,7 +42,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 
 enum class SearchSortOrder(val label: String) {
     DEFAULT("综合"),
@@ -59,7 +57,6 @@ data class SearchUiState(
     val lastQuery: String = "",
     val sources: List<SearchSource> = emptyList(),
     val results: List<MagnetResult> = emptyList(),
-    val parsedTitles: Map<String, ParsedReleaseTitle> = emptyMap(),
     val resolvedMedia: Map<String, MediaInfo> = emptyMap(),
     val pluginFilterState: PluginFilterState = PluginFilterState(),
     val pluginDetail: PluginDetailUiState = PluginDetailUiState(),
@@ -114,12 +111,10 @@ class SearchViewModel(
     private val downloadTaskManager: DownloadTaskManager,
     private val linkResolverPipeline: DownloadLinkResolverPipeline,
     private val mediaEnricher: SearchMediaEnricher,
-    val pluginRegistry: PluginRegistry,
-    private val pluginRuntime: QuickJsPluginRuntime,
+    val pluginManager: PluginManager,
     private val appToastController: AppToastController,
 ) : ViewModel() {
     val queryState = TextFieldState()
-    private val appJson = Json { ignoreUnknownKeys = true }
 
     private val isSearchingFlow = MutableStateFlow(false)
     private val isRefreshingFlow = MutableStateFlow(false)
@@ -232,7 +227,6 @@ class SearchViewModel(
             lastQuery = queryMeta.lastQuery,
             sources = settings.sources,
             results = queryMeta.results,
-            parsedTitles = mediaState.parsedTitles,
             resolvedMedia = mediaState.resolvedMedia,
             pluginFilterState = mediaState.pluginFilter,
             pluginDetail = pluginDetail,
@@ -268,7 +262,7 @@ class SearchViewModel(
         )
     }
 
-    fun dismissToast() {
+    private fun dismissToast() {
         appToastController.dismiss()
     }
 
@@ -285,7 +279,7 @@ class SearchViewModel(
         selectedSearchSourceIdFlow.value = sourceId
         pluginFilterFlow.value = PluginFilterState()
         val targetSource = uiState.value.sources.firstOrNull { it.id == sourceId }
-        val manifest = targetSource?.let { pluginRegistry.resolveForSource(it)?.manifest }
+        val manifest = targetSource?.let { pluginManager.resolveForSource(it)?.manifest }
         if (manifest != null) {
             val supportedMetrics = manifest.sortOptions.map { it.metric.lowercase() }.toSet()
             val currentMetric = sortOrderFlow.value.name.lowercase()
@@ -326,14 +320,14 @@ class SearchViewModel(
         val source = currentTargetSources.firstOrNull { it.name == result.sourceName }
             ?: uiState.value.sources.firstOrNull { it.name == result.sourceName }
             ?: return
-        val plugin = pluginRegistry.resolveForSource(source) ?: return
+        val plugin = pluginManager.resolveForSource(source) ?: return
         if (!plugin.manifest.capabilities.detail) return
 
         pluginDetailJob?.cancel()
         pluginDetailFlow.value = PluginDetailUiState(isLoading = true)
         pluginDetailJob = viewModelScope.launch {
             try {
-                val detail = pluginRuntime.loadDetail(plugin, source, pluginItem, forceRefresh)
+                val detail = pluginManager.loadDetail(plugin, source, pluginItem, forceRefresh)
                 pluginDetailFlow.value = PluginDetailUiState(isLoading = false, detail = detail)
             } catch (ce: CancellationException) {
                 throw ce
@@ -510,7 +504,7 @@ class SearchViewModel(
             isRefreshingFlow.value = fromPullToRefresh
             hasSearchedFlow.value = true
             // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
-            pluginRegistry.ensureInitialized(appContext, appJson)
+            pluginManager.ensureInitialized(appContext)
             val enabledSources = settingsRepository.settings.first().sources.filter { it.enabled }
             val requestedSourceId = selectedSearchSourceIdFlow.value
             val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }
@@ -529,7 +523,7 @@ class SearchViewModel(
             val targetSources = listOf(targetSource)
             currentTargetSources = targetSources
             currentEnrichOrigin = targetSources.firstOrNull {
-                pluginRegistry.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
+                pluginManager.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
             }?.baseUrl
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)

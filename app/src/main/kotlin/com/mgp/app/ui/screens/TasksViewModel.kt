@@ -22,7 +22,6 @@ import com.mgp.app.player.ExternalPlayerLauncher
 import com.mgp.app.player.PlayerLaunchResult
 import com.mgp.app.resolver.DownloadLinkResolverPipeline
 import com.mgp.app.server.LocalStreamServer
-import com.mgp.app.server.StreamServerStatus
 import com.mgp.app.service.TorrentForegroundService
 import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.components.MagnetSheetState
@@ -61,13 +60,11 @@ enum class TaskSortOrder(val label: String) {
 data class TasksUiState(
     val tasks: List<DownloadTask> = emptyList(),
     val queuedTaskIds: Set<String> = emptySet(),
-    val streamStatus: StreamServerStatus = StreamServerStatus(),
     val selectedFilter: TaskFilter = TaskFilter.ALL,
     val sortOrder: TaskSortOrder = TaskSortOrder.DEFAULT,
     val isSelectionMode: Boolean = false,
     val selectedTaskHashes: Set<String> = emptySet(),
     val expandedTaskHashes: Set<String> = emptySet(),
-    val noticeBanner: String? = null,
     val pendingPlayKey: Pair<String, Int?>? = null,
 )
 
@@ -77,7 +74,6 @@ private data class SelectionUiFlags(
     val isSelectionMode: Boolean,
     val selectedHashes: Set<String>,
     val expandedHashes: Set<String>,
-    val notice: String?,
     val pendingPlayKey: Pair<String, Int?>?,
 )
 
@@ -86,12 +82,6 @@ private data class HeaderUiFlags(
     val sortOrder: TaskSortOrder,
     val isSelectionMode: Boolean,
     val selectedHashes: Set<String>,
-)
-
-private data class FooterUiFlags(
-    val expandedHashes: Set<String>,
-    val notice: String?,
-    val pendingPlayKey: Pair<String, Int?>?,
 )
 
 class TasksViewModel(
@@ -110,7 +100,6 @@ class TasksViewModel(
     private val isSelectionModeFlow = MutableStateFlow(false)
     private val selectedTaskHashesFlow = MutableStateFlow<Set<String>>(emptySet())
     private val expandedHashesFlow = MutableStateFlow<Set<String>>(emptySet())
-    private val noticeBannerFlow = MutableStateFlow<String?>(null)
     private val pendingPlayKeyFlow = MutableStateFlow<Pair<String, Int?>?>(null)
     private val autoScrapeJobs = ConcurrentHashMap<String, Job>()
     private val preferredPlayerFlow = settingsRepository.settings
@@ -126,40 +115,35 @@ class TasksViewModel(
                 filter, sortOrder, isSelectionMode, selectedHashes ->
             HeaderUiFlags(filter, sortOrder, isSelectionMode, selectedHashes)
         },
-        combine(expandedHashesFlow, noticeBannerFlow, pendingPlayKeyFlow) {
-                expandedHashes, notice, pendingPlayKey ->
-            FooterUiFlags(expandedHashes, notice, pendingPlayKey)
+        combine(expandedHashesFlow, pendingPlayKeyFlow) { expandedHashes, pendingPlayKey ->
+            expandedHashes to pendingPlayKey
         },
-    ) { header, footer ->
+    ) { header, (expandedHashes, pendingPlayKey) ->
         SelectionUiFlags(
             filter = header.filter,
             sortOrder = header.sortOrder,
             isSelectionMode = header.isSelectionMode,
             selectedHashes = header.selectedHashes,
-            expandedHashes = footer.expandedHashes,
-            notice = footer.notice,
-            pendingPlayKey = footer.pendingPlayKey,
+            expandedHashes = expandedHashes,
+            pendingPlayKey = pendingPlayKey,
         )
     }
 
     val uiState: StateFlow<TasksUiState> = combine(
         taskRepository.observeTasks(),
         downloadTaskManager.queuedTaskIds,
-        localStreamServer.status,
         uiFlagsFlow,
-    ) { tasks, queuedTaskIds, streamStatus, flags ->
+    ) { tasks, queuedTaskIds, flags ->
         val existingIds = tasks.asSequence().map { it.infoHash }.toSet()
         val prunedSelection = flags.selectedHashes.intersect(existingIds)
         TasksUiState(
             tasks = tasks,
             queuedTaskIds = queuedTaskIds,
-            streamStatus = streamStatus,
             selectedFilter = flags.filter,
             sortOrder = flags.sortOrder,
             isSelectionMode = flags.isSelectionMode && tasks.isNotEmpty(),
             selectedTaskHashes = prunedSelection,
             expandedTaskHashes = flags.expandedHashes,
-            noticeBanner = flags.notice,
             pendingPlayKey = flags.pendingPlayKey,
         )
     }.stateIn(
@@ -354,11 +338,6 @@ class TasksViewModel(
         }
     }
 
-    fun dismissNotice() {
-        appToastController.dismiss()
-        noticeBannerFlow.value = null
-    }
-
     fun supportsCloudMirror(task: DownloadTask): Boolean =
         downloadTaskManager.supportsCloudMirror(task)
 
@@ -486,12 +465,6 @@ class TasksViewModel(
                 }
             }
         }
-    }
-
-    fun dismissErrorBanner() {
-        playPrepJob?.cancel()
-        playPrepJob = null
-        localStreamServer.clearBannerOnly()
     }
 
     fun openAddMagnetSheet(initialText: String = "") {

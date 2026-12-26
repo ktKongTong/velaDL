@@ -56,7 +56,7 @@ import com.mgp.app.ui.screens.settings.DownloadSectionCard
 import com.mgp.app.ui.screens.settings.GeneralSectionCard
 import com.mgp.app.ui.screens.settings.ScraperSectionCard
 import com.mgp.app.ui.screens.settings.ScraperProviderSheet
-import com.mgp.app.data.prefs.ScraperProviderKey
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.ui.screens.settings.NetworkDiscoverySectionCard
 import com.mgp.app.ui.screens.settings.CellularDownloadLimitSheet
 import com.mgp.app.ui.screens.settings.MaxConcurrentDownloadsSheet
@@ -147,9 +147,6 @@ fun SettingsScreen(
     var showMaxConnectionsSheet by remember { mutableStateOf(false) }
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
     var showSearchProxySheet by remember { mutableStateOf(false) }
-    LaunchedEffect(viewModel) {
-        viewModel.ensureTrackerSubscriptionsLoaded()
-    }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
 
@@ -277,7 +274,6 @@ fun SettingsScreen(
                 NetworkDiscoverySectionCard(
                     settings = settings,
                     activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
-                    networkDiagnostics = uiState.networkDiagnostics,
                     dhtRunning = uiState.dhtRunning,
                     dhtNodes = uiState.dhtNodes,
                     onEditMaxConnections = { showMaxConnectionsSheet = true },
@@ -356,7 +352,7 @@ fun SettingsScreen(
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
                             alignEnd = true,
-                            items = com.mgp.app.ui.components.liquid.LiquidGlassIntensity.entries.map { intensity ->
+                            items = com.mgp.app.ui.theme.LiquidGlassIntensity.entries.map { intensity ->
                                 LiquidMenuItem(
                                     label = intensity.label,
                                     selected = selectedLiquidIntensity == intensity,

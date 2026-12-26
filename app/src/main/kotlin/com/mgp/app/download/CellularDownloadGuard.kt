@@ -1,9 +1,9 @@
 package com.mgp.app.download
 
+import com.mgp.app.domain.event.AppNoticeChannel
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
 import com.mgp.app.network.NetworkMonitor
-import com.mgp.app.ui.components.AppToastController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,7 +20,7 @@ class CellularDownloadGuard(
     private val settingsRepository: SettingsRepository,
     private val taskRepository: TaskRepository,
     private val downloadTaskManager: DownloadTaskManager,
-    private val appToastController: AppToastController? = null,
+    private val noticeChannel: AppNoticeChannel? = null,
 ) {
     private val started = AtomicBoolean(false)
     private val pendingUnknownSizeIds = ConcurrentHashMap.newKeySet<String>()
@@ -108,7 +108,7 @@ class CellularDownloadGuard(
         }
         if (result.pausedTasks.isNotEmpty()) {
             val prefix = if (fromNetworkSwitch) "已切换移动网络，" else "移动网络下"
-            appToastController?.show(
+            noticeChannel?.emitToast(
                 message = "${prefix}已暂停 ${result.pausedTasks.size} 个超 ${formatLimitToastLabel(limitMb)} 任务",
                 autoDismissMs = 3_500L,
             )
@@ -125,7 +125,7 @@ class CellularDownloadGuard(
             shouldProceed = { networkMonitor.currentSnapshot().isCellular },
         )
         if (paused.isNotEmpty()) {
-            appToastController?.show(
+            noticeChannel?.emitToast(
                 message = "移动网络下已暂停 ${paused.size} 个超 ${formatLimitToastLabel(limitMb)} 任务",
                 autoDismissMs = 3_500L,
             )

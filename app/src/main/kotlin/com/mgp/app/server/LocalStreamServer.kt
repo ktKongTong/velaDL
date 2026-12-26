@@ -4,7 +4,7 @@ import android.util.Log
 import com.mgp.app.domain.model.guessVideoMimeType
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.download.DownloadTaskManager
-import com.mgp.app.torrent.WebSeedHelper
+import com.mgp.app.engine.WebSeedHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,13 +23,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
@@ -70,8 +70,8 @@ class LocalStreamServer(
     private val mirrorHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .proxy(Proxy.NO_PROXY)
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(4.seconds.toJavaDuration())
+            .readTimeout(8.seconds.toJavaDuration())
             .build()
     }
 
@@ -131,7 +131,7 @@ class LocalStreamServer(
 
     fun buildStreamUrl(infoHash: String, fileIndex: Int, fileName: String): String {
         val started = ensureStarted()
-        val encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name())
+        val encodedName = URLEncoder.encode(fileName, Charsets.UTF_8.name())
             .replace("+", "%20")
         return "http://127.0.0.1:${started.port}/stream/${started.token}/$infoHash/$fileIndex/$encodedName"
     }
@@ -245,7 +245,7 @@ class LocalStreamServer(
                     }
 
                     val fileName = if (segments.size >= 5) {
-                        runCatching { URLDecoder.decode(segments[4], StandardCharsets.UTF_8.name()) }
+                        runCatching { URLDecoder.decode(segments[4], Charsets.UTF_8.name()) }
                             .getOrDefault("video.mp4")
                     } else {
                         "video.mp4"
@@ -266,7 +266,7 @@ class LocalStreamServer(
                             append("Content-Length: 0\r\n")
                             append("Connection: close\r\n\r\n")
                         }
-                        output.write(headerText.toByteArray(StandardCharsets.US_ASCII))
+                        output.write(headerText.toByteArray(Charsets.US_ASCII))
                         output.flush()
                         break
                     }
@@ -353,7 +353,7 @@ class LocalStreamServer(
                         append("Cache-Control: no-store\r\n")
                         append("Connection: ${if (keepAlive) "keep-alive" else "close"}\r\n\r\n")
                     }
-                    output.write(responseHeader.toByteArray(StandardCharsets.US_ASCII))
+                    output.write(responseHeader.toByteArray(Charsets.US_ASCII))
                     output.flush()
 
                     if (method == "HEAD") {
@@ -557,14 +557,14 @@ class LocalStreamServer(
         reason: String,
         extraHeaders: String = "",
     ) {
-        val body = "$code $reason\n".toByteArray(StandardCharsets.UTF_8)
+        val body = "$code $reason\n".toByteArray(Charsets.UTF_8)
         val header = buildString {
             append("HTTP/1.1 $code $reason\r\n")
             if (extraHeaders.isNotEmpty()) append(extraHeaders)
             append("Content-Length: ${body.size}\r\n")
             append("Connection: close\r\n\r\n")
         }
-        output.write(header.toByteArray(StandardCharsets.US_ASCII))
+        output.write(header.toByteArray(Charsets.US_ASCII))
         output.write(body)
         output.flush()
     }

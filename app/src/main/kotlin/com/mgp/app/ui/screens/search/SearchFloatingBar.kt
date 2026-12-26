@@ -65,12 +65,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.mgp.app.data.plugin.LoadedPlugin
-import com.mgp.app.data.plugin.PluginRegistry
+import com.mgp.app.data.plugin.PluginManager
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginFilterState
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginSearchItem
 import com.mgp.app.ui.components.PluginSourceIcon
+import com.mgp.app.ui.components.pluginIconVector
 import com.mgp.app.ui.components.liquid.LiquidButton
 import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
@@ -87,7 +88,7 @@ internal fun SearchFloatingBar(
     activeSearchSource: SearchSource?,
     selectedSearchSourceId: String?,
     loadedPlugins: List<LoadedPlugin>,
-    pluginRegistry: PluginRegistry,
+    pluginManager: PluginManager,
     activePluginManifest: PluginManifest?,
     activePluginItems: List<PluginSearchItem>,
     pluginFilterState: PluginFilterState,
@@ -113,7 +114,7 @@ internal fun SearchFloatingBar(
     var filterAnchor by remember { mutableStateOf<Rect?>(null) }
 
     val activeLoadedPlugin = remember(activeSearchSource, loadedPlugins) {
-        activeSearchSource?.let { pluginRegistry.get(it.id) }
+        activeSearchSource?.let { pluginManager.get(it.id) }
     }
     val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
     val activeFilterCount = if (hasPluginFilters) pluginFilterState.activeCount else 0
@@ -145,13 +146,13 @@ internal fun SearchFloatingBar(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = false,
                                     items = enabledSources.map { source ->
-                                        val loadedPlugin = pluginRegistry.get(source.id)
+                                        val loadedPlugin = pluginManager.get(source.id)
                                         LiquidMenuItem(
                                             label = source.name,
                                             icon = if (loadedPlugin?.iconFile != null) {
                                                 null
                                             } else {
-                                                searchSourceIcon(source, pluginRegistry)
+                                                searchSourceIcon(source, pluginManager)
                                             },
                                             leadingContent = if (loadedPlugin?.iconFile != null) {
                                                 {
@@ -183,7 +184,7 @@ internal fun SearchFloatingBar(
                         )
                     } else {
                         Icon(
-                            imageVector = searchSourceIcon(activeSearchSource, pluginRegistry),
+                            imageVector = searchSourceIcon(activeSearchSource, pluginManager),
                             contentDescription = activeSearchSource?.let { "搜索源：${it.name}" } ?: "切换搜索源：全部",
                             tint = if (activeSearchSource != null) {
                                 MaterialTheme.colorScheme.primary
@@ -470,9 +471,9 @@ internal fun SearchFloatingBar(
     }
 }
 
-internal fun searchSourceIcon(source: SearchSource?, registry: PluginRegistry? = null): ImageVector {
+internal fun searchSourceIcon(source: SearchSource?, manager: PluginManager? = null): ImageVector {
     if (source == null) return Icons.Rounded.TravelExplore
-    val manifest = registry?.get(source.id)?.manifest
+    val manifest = manager?.get(source.id)?.manifest
     return if (manifest != null) {
         pluginIconVector(manifest.icon)
     } else {

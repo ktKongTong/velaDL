@@ -22,7 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.mgp.app.ui.components.liquid.LiquidGlassIntensity
+import com.mgp.app.ui.theme.LiquidGlassIntensity
 import com.mgp.app.ui.theme.MgpDarkMode
 import com.mgp.app.ui.theme.MgpThemePreset
 

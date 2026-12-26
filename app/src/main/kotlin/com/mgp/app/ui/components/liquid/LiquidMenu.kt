@@ -13,7 +13,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -189,7 +189,7 @@ fun LiquidMenuOverlay(
     bottomGuard: androidx.compose.ui.unit.Dp = 96.dp,
 ) {
     val request = controller.activeRequest ?: return
-    val isLightTheme = !isSystemInDarkTheme()
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val density = LocalDensity.current
 
     BackHandler { controller.handleBack() }

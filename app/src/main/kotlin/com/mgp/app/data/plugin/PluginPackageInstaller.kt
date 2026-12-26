@@ -103,8 +103,7 @@ object PluginPackageInstaller {
         iconBytes: ByteArray? = null,
     ): ParsedPluginPackage {
         require(script.isNotBlank()) { "脚本内容为空" }
-        val cleanMap = manifestObj.toMutableMap().apply { remove("script") }
-        val manifest = json.decodeFromJsonElement(PluginManifest.serializer(), JsonObject(cleanMap))
+        val manifest = json.decodeFromJsonElement(PluginManifest.serializer(), manifestObj)
         require(manifest.id.matches(PLUGIN_ID_REGEX)) {
             "插件 id 只能包含字母、数字、下划线或连字符（最长 64 位）"
         }

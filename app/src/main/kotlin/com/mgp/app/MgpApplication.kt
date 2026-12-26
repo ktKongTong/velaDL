@@ -2,7 +2,7 @@ package com.mgp.app
 
 import android.app.Application
 import android.util.Log
-import com.mgp.app.data.plugin.PluginRegistry
+import com.mgp.app.data.plugin.PluginManager
 import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.update.AppUpdateChecker
 import com.mgp.app.di.appModule
@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -34,8 +33,7 @@ class MgpApplication : Application() {
         ThemePresetStore.preloadWallpaperAsync(this)
 
         val koin = GlobalContext.get()
-        val registry = koin.get<PluginRegistry>()
-        val json = koin.get<Json>()
+        val pluginManager = koin.get<PluginManager>()
         val proxySelector = koin.get<DynamicAppProxySelector>()
         val settingsRepository = koin.get<SettingsRepository>()
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -58,7 +56,7 @@ class MgpApplication : Application() {
         }
         appScope.launch {
             runCatching {
-                registry.ensureInitialized(this@MgpApplication, json)
+                pluginManager.ensureInitialized(this@MgpApplication)
             }.onFailure { e ->
                 Log.w("MgpApplication", "Background plugin initialization failed; will retry on demand: ${e.message}")
             }

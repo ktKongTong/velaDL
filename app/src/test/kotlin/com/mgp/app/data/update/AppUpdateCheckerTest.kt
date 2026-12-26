@@ -240,11 +240,13 @@ class AppUpdateCheckerTest {
         override suspend fun removeSearchHistory(query: String) = Unit
         override suspend fun clearSearchHistory() = Unit
         override suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) = Unit
-        override suspend fun setScraperProviderConfig(provider: com.mgp.app.data.prefs.ScraperProviderKey, baseUrl: String, token: String) = Unit
+        override suspend fun setScraperProviderConfig(provider: com.mgp.app.domain.model.ScraperProviderKey, baseUrl: String, token: String) = Unit
         override suspend fun setDhtEnabled(enabled: Boolean) = Unit
         override suspend fun setDhtBootstrapNodes(nodes: String) = Unit
         override suspend fun setSearchProxyUrl(url: String) = Unit
-        override suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) = Unit
+        override suspend fun addTrackerSubscription(url: String, label: String): com.mgp.app.domain.model.TrackerSubscription? = null
+        override suspend fun removeTrackerSubscription(id: String) = Unit
+        override suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) = Unit
         override suspend fun saveCustomTrackers(trackers: List<String>) = Unit
 
         override suspend fun setAutoCheckUpdate(enabled: Boolean) {

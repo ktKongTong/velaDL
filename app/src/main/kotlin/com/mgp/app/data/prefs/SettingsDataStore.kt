@@ -13,13 +13,17 @@ import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.domain.model.TrackerSubscription
 import com.mgp.app.domain.plugin.PluginSourceOverride
 import com.mgp.app.engine.EngineId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 private val Context.mgpDataStore: DataStore<Preferences> by preferencesDataStore(name = "mgp_settings")
 
@@ -49,9 +53,7 @@ class SettingsDataStore(
         val searchHistoryJson = stringPreferencesKey("search_history_json")
         val dhtEnabled = booleanPreferencesKey("dht_enabled")
         val dhtBootstrapNodes = stringPreferencesKey("dht_bootstrap_nodes")
-        val trackerListUrl = stringPreferencesKey("tracker_list_url")
-        val syncedTrackersJson = stringPreferencesKey("synced_trackers_json")
-        val trackerListUpdatedAt = longPreferencesKey("tracker_list_updated_at")
+        val trackerSubscriptionsJson = stringPreferencesKey("tracker_subscriptions_json")
         val customTrackersJson = stringPreferencesKey("custom_trackers_json")
         val searchProxyUrl = stringPreferencesKey("search_proxy_url")
         val metaTubeBaseUrl = stringPreferencesKey("metatube_base_url")
@@ -73,18 +75,12 @@ class SettingsDataStore(
         pluginRegistry.pluginsFlow,
         pluginRegistry.overridesFlow,
     ) { prefs, _, overrides ->
-        val history = prefs[Keys.searchHistoryJson]?.let { raw ->
-            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-        }.orEmpty()
+        val history = prefs.decodeStringList(Keys.searchHistoryJson)
 
         val sources = pluginRegistry.resolveSources(overrides)
 
-        val syncedTrackers = prefs[Keys.syncedTrackersJson]?.let { raw ->
-            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-        }.orEmpty()
-        val customTrackers = prefs[Keys.customTrackersJson]?.let { raw ->
-            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-        }.orEmpty()
+        val trackerSubscriptions = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
+        val customTrackers = prefs.decodeStringList(Keys.customTrackersJson)
 
         val resolvedStorageMode = prefs[Keys.storageMode]
             ?.let { raw -> runCatching { DownloadStorageMode.valueOf(raw) }.getOrNull() }
@@ -104,12 +100,12 @@ class SettingsDataStore(
             webSeedEnabled = prefs[Keys.webSeedEnabled] ?: true,
             cloudSeedBaseUrl = prefs[Keys.cloudSeedBaseUrl] ?: "",
             maxConcurrentDownloads = (prefs[Keys.maxConcurrentDownloads]
-                ?: DEFAULT_MAX_CONCURRENT_DOWNLOADS)
-                .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_LIMIT),
-            maxConnections = (prefs[Keys.maxConnections] ?: DEFAULT_MAX_CONNECTIONS)
+                ?: AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+                .coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS_LIMIT),
+            maxConnections = (prefs[Keys.maxConnections] ?: AppSettings.DEFAULT_MAX_CONNECTIONS)
                 .coerceIn(50, 2000),
             downloadLimitKbps = (prefs[Keys.downloadLimitKbps] ?: 0).coerceAtLeast(0),
-            uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: DEFAULT_UPLOAD_LIMIT_KBPS).coerceAtLeast(0),
+            uploadLimitKbps = (prefs[Keys.uploadLimitKbps] ?: AppSettings.DEFAULT_UPLOAD_LIMIT_KBPS).coerceAtLeast(0),
             cellularDownloadLimitMb = (prefs[Keys.cellularDownloadLimitMb]
                 ?: AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB).coerceAtLeast(0),
             preferTcpSpeed = prefs[Keys.preferTcpSpeed] ?: true,
@@ -121,9 +117,7 @@ class SettingsDataStore(
             preferredPlayerPackage = prefs[Keys.preferredPlayer] ?: "",
             dhtEnabled = prefs[Keys.dhtEnabled] ?: true,
             dhtBootstrapNodes = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
-            trackerListUrl = prefs[Keys.trackerListUrl] ?: AppSettings.DEFAULT_TRACKER_LIST_URL,
-            syncedTrackers = syncedTrackers,
-            trackerListUpdatedAtMs = prefs[Keys.trackerListUpdatedAt] ?: 0L,
+            trackerSubscriptions = trackerSubscriptions,
             customTrackers = customTrackers,
             searchProxyUrl = prefs[Keys.searchProxyUrl] ?: "",
             searchHistory = history,
@@ -172,7 +166,7 @@ class SettingsDataStore(
     }
 
     suspend fun setMaxConcurrentDownloads(count: Int) {
-        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_LIMIT)
+        val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS_LIMIT)
         context.mgpDataStore.edit { it[Keys.maxConcurrentDownloads] = clamped }
     }
 
@@ -212,10 +206,10 @@ class SettingsDataStore(
 
     suspend fun resetDownloadParameters() {
         context.mgpDataStore.edit { prefs ->
-            prefs[Keys.maxConcurrentDownloads] = DEFAULT_MAX_CONCURRENT_DOWNLOADS
-            prefs[Keys.maxConnections] = DEFAULT_MAX_CONNECTIONS
+            prefs[Keys.maxConcurrentDownloads] = AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS
+            prefs[Keys.maxConnections] = AppSettings.DEFAULT_MAX_CONNECTIONS
             prefs[Keys.downloadLimitKbps] = 0
-            prefs[Keys.uploadLimitKbps] = DEFAULT_UPLOAD_LIMIT_KBPS
+            prefs[Keys.uploadLimitKbps] = AppSettings.DEFAULT_UPLOAD_LIMIT_KBPS
             prefs[Keys.cellularDownloadLimitMb] = AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB
             prefs[Keys.sequentialStreaming] = false
             prefs[Keys.streamingStrategy] = StreamingStrategy.FAST_SUBPIECE.name
@@ -235,9 +229,7 @@ class SettingsDataStore(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         context.mgpDataStore.edit { prefs ->
-            val current = prefs[Keys.searchHistoryJson]?.let { raw ->
-                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-            }.orEmpty()
+            val current = prefs.decodeStringList(Keys.searchHistoryJson)
             val updated = (listOf(trimmed) + current.filterNot { it.equals(trimmed, ignoreCase = true) })
                 .take(15)
             prefs[Keys.searchHistoryJson] = json.encodeToString(updated)
@@ -246,9 +238,7 @@ class SettingsDataStore(
 
     suspend fun removeSearchHistory(query: String) {
         context.mgpDataStore.edit { prefs ->
-            val current = prefs[Keys.searchHistoryJson]?.let { raw ->
-                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-            }.orEmpty()
+            val current = prefs.decodeStringList(Keys.searchHistoryJson)
             val updated = current.filterNot { it.equals(query, ignoreCase = true) }
             prefs[Keys.searchHistoryJson] = json.encodeToString(updated)
         }
@@ -329,11 +319,53 @@ class SettingsDataStore(
         }
     }
 
-    suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) {
+    private fun Preferences.decodeStringList(key: Preferences.Key<String>): List<String> =
+        this[key]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        }.orEmpty()
+
+    private fun decodeSubscriptions(raw: String?): List<TrackerSubscription> =
+        raw?.let {
+            runCatching { json.decodeFromString<List<TrackerSubscription>>(it) }.getOrNull()
+        } ?: TrackerSubscription.defaultList()
+
+    @OptIn(ExperimentalUuidApi::class)
+    suspend fun addTrackerSubscription(url: String, label: String): TrackerSubscription? {
+        val cleaned = url.trim()
+        if (cleaned.isEmpty()) return null
+        var result: TrackerSubscription? = null
         context.mgpDataStore.edit { prefs ->
-            prefs[Keys.trackerListUrl] = url.trim()
-            prefs[Keys.syncedTrackersJson] = json.encodeToString(trackers)
-            prefs[Keys.trackerListUpdatedAt] = updatedAtMs
+            val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
+            val existing = current.firstOrNull { it.url.equals(cleaned, ignoreCase = true) }
+            if (existing != null) {
+                result = existing
+            } else {
+                val created = TrackerSubscription(
+                    id = "sub_${Uuid.random().toHexDashString().take(8)}",
+                    url = cleaned,
+                    label = label.trim(),
+                )
+                prefs[Keys.trackerSubscriptionsJson] = json.encodeToString(current + created)
+                result = created
+            }
+        }
+        return result
+    }
+
+    suspend fun removeTrackerSubscription(id: String) {
+        context.mgpDataStore.edit { prefs ->
+            val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
+            prefs[Keys.trackerSubscriptionsJson] = json.encodeToString(current.filterNot { it.id == id })
+        }
+    }
+
+    suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) {
+        context.mgpDataStore.edit { prefs ->
+            val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
+            val next = current.map { sub ->
+                if (sub.id == id) sub.copy(trackers = trackers, lastSyncedAtMs = syncedAtMs) else sub
+            }
+            prefs[Keys.trackerSubscriptionsJson] = json.encodeToString(next)
         }
     }
 
@@ -345,22 +377,11 @@ class SettingsDataStore(
 
     suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) {
         context.mgpDataStore.edit { prefs ->
-            val current = prefs[Keys.customTrackersJson]
-                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull() }
-                .orEmpty()
+            val current = prefs.decodeStringList(Keys.customTrackersJson)
             prefs[Keys.customTrackersJson] = json.encodeToString(transform(current))
         }
     }
-
-    companion object {
-        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 5
-        const val DEFAULT_MAX_CONNECTIONS = 300
-        const val DEFAULT_UPLOAD_LIMIT_KBPS = 1024
-        const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
-    }
 }
-
-enum class ScraperProviderKey { METATUBE, BANGUMI, IMDB, TMDB }
 
 fun normalizeScraperBaseUrl(raw: String): String {
     val trimmed = raw.trim().trimEnd('/')

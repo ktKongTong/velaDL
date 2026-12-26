@@ -31,24 +31,18 @@ class PluginRegistryStorageTest {
         )
 
     @Test
-    fun `fresh launch seeds built-in plugins into unified directory and keeps pre-existing user plugin label`() {
+    fun `fresh launch seeds built-in plugins into unified directory`() {
         val root = Files.createTempDirectory("plugin_seed_test").toFile()
         try {
             val pluginsDir = File(root, "installed_plugins")
             val stateFile = File(root, "plugin_state.json")
-            // Simulate an already-installed third-party plugin before scheme A.
-            File(pluginsDir, "javbus_api").apply {
-                mkdirs()
-                File(this, "manifest.json").writeText("""{"id":"javbus_api","name":"JavBus","version":"1.0.0"}""")
-                File(this, "main.js").writeText("export function search() { return { items: [] }; }")
-            }
 
             val bundled = FakeBundledPluginSource(mapOf("nyaa_rss" to bundledEntry("nyaa_rss", "Nyaa", "export function search(){/*v1*/}")))
             val state = PluginRegistry.seedBundledPlugins(pluginsDir, stateFile, bundled, json)
             val (loaded, _) = PluginRegistry.loadPluginsFromDir(pluginsDir, json)
 
-            assertEquals(listOf("javbus_api", "nyaa_rss"), loaded.map { it.id })
-            assertEquals(setOf("javbus_api"), state.userPluginIds)
+            assertEquals(listOf("nyaa_rss"), loaded.map { it.id })
+            assertTrue(state.userPluginIds.isEmpty())
             assertTrue(File(pluginsDir, "nyaa_rss/main.js").isFile)
             assertTrue(File(pluginsDir, "nyaa_rss/icon.png").isFile)
             assertEquals("icon.png", loaded.first { it.id == "nyaa_rss" }.iconFile?.name)

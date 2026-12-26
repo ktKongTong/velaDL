@@ -84,12 +84,4 @@ data class ParsedReleaseTitle(
             isBatch -> "合集"
             else -> null
         }
-
-    val compactTags: List<String>
-        get() = buildList {
-            episodeLabel?.let(::add)
-            resolution?.let(::add)
-            codec?.let(::add)
-            subtitleTag?.let(::add)
-        }
 }

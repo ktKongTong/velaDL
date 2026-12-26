@@ -102,36 +102,13 @@ import com.mgp.app.domain.plugin.buildDynamicFilterOptions
 import java.util.Locale
 import com.mgp.app.ui.components.liquid.LiquidMenuItem
 import com.mgp.app.ui.components.PosterThumbnail
+import com.mgp.app.ui.components.pluginIconVector
 
 data class PluginDetailUiState(
     val isLoading: Boolean = false,
     val detail: PluginDetailModel? = null,
     val error: String? = null,
 )
-
-fun pluginIconVector(iconKey: String?): ImageVector = when (iconKey?.trim()?.lowercase()) {
-    "hd", "high_quality" -> Icons.Rounded.HighQuality
-    "subtitle", "subtitles" -> Icons.Rounded.Subtitles
-    "groups", "group" -> Icons.Rounded.Groups
-    "code", "codec" -> Icons.Rounded.Code
-    "schedule", "time", "duration" -> Icons.Rounded.Schedule
-    "calendar", "date" -> Icons.Rounded.CalendarToday
-    "person", "star_person" -> Icons.Rounded.Person
-    "star", "rating" -> Icons.Rounded.Star
-    "link" -> Icons.Rounded.Link
-    "download" -> Icons.Rounded.Download
-    "arrow_upward", "upload", "seeders" -> Icons.Rounded.ArrowUpward
-    "tv" -> Icons.Rounded.Tv
-    "video_library", "video" -> Icons.Rounded.VideoLibrary
-    "movie" -> Icons.Rounded.Movie
-    "anchor" -> Icons.Rounded.Anchor
-    "sailing" -> Icons.Rounded.Sailing
-    "hub" -> Icons.Rounded.Hub
-    "dataset" -> Icons.Rounded.Dataset
-    "pets" -> Icons.Rounded.Pets
-    "fire" -> Icons.Rounded.LocalFireDepartment
-    else -> Icons.Rounded.RssFeed
-}
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable

@@ -81,7 +81,6 @@ data class PluginMirrorPreset(
 @Serializable
 data class PluginSourceOverride(
     val enabled: Boolean? = null,
-    val name: String? = null,
     val config: Map<String, String> = emptyMap(),
 )
 
@@ -89,10 +88,7 @@ data class PluginSourceOverride(
 data class PluginCapabilities(
     val pagination: Boolean = false,
     val detail: Boolean = false,
-    val localFilter: Boolean = false,
-    val remoteFilter: Boolean = false,
     val supportsSeeders: Boolean = true,
-    val supportsSize: Boolean = true,
 )
 
 @Serializable

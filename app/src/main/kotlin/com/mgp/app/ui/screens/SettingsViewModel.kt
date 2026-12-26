@@ -4,13 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
-import com.mgp.app.data.plugin.PluginPackageInstaller
-import com.mgp.app.data.plugin.PluginRegistry
-import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
-import com.mgp.app.data.plugin.QuickJsPluginRuntime
-import com.mgp.app.data.prefs.SettingsDataStore
+import com.mgp.app.data.plugin.PluginManager
+import com.mgp.app.data.plugin.PluginProbeResult
 import com.mgp.app.data.remote.AppProxyConfig
 import com.mgp.app.data.remote.DynamicAppProxySelector
 import com.mgp.app.data.remote.TrackerListClient
@@ -20,12 +15,13 @@ import com.mgp.app.data.update.UpdateCheckResult
 import com.mgp.app.data.remote.metadata.MetaTubeApiClient
 import com.mgp.app.data.remote.metadata.TmdbMetadataClient
 import com.mgp.app.data.remote.metadata.BangumiApiClient
-import com.mgp.app.data.prefs.ScraperProviderKey
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.Ipv6Mode
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.model.StreamingStrategy
+import com.mgp.app.domain.model.TrackerSubscription
 import com.mgp.app.domain.model.parseTrackerLines
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginSourceOverride
@@ -48,7 +44,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,9 +56,9 @@ sealed interface SourceProbeState {
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(
-        maxConcurrentDownloads = SettingsDataStore.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
-        maxConnections = SettingsDataStore.DEFAULT_MAX_CONNECTIONS,
-        uploadLimitKbps = SettingsDataStore.DEFAULT_UPLOAD_LIMIT_KBPS,
+        maxConcurrentDownloads = AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+        maxConnections = AppSettings.DEFAULT_MAX_CONNECTIONS,
+        uploadLimitKbps = AppSettings.DEFAULT_UPLOAD_LIMIT_KBPS,
     ),
     val isSyncingTrackerList: Boolean = false,
     val trackerSyncMessage: String? = null,
@@ -75,8 +70,7 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
-    val pluginRegistry: PluginRegistry,
-    private val pluginRuntime: QuickJsPluginRuntime,
+    val pluginManager: PluginManager,
     private val metaTubeClient: MetaTubeApiClient,
     private val bangumiClient: BangumiApiClient,
     private val imdbClient: com.mgp.app.data.remote.metadata.ImdbMetadataClient,
@@ -84,8 +78,6 @@ class SettingsViewModel(
     private val trackerListClient: TrackerListClient,
     private val engineRegistry: EngineRegistry,
     private val downloadTaskManager: DownloadTaskManager,
-    private val httpClient: HttpClient,
-    private val json: Json,
     private val proxySelector: DynamicAppProxySelector,
     private val networkMonitor: NetworkMonitor,
     private val cellularDownloadGuard: CellularDownloadGuard,
@@ -95,11 +87,10 @@ class SettingsViewModel(
     val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
     val availableUpdate: StateFlow<AppReleaseInfo?> = appUpdateChecker.availableUpdate
     val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = appUpdateChecker.pendingAutoPrompt
-    fun appContextPublic(): android.content.Context = appContext
 
     val manifestsById: Map<String, PluginManifest>
-        get() = pluginRegistry.all().associate { it.id to it.manifest }
-    val userPluginIds: StateFlow<Set<String>> = pluginRegistry.userPluginIdsFlow
+        get() = pluginManager.manifestsById()
+    val userPluginIds: StateFlow<Set<String>> = pluginManager.userPluginIdsFlow
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
     // Default placeholder avoids synchronous ConnectivityManager Binder IPC during ViewModel construction;
@@ -133,26 +124,12 @@ class SettingsViewModel(
         initialValue = SettingsUiState(),
     )
 
-    suspend fun ensureTrackerSubscriptionsLoaded() {
-        val s = settingsRepository.settings.first()
-        com.mgp.app.data.prefs.TrackerSubscriptionStore.ensureLoaded(
-            context = appContext,
-            legacyUrl = s.trackerListUrl,
-            legacySyncedTrackers = s.syncedTrackers,
-            legacyUpdatedAtMs = s.trackerListUpdatedAtMs,
-        )
-    }
-
     fun refreshDhtStatus() {
         viewModelScope.launch {
             networkDiagFlow.value = withContext(Dispatchers.IO) {
                 engineRegistry.activeDiagnostics()
             }
         }
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setDynamicColorEnabled(enabled) }
     }
 
     fun setAutoCheckUpdate(enabled: Boolean) {
@@ -222,17 +199,13 @@ class SettingsViewModel(
 
     private suspend fun pushMergedTrackers() {
         val latest = settingsRepository.settings.first()
-        val merged = (latest.customTrackers + latest.syncedTrackers)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-        pushEngineConfig(extraTrackers = merged)
+        pushEngineConfig(extraTrackers = latest.effectiveTrackers)
     }
 
     fun setMaxConcurrentDownloads(count: Int) {
         val clamped = count.coerceIn(
             AppSettings.MIN_CONCURRENT_DOWNLOADS,
-            com.mgp.app.data.prefs.SettingsDataStore.MAX_CONCURRENT_DOWNLOADS_LIMIT,
+            AppSettings.MAX_CONCURRENT_DOWNLOADS_LIMIT,
         )
         viewModelScope.launch {
             settingsRepository.setMaxConcurrentDownloads(clamped)
@@ -345,7 +318,7 @@ class SettingsViewModel(
 
     fun resetNetworkDiscoveryDefaults() {
         viewModelScope.launch {
-            settingsRepository.setMaxConnections(SettingsDataStore.DEFAULT_MAX_CONNECTIONS)
+            settingsRepository.setMaxConnections(AppSettings.DEFAULT_MAX_CONNECTIONS)
             settingsRepository.setIpv6Mode(Ipv6Mode.AUTO)
             settingsRepository.setPreferTcpSpeed(true)
             settingsRepository.setEnableUtp(false)
@@ -355,7 +328,7 @@ class SettingsViewModel(
             pushEngineConfig(
                 dhtEnabled = true,
                 dhtBootstrapNodes = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
-                maxConnections = SettingsDataStore.DEFAULT_MAX_CONNECTIONS,
+                maxConnections = AppSettings.DEFAULT_MAX_CONNECTIONS,
                 preferTcpSpeed = true,
                 enableUtp = false,
                 forceEncryption = false,
@@ -403,45 +376,21 @@ class SettingsViewModel(
         trackerSyncMessageFlow.value = null
     }
 
-    fun syncTrackerList(urlOverride: String? = null) {
-        trackerSyncJob?.cancel()
-        trackerSyncJob = viewModelScope.launch {
-            val targetUrl = (urlOverride ?: settingsRepository.settings.first().trackerListUrl).trim()
-            if (!isValidHttpUrl(targetUrl)) {
-                trackerSyncMessageFlow.value = "请输入合法的 http(s):// Tracker List 地址"
-                return@launch
-            }
-            isSyncingTrackerListFlow.value = true
-            trackerSyncMessageFlow.value = null
-            try {
-                val parsed = parseTrackerLines(trackerListClient.fetchTrackerListText(targetUrl))
-                if (parsed.isEmpty()) {
-                    trackerSyncMessageFlow.value = "未解析到有效的 Tracker 地址"
-                    return@launch
-                }
-                settingsRepository.saveTrackerList(targetUrl, parsed, System.currentTimeMillis())
-                pushMergedTrackers()
-                trackerSyncMessageFlow.value = "已同步 ${parsed.size} 条 Tracker"
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                trackerSyncMessageFlow.value = "同步失败：${t.message ?: "网络异常"}"
-            } finally {
-                isSyncingTrackerListFlow.value = false
-            }
+    fun addTrackerSubscription(url: String, label: String) {
+        viewModelScope.launch {
+            val added = settingsRepository.addTrackerSubscription(url, label) ?: return@launch
+            syncSingleSubscription(added)
         }
     }
 
-    fun syncAllSubscriptions(
-        context: android.content.Context,
-    ) {
-        val subs = com.mgp.app.data.prefs.TrackerSubscriptionStore.subscriptions.value
-        if (subs.isEmpty()) {
-            trackerSyncMessageFlow.value = "请先添加订阅地址"
-            return
-        }
+    fun syncAllSubscriptions() {
         trackerSyncJob?.cancel()
         trackerSyncJob = viewModelScope.launch {
+            val subs = settingsRepository.settings.first().trackerSubscriptions
+            if (subs.isEmpty()) {
+                trackerSyncMessageFlow.value = "请先添加订阅地址"
+                return@launch
+            }
             isSyncingTrackerListFlow.value = true
             var okCount = 0
             var failCount = 0
@@ -455,8 +404,7 @@ class SettingsViewModel(
                         parseTrackerLines(trackerListClient.fetchTrackerListText(sub.url))
                     }.getOrNull()
                     if (!parsed.isNullOrEmpty()) {
-                        com.mgp.app.data.prefs.TrackerSubscriptionStore.updateSynced(
-                            context = context,
+                        settingsRepository.updateTrackerSubscription(
                             id = sub.id,
                             trackers = parsed,
                             syncedAtMs = System.currentTimeMillis(),
@@ -466,14 +414,13 @@ class SettingsViewModel(
                         failCount += 1
                     }
                 }
-                val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
-                val firstUrl = subs.firstOrNull()?.url.orEmpty()
-                settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
+                val latest = settingsRepository.settings.first()
+                val syncedCount = latest.trackerSubscriptions.flatMap { it.trackers }.distinct().size
                 pushMergedTrackers()
                 trackerSyncMessageFlow.value = when {
-                    failCount == 0 -> "已同步 ${mergedSynced.size} 条 Tracker"
+                    failCount == 0 -> "已同步 $syncedCount 条 Tracker"
                     okCount == 0 -> "订阅同步失败"
-                    else -> "已同步 ${mergedSynced.size} 条（$failCount 个失败）"
+                    else -> "已同步 $syncedCount 条（$failCount 个失败）"
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -483,10 +430,7 @@ class SettingsViewModel(
         }
     }
 
-    fun syncSingleSubscription(
-        context: android.content.Context,
-        sub: com.mgp.app.data.prefs.TrackerSubscription,
-    ) {
+    fun syncSingleSubscription(sub: TrackerSubscription) {
         if (!isValidHttpUrl(sub.url)) {
             trackerSyncMessageFlow.value = "请输入合法的订阅地址"
             return
@@ -500,14 +444,11 @@ class SettingsViewModel(
                     trackerSyncMessageFlow.value = "未解析到有效 Tracker"
                     return@launch
                 }
-                com.mgp.app.data.prefs.TrackerSubscriptionStore.updateSynced(
-                    context = context,
+                settingsRepository.updateTrackerSubscription(
                     id = sub.id,
                     trackers = parsed,
                     syncedAtMs = System.currentTimeMillis(),
                 )
-                val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
-                settingsRepository.saveTrackerList(sub.url, mergedSynced, System.currentTimeMillis())
                 pushMergedTrackers()
                 trackerSyncMessageFlow.value = "已同步 ${parsed.size} 条 Tracker"
             } catch (ce: CancellationException) {
@@ -520,26 +461,9 @@ class SettingsViewModel(
         }
     }
 
-    fun removeSubscriptionAndApply(
-        context: android.content.Context,
-        id: String,
-    ) {
-        com.mgp.app.data.prefs.TrackerSubscriptionStore.remove(context, id)
+    fun removeSubscriptionAndApply(id: String) {
         viewModelScope.launch {
-            val mergedSynced = com.mgp.app.data.prefs.TrackerSubscriptionStore.allSyncedTrackers()
-            val firstUrl = com.mgp.app.data.prefs.TrackerSubscriptionStore.subscriptions.value
-                .firstOrNull()?.url.orEmpty()
-            settingsRepository.saveTrackerList(firstUrl, mergedSynced, System.currentTimeMillis())
-            pushMergedTrackers()
-        }
-    }
-
-    fun clearTrackerList() {
-        trackerSyncJob?.cancel()
-        isSyncingTrackerListFlow.value = false
-        trackerSyncMessageFlow.value = null
-        viewModelScope.launch {
-            settingsRepository.saveTrackerList("", emptyList(), 0L)
+            settingsRepository.removeTrackerSubscription(id)
             pushMergedTrackers()
         }
     }
@@ -579,7 +503,6 @@ class SettingsViewModel(
             if (enabled && manifest != null && !manifest.isConfigured(current.config)) return@launch
             val override = PluginSourceOverride(
                 enabled = enabled,
-                name = null,
                 config = current.config.filter { (k, v) -> manifest?.defaultConfig()?.get(k) != v },
             )
             settingsRepository.updatePluginSourceOverride(sourceId, override)
@@ -596,7 +519,6 @@ class SettingsViewModel(
             val nextEnabled = manifest.isConfigured(trimmedConfig) && (current?.enabled ?: manifest.defaultEnabled)
             val override = PluginSourceOverride(
                 enabled = nextEnabled,
-                name = null,
                 config = diffConfig,
             )
             settingsRepository.updatePluginSourceOverride(sourceId, override)
@@ -645,52 +567,25 @@ class SettingsViewModel(
             Result.failure(t)
         }
 
-    suspend fun probeMirror(source: SearchSource): SourceProbeState {
-        val plugin = pluginRegistry.resolveForSource(source)
-            ?: return SourceProbeState.Failed("未找到对应插件")
-        val startedNs = System.nanoTime()
-        return try {
-            val page = withTimeout(10_000L) {
-                pluginRuntime.search(plugin, source, query = "ubuntu", cursor = null)
-            }
-            val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-            SourceProbeState.Ok(latencyMs = elapsedMs, hitCount = page.items.size)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            SourceProbeState.Failed(t.message?.takeIf { it.isNotBlank() } ?: "连接失败")
+    suspend fun probeMirror(source: SearchSource): SourceProbeState =
+        when (val res = pluginManager.probe(source)) {
+            is PluginProbeResult.Ok -> SourceProbeState.Ok(res.latencyMs, res.hitCount)
+            is PluginProbeResult.Failed -> SourceProbeState.Failed(res.message)
         }
-    }
 
-    suspend fun installPluginFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalArgumentException("无法读取所选文件")
-            val pkg = PluginPackageInstaller.parse(bytes, json)
-            pluginRegistry.installPackage(pkg)
-            pkg.manifest.name
+    suspend fun installPluginFromUri(uri: Uri): Result<String> =
+        pluginManager.installFromUri(appContext.contentResolver, uri).map { res ->
+            if (res.replacedExisting) "${res.name}（已更新）" else res.name
         }
-    }
 
-    suspend fun installPluginFromUrl(url: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmed = url.trim()
-            require(trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-                "请输入 http:// 或 https:// 链接"
-            }
-            val response = withTimeout(20_000L) { httpClient.get(trimmed) }
-            require(response.status.value in 200..299) { "下载失败（HTTP ${response.status.value}）" }
-            val bytes = response.bodyAsBytes()
-            require(bytes.size <= PluginPackageInstaller.MAX_PACKAGE_BYTES) { "插件包超过 4MB 限制" }
-            val pkg = PluginPackageInstaller.parse(bytes, json)
-            pluginRegistry.installPackage(pkg)
-            pkg.manifest.name
+    suspend fun installPluginFromUrl(url: String): Result<String> =
+        pluginManager.installFromUrl(url).map { res ->
+            if (res.replacedExisting) "${res.name}（已更新）" else res.name
         }
-    }
 
     fun removePlugin(pluginId: String) {
         viewModelScope.launch {
-            pluginRegistry.removePlugin(pluginId)
+            pluginManager.removePlugin(pluginId)
         }
     }
 

@@ -58,7 +58,7 @@ import com.mgp.app.domain.model.TorrentFileEntry
 import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.domain.model.formatSpeed
 import com.mgp.app.engine.ProtocolFamily
-import com.mgp.app.torrent.WebSeedHelper
+import com.mgp.app.engine.WebSeedHelper
 import com.mgp.app.ui.components.AppBottomSheet
 import com.mgp.app.ui.components.AppSheetVariant
 import com.mgp.app.ui.components.PosterThumbnail
@@ -67,9 +67,7 @@ import com.mgp.app.ui.screens.search.MediaDetailsBlock
 import com.mgp.app.ui.screens.search.MediaGalleryViewerDialog
 import com.mgp.app.ui.screens.search.MediaMetadataLine
 import com.mgp.app.ui.screens.search.MediaPreviewGallery
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.mgp.app.ui.screens.search.formatPublishedDateTime
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,7 +132,7 @@ internal fun TaskDetailSheet(
         else -> MaterialTheme.colorScheme.primary
     }
     val addedTimeText = remember(task.createdAtEpochMs) {
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(task.createdAtEpochMs))
+        formatPublishedDateTime(task.createdAtEpochMs)
     }
     val embeddedWebSeedCount = remember(task.magnetUri) {
         WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).size

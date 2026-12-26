@@ -1,6 +1,7 @@
 package com.mgp.app.ui.components.liquid
 
 import androidx.compose.ui.unit.dp
+import com.mgp.app.ui.theme.LiquidGlassIntensity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

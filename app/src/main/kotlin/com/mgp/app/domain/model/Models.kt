@@ -144,7 +144,7 @@ data class AppSettings(
     val maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     val maxConnections: Int = DEFAULT_MAX_CONNECTIONS,
     val downloadLimitKbps: Int = 0,
-    val uploadLimitKbps: Int = 0,
+    val uploadLimitKbps: Int = DEFAULT_UPLOAD_LIMIT_KBPS,
     val cellularDownloadLimitMb: Int = DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB,
     val preferTcpSpeed: Boolean = true,
     val enableUtp: Boolean = false,
@@ -152,9 +152,7 @@ data class AppSettings(
     val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
     val dhtEnabled: Boolean = true,
     val dhtBootstrapNodes: String = DEFAULT_DHT_BOOTSTRAP_NODES,
-    val trackerListUrl: String = DEFAULT_TRACKER_LIST_URL,
-    val syncedTrackers: List<String> = emptyList(),
-    val trackerListUpdatedAtMs: Long = 0L,
+    val trackerSubscriptions: List<TrackerSubscription> = TrackerSubscription.defaultList(),
     val customTrackers: List<String> = emptyList(),
     val searchProxyUrl: String = "",
     val searchHistory: List<String> = emptyList(),
@@ -172,11 +170,8 @@ data class AppSettings(
     val cachedLatestReleaseJson: String = "",
     val ignoredUpdateTag: String = "",
 ) {
-    val cellularDownloadLimitBytes: Long
-        get() = if (cellularDownloadLimitMb <= 0) 0L else cellularDownloadLimitMb.toLong() * 1024L * 1024L
-
     val effectiveTrackers: List<String>
-        get() = (customTrackers + syncedTrackers)
+        get() = (customTrackers + trackerSubscriptions.flatMap { it.trackers })
             .asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -184,10 +179,11 @@ data class AppSettings(
             .toList()
 
     companion object {
-        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 3
+        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 5
         const val MIN_CONCURRENT_DOWNLOADS = 1
-        const val MAX_CONCURRENT_DOWNLOADS = 8
-        const val DEFAULT_MAX_CONNECTIONS = 500
+        const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
+        const val DEFAULT_MAX_CONNECTIONS = 300
+        const val DEFAULT_UPLOAD_LIMIT_KBPS = 1024
         const val DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB = 0
         const val DEFAULT_IPV6_DHT_BOOTSTRAP_NODE = "router.silotis.us:6881"
         const val DEFAULT_DHT_BOOTSTRAP_NODES =

@@ -178,7 +178,6 @@ internal fun DownloadSectionCard(
 internal fun NetworkDiscoverySectionCard(
     settings: AppSettings,
     activeEngineDescriptor: EngineDescriptor?,
-    networkDiagnostics: EngineDiagnostics,
     dhtRunning: Boolean,
     dhtNodes: Long,
     onEditMaxConnections: () -> Unit,

@@ -58,7 +58,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mgp.app.ui.screens.search.pluginIconVector
 import com.mgp.app.ui.components.liquid.LiquidSwitch
 
 @Composable
@@ -406,7 +405,6 @@ fun PrismGroup(
                             modifier = baseModifier,
                             onSurface = onSurface,
                             onSurfaceVariant = onSurfaceVariant,
-                            enabledColor = levelColor,
                         )
                     }
                 }
@@ -422,7 +420,6 @@ private fun InlineTextFieldContent(
     modifier: Modifier,
     onSurface: Color,
     onSurfaceVariant: Color,
-    enabledColor: Color,
 ) {
     var visible by remember(entry.title) { mutableStateOf(false) }
     val internalFocusRequester = remember(entry.title) { FocusRequester() }

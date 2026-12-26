@@ -93,7 +93,6 @@ import com.mgp.app.ui.screens.settings.AboutDetailScreen
 import com.mgp.app.ui.screens.settings.AppUpdateSheet
 import com.mgp.app.ui.screens.settings.SourcesDetailScreen
 import com.mgp.app.ui.screens.settings.TrackersDetailScreen
-import com.mgp.app.data.prefs.TrackerSubscriptionStore
 import com.mgp.app.ui.screens.SettingsViewModel
 import com.mgp.app.ui.screens.TasksScreen
 import com.mgp.app.ui.screens.TasksViewModel
@@ -105,6 +104,8 @@ import com.mgp.app.ui.components.liquid.LiquidBottomTabs
 import com.mgp.app.ui.components.liquid.LiquidMenuController
 import com.mgp.app.ui.components.liquid.LiquidMenuOverlay
 import com.mgp.app.ui.components.liquid.LocalLiquidMenuController
+import com.mgp.app.domain.event.AppNotice
+import com.mgp.app.domain.event.AppNoticeChannel
 import com.mgp.app.ui.components.AppToastController
 import com.mgp.app.ui.components.AppToastHost
 import com.mgp.app.ui.components.AppToastWindowRegistry
@@ -215,6 +216,17 @@ fun MgpAppShell(
 
     val liquidMenuController = remember { LiquidMenuController() }
     val appToastController: AppToastController = org.koin.compose.koinInject()
+    val noticeChannel: AppNoticeChannel = org.koin.compose.koinInject()
+    LaunchedEffect(noticeChannel, appToastController) {
+        noticeChannel.events.collect { notice ->
+            when (notice) {
+                is AppNotice.Toast -> appToastController.show(
+                    message = notice.message,
+                    autoDismissMs = notice.autoDismissMs,
+                )
+            }
+        }
+    }
     val wallpaperBackdrop = rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
@@ -315,42 +327,38 @@ fun MgpAppShell(
                         val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
                         BackHandler(enabled = isDetailInTree, onBack = popTopDetail)
                         when (shownDetailRoute) {
-                            "trackers" -> {
-                                val subList by TrackerSubscriptionStore.subscriptions.collectAsStateWithLifecycle()
-                                TrackersDetailScreen(
-                                    subscriptions = subList,
-                                    customTrackers = sourcesUiState.settings.customTrackers,
-                                    syncedTrackers = sourcesUiState.settings.syncedTrackers,
-                                    isSyncing = sourcesUiState.isSyncingTrackerList,
-                                    syncMessage = sourcesUiState.trackerSyncMessage,
-                                    onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
-                                    onSyncAll = { settingsViewModel.syncAllSubscriptions(settingsViewModel.appContextPublic()) },
-                                    onSyncOne = { sub -> settingsViewModel.syncSingleSubscription(settingsViewModel.appContextPublic(), sub) },
-                                    onAddSubscription = { url, label ->
-                                        val ctx = settingsViewModel.appContextPublic()
-                                        val added = TrackerSubscriptionStore.add(ctx, url, label)
-                                        if (added != null) settingsViewModel.syncSingleSubscription(ctx, added)
-                                    },
-                                    onRemoveSubscription = { id -> settingsViewModel.removeSubscriptionAndApply(settingsViewModel.appContextPublic(), id) },
-                                    onAddCustomTrackers = settingsViewModel::addManualTrackers,
-                                    onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
-                                    onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
+                            "trackers" -> TrackersDetailScreen(
+                                subscriptions = sourcesUiState.settings.trackerSubscriptions,
+                                customTrackers = sourcesUiState.settings.customTrackers,
+                                isSyncing = sourcesUiState.isSyncingTrackerList,
+                                syncMessage = sourcesUiState.trackerSyncMessage,
+                                onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
+                                onSyncAll = settingsViewModel::syncAllSubscriptions,
+                                onSyncOne = settingsViewModel::syncSingleSubscription,
+                                onAddSubscription = settingsViewModel::addTrackerSubscription,
+                                onRemoveSubscription = settingsViewModel::removeSubscriptionAndApply,
+                                onAddCustomTrackers = settingsViewModel::addManualTrackers,
+                                onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
+                                onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
+                                onBack = popTopDetail,
+                            )
+
+                            "sources" -> {
+                                val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
+                                SourcesDetailScreen(
+                                    sources = sourcesUiState.settings.sources,
+                                    loadedPlugins = loadedPlugins,
+                                    manifestsById = settingsViewModel.manifestsById,
+                                    userPluginIds = userPluginIds,
+                                    onToggleSource = settingsViewModel::toggleSource,
+                                    onProbeMirror = settingsViewModel::probeMirror,
+                                    onSaveConfig = settingsViewModel::updateSourceConfig,
+                                    onRemovePlugin = settingsViewModel::removePlugin,
+                                    onInstallFromUri = settingsViewModel::installPluginFromUri,
+                                    onInstallFromUrl = settingsViewModel::installPluginFromUrl,
                                     onBack = popTopDetail,
                                 )
                             }
-
-                            "sources" -> SourcesDetailScreen(
-                                sources = sourcesUiState.settings.sources,
-                                manifestsById = settingsViewModel.manifestsById,
-                                userPluginIds = userPluginIds,
-                                onToggleSource = settingsViewModel::toggleSource,
-                                onProbeMirror = settingsViewModel::probeMirror,
-                                onSaveConfig = settingsViewModel::updateSourceConfig,
-                                onRemovePlugin = settingsViewModel::removePlugin,
-                                onInstallFromUri = settingsViewModel::installPluginFromUri,
-                                onInstallFromUrl = settingsViewModel::installPluginFromUrl,
-                                onBack = popTopDetail,
-                            )
 
                             "about" -> AboutDetailScreen(
                                 autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,

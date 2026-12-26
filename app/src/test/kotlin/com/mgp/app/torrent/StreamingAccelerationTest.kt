@@ -1,5 +1,6 @@
 package com.mgp.app.torrent
 
+import com.mgp.app.engine.WebSeedHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

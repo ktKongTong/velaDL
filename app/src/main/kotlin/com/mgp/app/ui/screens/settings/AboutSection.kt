@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.mgp.app.BuildConfig
 import com.mgp.app.R
 import com.mgp.app.data.update.AppReleaseInfo
+import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.ui.components.AppBottomSheet
 import com.mgp.app.ui.components.AppDetailScaffold
 import com.mgp.app.ui.components.LocalAppToastController
@@ -423,7 +424,7 @@ internal fun AppUpdateSheet(
                             .background(cardColor),
                     ) {
                         Text(
-                            text = formatUpdateSize(bytes),
+                            text = formatBytes(bytes),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                             color = onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -481,14 +482,5 @@ internal fun AppUpdateSheet(
                 }
             }
         }
-    }
-}
-
-private fun formatUpdateSize(bytes: Long): String {
-    val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1.0) {
-        String.format(Locale.US, "%.1f MB", mb)
-    } else {
-        "${(bytes / 1024L).coerceAtLeast(1L)} KB"
     }
 }

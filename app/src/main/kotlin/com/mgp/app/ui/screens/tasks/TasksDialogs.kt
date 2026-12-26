@@ -27,7 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mgp.app.domain.model.DownloadTask
-import com.mgp.app.torrent.WebSeedHelper
+import com.mgp.app.engine.WebSeedHelper
 
 @Composable
 internal fun DeleteTasksConfirmDialog(

@@ -32,9 +32,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mgp.app.ui.components.liquid.LiquidGlassIntensity
-import com.mgp.app.ui.components.liquid.LocalLiquidGlassStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,7 +49,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -81,24 +90,41 @@ enum class MgpDarkMode(
     }
 }
 
+private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(name = "mgp_theme_prefs")
+
 object ThemePresetStore {
-    private const val PREFS_NAME = "mgp_theme_prefs"
-    private const val KEY_PRESET = "theme_preset"
-    private const val KEY_DARK_MODE = "dark_mode"
-    private const val KEY_BG_PATH = "custom_bg_path"
-    private const val KEY_BG_USER_PATH = "custom_user_bg_path"
-    private const val KEY_BG_DIM = "custom_bg_dim"
-    private const val KEY_LIQUID_INTENSITY = "liquid_intensity"
-    private const val KEY_BG_SEED_ARGB = "custom_bg_seed_argb"
-    private const val KEY_BG_THUMB_PATH = "custom_bg_thumb_path"
-    private const val KEY_DYNAMIC_COLOR_ENABLED = "mirror_dynamic_color_enabled"
-    private const val KEY_BG_FOLLOW_DESKTOP = "bg_follow_desktop"
-    private const val KEY_DESKTOP_WALLPAPER_ID = "desktop_wallpaper_id"
+    private val KEY_PRESET = stringPreferencesKey("theme_preset")
+    private val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
+    private val KEY_BG_PATH = stringPreferencesKey("custom_bg_path")
+    private val KEY_BG_USER_PATH = stringPreferencesKey("custom_user_bg_path")
+    private val KEY_BG_DIM = floatPreferencesKey("custom_bg_dim")
+    private val KEY_LIQUID_INTENSITY = stringPreferencesKey("liquid_intensity")
+    private val KEY_BG_SEED_ARGB = intPreferencesKey("custom_bg_seed_argb")
+    private val KEY_BG_THUMB_PATH = stringPreferencesKey("custom_bg_thumb_path")
+    private val KEY_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("mirror_dynamic_color_enabled")
+    private val KEY_BG_FOLLOW_DESKTOP = booleanPreferencesKey("bg_follow_desktop")
+    private val KEY_DESKTOP_WALLPAPER_ID = intPreferencesKey("desktop_wallpaper_id")
     private const val THUMB_MAX_DIM = 240
     private const val WALLPAPER_MAX_DIM = 4096
     const val DEFAULT_BG_DIM = 0.72f
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile
+    private var cachedUserBgPath: String? = null
+
+    @Volatile
+    private var cachedDesktopWallpaperId: Int = Int.MIN_VALUE
+
+    @Volatile
+    private var cachedDynamicColorEnabled: Boolean = true
+
+    private fun persist(context: Context, block: (MutablePreferences) -> Unit) {
+        val store = context.applicationContext.themeDataStore
+        scope.launch(Dispatchers.IO) {
+            store.edit(block)
+        }
+    }
 
     private val _preset = MutableStateFlow(MgpThemePreset.DYNAMIC)
     val preset: StateFlow<MgpThemePreset> = _preset.asStateFlow()
@@ -132,52 +158,53 @@ object ThemePresetStore {
     private var fullResJob: Job? = null
 
     /**
-     * Loads lightweight preferences synchronously (SharedPreferences + persisted seed color + tiny
-     * thumbnail) so the very first Compose frame already has the saved theme and background.
-     * Never decodes a full-resolution bitmap or runs color quantization on the caller thread.
+     * Loads lightweight preferences once from DataStore into memory so the first Compose frame
+     * already has the saved theme and background without flashing. Subsequent reads stay in memory.
      */
     fun ensureLoaded(context: Context) {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            _preset.value = MgpThemePreset.fromId(prefs.getString(KEY_PRESET, null))
-            _darkMode.value = MgpDarkMode.fromId(prefs.getString(KEY_DARK_MODE, null))
-            val savedPath = prefs.getString(KEY_BG_PATH, null)
+            val appCtx = context.applicationContext
+            val prefs = runBlocking(Dispatchers.IO) { appCtx.themeDataStore.data.first() }
+            _preset.value = MgpThemePreset.fromId(prefs[KEY_PRESET])
+            _darkMode.value = MgpDarkMode.fromId(prefs[KEY_DARK_MODE])
+            val savedPath = prefs[KEY_BG_PATH]
             val validBgPath = savedPath?.takeIf { File(it).exists() }
             _customBackgroundPath.value = validBgPath
-            _backgroundDim.value = prefs.getFloat(KEY_BG_DIM, DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
-            _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs.getString(KEY_LIQUID_INTENSITY, null))
-            _followDesktopBackground.value = prefs.getBoolean(KEY_BG_FOLLOW_DESKTOP, false)
-            if (prefs.getString(KEY_BG_USER_PATH, null) == null && !_followDesktopBackground.value && validBgPath != null) {
-                prefs.edit().putString(KEY_BG_USER_PATH, validBgPath).apply()
+            _backgroundDim.value = (prefs[KEY_BG_DIM] ?: DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
+            _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs[KEY_LIQUID_INTENSITY])
+            _followDesktopBackground.value = prefs[KEY_BG_FOLLOW_DESKTOP] ?: false
+            cachedUserBgPath = prefs[KEY_BG_USER_PATH]
+            cachedDesktopWallpaperId = prefs[KEY_DESKTOP_WALLPAPER_ID] ?: Int.MIN_VALUE
+            cachedDynamicColorEnabled = prefs[KEY_DYNAMIC_COLOR_ENABLED] ?: true
+            if (cachedUserBgPath == null && !_followDesktopBackground.value && validBgPath != null) {
+                cachedUserBgPath = validBgPath
+                persist(appCtx) { it[KEY_BG_USER_PATH] = validBgPath }
             }
 
             if (validBgPath != null) {
-                val thumbPath = prefs.getString(KEY_BG_THUMB_PATH, null)
-                    ?: defaultThumbFile(context).absolutePath
+                val thumbPath = prefs[KEY_BG_THUMB_PATH] ?: defaultThumbFile(appCtx).absolutePath
                 val thumbFile = File(thumbPath)
-                val hasSeedCache = prefs.contains(KEY_BG_SEED_ARGB)
-                if (!thumbFile.exists() || !hasSeedCache) {
-                    // Runs in Application.onCreate (before Compose first frame). Decodes near 128px only,
-                    // writes the persistent cache so subsequent cold starts read prefs with zero bitmap IO.
+                val storedSeed = prefs[KEY_BG_SEED_ARGB]
+                if (!thumbFile.exists() || storedSeed == null) {
                     ensureThumbnailCache(validBgPath, thumbFile)
                     val seed = extractDominantSeedColor(validBgPath)
                     if (seed != null) {
                         _backgroundSeedColor.value = seed
                     }
-                    prefs.edit().apply {
-                        putString(KEY_BG_THUMB_PATH, thumbFile.absolutePath)
-                        if (seed != null) putInt(KEY_BG_SEED_ARGB, seed.toArgb())
-                    }.apply()
+                    persist(appCtx) {
+                        it[KEY_BG_THUMB_PATH] = thumbFile.absolutePath
+                        if (seed != null) it[KEY_BG_SEED_ARGB] = seed.toArgb()
+                    }
                 }
                 if (thumbFile.exists()) {
                     decodeTinyThumbnail(thumbFile.absolutePath)?.let {
                         _wallpaperBitmap.value = it.asImageBitmap()
                     }
                 }
-                if (prefs.contains(KEY_BG_SEED_ARGB) && _backgroundSeedColor.value == null) {
-                    _backgroundSeedColor.value = Color(prefs.getInt(KEY_BG_SEED_ARGB, 0))
+                if (storedSeed != null && _backgroundSeedColor.value == null) {
+                    _backgroundSeedColor.value = Color(storedSeed)
                 }
             }
             initialized = true
@@ -195,17 +222,13 @@ object ThemePresetStore {
         ensureLoaded(context)
         val appCtx = context.applicationContext
         _followDesktopBackground.value = follow
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_BG_FOLLOW_DESKTOP, follow)
-            .apply()
+        persist(appCtx) { it[KEY_BG_FOLLOW_DESKTOP] = follow }
         if (follow) {
             // Make desktop wallpaper eligible for the "follow background" color preset.
             syncDesktopBackgroundIfNeeded(appCtx, force = true)
         } else {
             // Revert to the user's picked custom image (or clear if none existed).
-            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val savedCustom = prefs.getString(KEY_BG_USER_PATH, null)
+            val savedCustom = cachedUserBgPath
             fullResJob?.cancel()
             completedFullPath = null
             val validCustom = savedCustom?.takeIf { File(it).exists() }
@@ -213,14 +236,14 @@ object ThemePresetStore {
                 val thumbFile = defaultThumbFile(appCtx)
                 if (!thumbFile.exists()) ensureThumbnailCache(validCustom, thumbFile)
                 _customBackgroundPath.value = validCustom
-                prefs.edit().putString(KEY_BG_PATH, validCustom).apply()
+                persist(appCtx) { it[KEY_BG_PATH] = validCustom }
                 _wallpaperBitmap.value = decodeTinyThumbnail(thumbFile.absolutePath)?.asImageBitmap()
                 startFullResolutionLoad(validCustom)
                 scope.launch {
                     extractDominantSeedColor(validCustom)?.let { seed ->
                         if (_customBackgroundPath.value == validCustom) {
                             _backgroundSeedColor.value = seed
-                            prefs.edit().putInt(KEY_BG_SEED_ARGB, seed.toArgb()).apply()
+                            persist(appCtx) { it[KEY_BG_SEED_ARGB] = seed.toArgb() }
                         }
                     }
                 }
@@ -231,12 +254,13 @@ object ThemePresetStore {
                 if (_preset.value == MgpThemePreset.BACKGROUND) {
                     _preset.value = MgpThemePreset.DYNAMIC
                 }
-                prefs.edit()
-                    .remove(KEY_BG_PATH)
-                    .remove(KEY_BG_THUMB_PATH)
-                    .remove(KEY_BG_SEED_ARGB)
-                    .putString(KEY_PRESET, _preset.value.id)
-                    .apply()
+                val presetId = _preset.value.id
+                persist(appCtx) {
+                    it.remove(KEY_BG_PATH)
+                    it.remove(KEY_BG_THUMB_PATH)
+                    it.remove(KEY_BG_SEED_ARGB)
+                    it[KEY_PRESET] = presetId
+                }
                 try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
             }
         }
@@ -255,8 +279,7 @@ object ThemePresetStore {
             val wallpaperId = runCatching {
                 wm.getWallpaperId(android.app.WallpaperManager.FLAG_SYSTEM)
             }.getOrDefault(-1)
-            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val lastId = prefs.getInt(KEY_DESKTOP_WALLPAPER_ID, Int.MIN_VALUE)
+            val lastId = cachedDesktopWallpaperId
             val destFile = desktopCacheFile(appCtx)
             val thumbFile = desktopThumbFile(appCtx)
             if (!force && wallpaperId == lastId && destFile.exists() && _wallpaperBitmap.value != null) {
@@ -289,12 +312,13 @@ object ThemePresetStore {
             // Decode full-resolution wallpaper from disk and replace the thumbnail in place.
             startFullResolutionLoad(newPath)
 
-            prefs.edit().apply {
-                putString(KEY_BG_PATH, newPath)
-                putString(KEY_BG_THUMB_PATH, thumbFile.absolutePath)
-                putInt(KEY_DESKTOP_WALLPAPER_ID, wallpaperId)
-                if (resultSeed != null) putInt(KEY_BG_SEED_ARGB, resultSeed.toArgb()) else remove(KEY_BG_SEED_ARGB)
-            }.apply()
+            cachedDesktopWallpaperId = wallpaperId
+            persist(appCtx) {
+                it[KEY_BG_PATH] = newPath
+                it[KEY_BG_THUMB_PATH] = thumbFile.absolutePath
+                it[KEY_DESKTOP_WALLPAPER_ID] = wallpaperId
+                if (resultSeed != null) it[KEY_BG_SEED_ARGB] = resultSeed.toArgb() else it.remove(KEY_BG_SEED_ARGB)
+            }
         }
     }
 
@@ -372,31 +396,19 @@ object ThemePresetStore {
                     val seed = extractDominantSeedColor(path)
                     if (seed != null && _customBackgroundPath.value == path) {
                         _backgroundSeedColor.value = seed
-                        context.applicationContext
-                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putInt(KEY_BG_SEED_ARGB, seed.toArgb())
-                            .apply()
+                        persist(context) { it[KEY_BG_SEED_ARGB] = seed.toArgb() }
                     }
                 }
             }
         }
         _preset.value = next
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_PRESET, next.id)
-            .apply()
+        persist(context) { it[KEY_PRESET] = next.id }
     }
 
     fun selectDarkMode(context: Context, next: MgpDarkMode) {
         ensureLoaded(context)
         _darkMode.value = next
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_DARK_MODE, next.id)
-            .apply()
+        persist(context) { it[KEY_DARK_MODE] = next.id }
     }
 
     suspend fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean {
@@ -438,16 +450,14 @@ object ThemePresetStore {
             decodeSampledBitmap(thumbPath, THUMB_MAX_DIM)?.let { _wallpaperBitmap.value = it.asImageBitmap() }
         }
 
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .apply {
-                putString(KEY_BG_PATH, destFile.absolutePath)
-                putString(KEY_BG_USER_PATH, destFile.absolutePath)
-                putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
-                putString(KEY_BG_THUMB_PATH, thumbPath)
-                if (seed != null) putInt(KEY_BG_SEED_ARGB, seed.toArgb()) else remove(KEY_BG_SEED_ARGB)
-            }
-            .apply()
+        cachedUserBgPath = destFile.absolutePath
+        persist(appCtx) {
+            it[KEY_BG_PATH] = destFile.absolutePath
+            it[KEY_BG_USER_PATH] = destFile.absolutePath
+            it[KEY_BG_FOLLOW_DESKTOP] = false
+            it[KEY_BG_THUMB_PATH] = thumbPath
+            if (seed != null) it[KEY_BG_SEED_ARGB] = seed.toArgb() else it.remove(KEY_BG_SEED_ARGB)
+        }
         if (oldPath != null && oldPath != destFile.absolutePath) {
             try { File(oldPath).delete() } catch (_: Throwable) {}
         }
@@ -457,8 +467,8 @@ object ThemePresetStore {
     fun clearCustomBackground(context: Context) {
         ensureLoaded(context)
         val appCtx = context.applicationContext
-        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val userPath = prefs.getString(KEY_BG_USER_PATH, null)
+        val userPath = cachedUserBgPath
+        cachedUserBgPath = null
         val currentPath = _customBackgroundPath.value
         fullResJob?.cancel()
         completedFullPath = null
@@ -469,14 +479,15 @@ object ThemePresetStore {
         if (_preset.value == MgpThemePreset.BACKGROUND) {
             _preset.value = MgpThemePreset.DYNAMIC
         }
-        prefs.edit()
-            .remove(KEY_BG_PATH)
-            .remove(KEY_BG_USER_PATH)
-            .remove(KEY_BG_THUMB_PATH)
-            .remove(KEY_BG_SEED_ARGB)
-            .putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
-            .putString(KEY_PRESET, _preset.value.id)
-            .apply()
+        val presetId = _preset.value.id
+        persist(appCtx) {
+            it.remove(KEY_BG_PATH)
+            it.remove(KEY_BG_USER_PATH)
+            it.remove(KEY_BG_THUMB_PATH)
+            it.remove(KEY_BG_SEED_ARGB)
+            it[KEY_BG_FOLLOW_DESKTOP] = false
+            it[KEY_PRESET] = presetId
+        }
         listOfNotNull(userPath, currentPath, desktopCacheFile(appCtx).absolutePath).distinct().forEach { p ->
             try { File(p).delete() } catch (_: Throwable) {}
         }
@@ -556,35 +567,24 @@ object ThemePresetStore {
         ensureLoaded(context)
         val clamped = dim.coerceIn(0.25f, 0.92f)
         _backgroundDim.value = clamped
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putFloat(KEY_BG_DIM, clamped)
-            .apply()
+        persist(context) { it[KEY_BG_DIM] = clamped }
     }
 
     fun selectLiquidIntensity(context: Context, next: LiquidGlassIntensity) {
         ensureLoaded(context)
         _liquidIntensity.value = next
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_LIQUID_INTENSITY, next.id)
-            .apply()
+        persist(context) { it[KEY_LIQUID_INTENSITY] = next.id }
     }
 
-    /** Synchronous mirror of DataStore's dynamicColorEnabled so frame 1 never flashes dynamic color. */
+    /** Synchronous cached mirror of DataStore's dynamicColorEnabled so frame 1 never flashes. */
     fun readDynamicColorEnabledSync(context: Context, defaultValue: Boolean = true): Boolean {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, defaultValue)
+        ensureLoaded(context)
+        return cachedDynamicColorEnabled
     }
 
     fun mirrorDynamicColorEnabled(context: Context, enabled: Boolean) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_DYNAMIC_COLOR_ENABLED, enabled)
-            .apply()
+        cachedDynamicColorEnabled = enabled
+        persist(context) { it[KEY_DYNAMIC_COLOR_ENABLED] = enabled }
     }
 
     /** Resolves the window background color synchronously so the cold-start splash matches the first frame. */

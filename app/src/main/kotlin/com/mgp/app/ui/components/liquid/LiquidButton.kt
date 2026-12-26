@@ -1,5 +1,6 @@
 package com.mgp.app.ui.components.liquid
 
+import com.mgp.app.ui.theme.LocalLiquidGlassStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row

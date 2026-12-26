@@ -284,21 +284,10 @@ class PluginRegistry(
             val initialState = readState(stateFile, json)
             val bundledIds = bundled.listPluginIds()
                 .filter { PluginPackageInstaller.PLUGIN_ID_REGEX.matches(it) }
-            val bundledIdSet = bundledIds.toSet()
 
             val nextSeeded = LinkedHashMap(initialState.seededBuiltIns)
             val nextUserIds = LinkedHashSet(initialState.userPluginIds)
             var changed = !hadStateFile
-
-            if (!hadStateFile) {
-                val existingDirs = pluginsDir.listFiles { f -> f.isDirectory }.orEmpty()
-                for (dir in existingDirs) {
-                    val hasPlugin = File(dir, "manifest.json").isFile && File(dir, "main.js").isFile
-                    if (hasPlugin && dir.name !in bundledIdSet) {
-                        nextUserIds += dir.name
-                    }
-                }
-            }
 
             for (id in bundledIds) {
                 val files = bundled.listFiles(id)

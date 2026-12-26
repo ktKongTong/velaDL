@@ -1,4 +1,4 @@
-package com.mgp.app.ui.components.liquid
+package com.mgp.app.ui.theme
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf

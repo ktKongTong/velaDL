@@ -369,13 +369,13 @@ fun AppBottomSheet(
 @Composable
 private fun AppSheetDragHandle(modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.fillMaxWidth().height(4.dp),
+        modifier = modifier.fillMaxWidth().height(PrismSpacing.sheetDragHandleHeight),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .width(28.dp)
-                .height(4.dp)
+                .width(PrismSpacing.sheetDragHandleWidth)
+                .height(PrismSpacing.sheetDragHandleHeight)
                 .background(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     shape = CircleShape,

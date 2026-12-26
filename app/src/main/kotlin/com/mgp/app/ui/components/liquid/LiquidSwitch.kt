@@ -1,6 +1,7 @@
 package com.mgp.app.ui.components.liquid
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.mgp.app.ui.theme.LocalLiquidGlassStyle
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,8 +67,9 @@ fun LiquidSwitch(
     val selected: () -> Boolean = { checked }
     val onSelect: (Boolean) -> Unit = { next -> onCheckedChange?.invoke(next) }
     val accentColor = MaterialTheme.colorScheme.primary
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val trackColor =
-        if (isSystemInDarkTheme()) Color(0xFF787880).copy(0.36f)
+        if (isDarkTheme) Color(0xFF787880).copy(0.36f)
         else Color(0xFF787878).copy(0.2f)
 
     val density = LocalDensity.current

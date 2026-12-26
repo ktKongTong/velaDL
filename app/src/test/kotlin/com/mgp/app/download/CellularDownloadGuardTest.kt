@@ -1,6 +1,8 @@
 package com.mgp.app.download
 
-import com.mgp.app.data.prefs.ScraperProviderKey
+import com.mgp.app.domain.event.AppNotice
+import com.mgp.app.domain.event.AppNoticeChannel
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.domain.model.AppSettings
 import com.mgp.app.domain.model.DownloadStorageMode
 import com.mgp.app.domain.model.DownloadTask
@@ -17,7 +19,6 @@ import com.mgp.app.engine.ProtocolFamily
 import com.mgp.app.network.NetworkMonitor
 import com.mgp.app.network.NetworkSnapshot
 import com.mgp.app.network.NetworkType
-import com.mgp.app.ui.components.AppToastController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -109,8 +111,13 @@ class CellularDownloadGuardTest {
         override suspend fun setDhtEnabled(enabled: Boolean) = Unit
         override suspend fun setDhtBootstrapNodes(nodes: String) = Unit
         override suspend fun setSearchProxyUrl(url: String) = Unit
-        override suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) = Unit
+        override suspend fun addTrackerSubscription(url: String, label: String): com.mgp.app.domain.model.TrackerSubscription? = null
+        override suspend fun removeTrackerSubscription(id: String) = Unit
+        override suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) = Unit
         override suspend fun saveCustomTrackers(trackers: List<String>) = Unit
+        override suspend fun setAutoCheckUpdate(enabled: Boolean) = Unit
+        override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) = Unit
+        override suspend fun setIgnoredUpdateTag(tag: String) = Unit
     }
 
     private class FakeEngine(
@@ -158,7 +165,7 @@ class CellularDownloadGuardTest {
         val repo: InMemoryTaskRepository,
         val manager: DownloadTaskManager,
         val torrentEngine: FakeEngine,
-        val toast: AppToastController,
+        val toast: MutableStateFlow<AppNotice.Toast?>,
         val guard: CellularDownloadGuard,
         val scope: CoroutineScope,
     )
@@ -180,9 +187,15 @@ class CellularDownloadGuardTest {
             downloadDirResolver = { tempFolder.root },
             maxConcurrentDownloads = maxConcurrent,
         )
-        val toast = AppToastController()
-        val guard = CellularDownloadGuard(monitor, settings, repo, manager, toast)
+        val noticeChannel = AppNoticeChannel()
+        val toast = MutableStateFlow<AppNotice.Toast?>(null)
+        val guard = CellularDownloadGuard(monitor, settings, repo, manager, noticeChannel)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        scope.launch {
+            noticeChannel.events.collect { event ->
+                if (event is AppNotice.Toast) toast.value = event
+            }
+        }
         guard.start(scope)
         return Harness(monitor, settings, repo, manager, torrent, toast, guard, scope)
     }
@@ -218,14 +231,14 @@ class CellularDownloadGuardTest {
                 h.repo.getTask(bigActive)?.status == TaskStatus.PAUSED &&
                     h.repo.getTask(bigQueued)?.status == TaskStatus.PAUSED &&
                     smallQueued in h.torrentEngine.started &&
-                    h.toast.current.value?.message == "已切换移动网络，已暂停 2 个超 100 MB 任务"
+                    h.toast.value?.message == "已切换移动网络，已暂停 2 个超 100 MB 任务"
             }
 
             assertEquals(TaskStatus.PAUSED, h.repo.getTask(bigActive)?.status)
             assertEquals(TaskStatus.PAUSED, h.repo.getTask(bigQueued)?.status)
             assertEquals(TaskStatus.PARSING, h.repo.getTask(smallActive)?.status)
             assertEquals(setOf(smallQueued), h.torrentEngine.started)
-            assertEquals("已切换移动网络，已暂停 2 个超 100 MB 任务", h.toast.current.value?.message)
+            assertEquals("已切换移动网络，已暂停 2 个超 100 MB 任务", h.toast.value?.message)
         } finally {
             h.scope.cancel()
         }
@@ -263,7 +276,7 @@ class CellularDownloadGuardTest {
             kotlinx.coroutines.delay(50L)
 
             assertEquals(TaskStatus.PARSING, h.repo.getTask(hash)?.status)
-            assertNull(h.toast.current.value)
+            assertNull(h.toast.value)
         } finally {
             h.scope.cancel()
         }
@@ -283,9 +296,9 @@ class CellularDownloadGuardTest {
             // Resolve metadata above limit while still on cellular -> auto-paused.
             h.repo.upsertTask(h.repo.getTask(hashA)!!.copy(totalBytes = mb(50), status = TaskStatus.DOWNLOADING))
             awaitCondition {
-                h.repo.getTask(hashA)?.status == TaskStatus.PAUSED && h.toast.current.value != null
+                h.repo.getTask(hashA)?.status == TaskStatus.PAUSED && h.toast.value != null
             }
-            assertNotNull(h.toast.current.value)
+            assertNotNull(h.toast.value)
 
             // Now start another unknown-size task, switch cellular -> wifi before metadata resolves.
             assertTrue(h.manager.enqueueMagnet("magnet:?xt=urn:btih:$hashB", totalBytesHint = 0L).isSuccess)
@@ -316,7 +329,7 @@ class CellularDownloadGuardTest {
             kotlinx.coroutines.delay(60L)
 
             assertEquals(TaskStatus.DOWNLOADING, h.repo.getTask(hash)?.status)
-            assertNull(h.toast.current.value)
+            assertNull(h.toast.value)
         } finally {
             h.scope.cancel()
         }
@@ -336,9 +349,9 @@ class CellularDownloadGuardTest {
             h.monitor.emit(cellular)
             awaitCondition {
                 h.repo.getTask(hash)?.status == TaskStatus.PAUSED &&
-                    h.toast.current.value?.message?.contains("100 MB") == true
+                    h.toast.value?.message?.contains("100 MB") == true
             }
-            assertTrue(h.toast.current.value?.message?.contains("100 MB") == true)
+            assertTrue(h.toast.value?.message?.contains("100 MB") == true)
 
             // Lowering limit while already on cellular pauses an active task immediately.
             val hash2 = "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2"
@@ -347,9 +360,9 @@ class CellularDownloadGuardTest {
             h.guard.onLimitChanged(10)
             awaitCondition {
                 h.repo.getTask(hash2)?.status == TaskStatus.PAUSED &&
-                    h.toast.current.value?.message == "移动网络下已暂停 1 个超 10 MB 任务"
+                    h.toast.value?.message == "移动网络下已暂停 1 个超 10 MB 任务"
             }
-            assertEquals("移动网络下已暂停 1 个超 10 MB 任务", h.toast.current.value?.message)
+            assertEquals("移动网络下已暂停 1 个超 10 MB 任务", h.toast.value?.message)
         } finally {
             h.scope.cancel()
         }

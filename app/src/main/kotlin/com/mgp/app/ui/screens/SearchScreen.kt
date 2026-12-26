@@ -81,7 +81,7 @@ fun SearchScreen(
     val liquidMenu = LocalLiquidMenuController.current
     val appToast = LocalAppToastController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val loadedPlugins by viewModel.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
+    val loadedPlugins by viewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
 
     var isSearchFocused by remember { mutableStateOf(false) }
     var detailResult by remember { mutableStateOf<MagnetResult?>(null) }
@@ -117,7 +117,7 @@ fun SearchScreen(
         enabledSources.firstOrNull { it.id == state.selectedSearchSourceId }
     }
     val activePluginManifest: PluginManifest? = remember(activeSearchSource, loadedPlugins) {
-        activeSearchSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
+        activeSearchSource?.let { viewModel.pluginManager.resolveForSource(it)?.manifest }
     }
     val availableSortOrders = remember(activePluginManifest) {
         val sortOptions = activePluginManifest?.sortOptions
@@ -344,7 +344,7 @@ fun SearchScreen(
             activeSearchSource = activeSearchSource,
             selectedSearchSourceId = state.selectedSearchSourceId,
             loadedPlugins = loadedPlugins,
-            pluginRegistry = viewModel.pluginRegistry,
+            pluginManager = viewModel.pluginManager,
             activePluginManifest = activePluginManifest,
             activePluginItems = activePluginItems,
             pluginFilterState = state.pluginFilterState,
@@ -400,7 +400,7 @@ fun SearchScreen(
 
     detailResult?.let { item ->
         val itemSource = state.sources.firstOrNull { it.name == item.sourceName }
-        val itemManifest = itemSource?.let { viewModel.pluginRegistry.resolveForSource(it)?.manifest }
+        val itemManifest = itemSource?.let { viewModel.pluginManager.resolveForSource(it)?.manifest }
         SearchDetailBottomSheet(
             item = item,
             manifest = itemManifest,

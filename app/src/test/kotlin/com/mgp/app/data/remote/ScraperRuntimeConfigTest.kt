@@ -5,7 +5,7 @@ import com.mgp.app.data.media.MetadataLookupContext
 import com.mgp.app.data.media.MetadataLookupResult
 import com.mgp.app.data.media.MetadataProvider
 import com.mgp.app.data.media.ScraperRuntimeConfig
-import com.mgp.app.data.prefs.ScraperProviderKey
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.data.prefs.normalizeScraperBaseUrl
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo

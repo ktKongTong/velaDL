@@ -58,7 +58,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mgp.app.data.prefs.TrackerSubscription
+import com.mgp.app.domain.model.TrackerSubscription
 import com.mgp.app.ui.screens.isValidHttpUrl
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -80,7 +80,6 @@ private sealed interface TrackerEditorState {
 internal fun TrackersDetailScreen(
     subscriptions: List<TrackerSubscription>,
     customTrackers: List<String>,
-    syncedTrackers: List<String>,
     isSyncing: Boolean,
     syncMessage: String?,
     onConsumeSyncMessage: () -> Unit,
@@ -145,37 +144,8 @@ internal fun TrackersDetailScreen(
         )
     }
 
-    fun openCustomMenu(url: String, anchor: Rect) {
-        if (anchor == Rect.Zero) return
-        liquidMenu?.show(
-            anchorBoundsInRoot = anchor,
-            alignEnd = false,
-            items = listOf(
-                LiquidMenuItem(
-                    label = "复制 Tracker",
-                    icon = Icons.Rounded.ContentCopy,
-                    onClick = {
-                        copyText(context, url)
-                        toast?.show("已复制 Tracker")
-                    },
-                ),
-                LiquidMenuItem(
-                    label = "移除",
-                    icon = Icons.Rounded.DeleteOutline,
-                    isDestructive = true,
-                    dividerBefore = true,
-                    onClick = { onRemoveCustomTracker(url) },
-                ),
-            ),
-        )
-    }
-
-    val allTrackers = remember(subscriptions, customTrackers, syncedTrackers) {
-        val subTrackers = if (subscriptions.any { it.trackers.isNotEmpty() }) {
-            subscriptions.flatMap { it.trackers }
-        } else {
-            syncedTrackers
-        }
+    val allTrackers = remember(subscriptions, customTrackers) {
+        val subTrackers = subscriptions.flatMap { it.trackers }
         // Custom trackers come first by default, followed by subscription trackers.
         (customTrackers + subTrackers)
             .map { it.trim() }
@@ -190,7 +160,6 @@ internal fun TrackersDetailScreen(
     val statusBarTopPx = androidx.compose.foundation.layout.WindowInsets.statusBars
         .getTop(density)
     val headerBarBottom = with(density) { statusBarTopPx.toDp() } + 64.dp
-    val listTopPadding = headerBarBottom
 
 
     androidx.activity.compose.BackHandler(enabled = isMultiSelect) {

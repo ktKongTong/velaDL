@@ -9,6 +9,7 @@ import com.mgp.app.data.media.MetadataProvider
 import com.mgp.app.data.media.SearchMediaEnricher
 import com.mgp.app.data.media.TaskMediaScraper
 import com.mgp.app.data.plugin.ImageRequestPolicy
+import com.mgp.app.data.plugin.PluginManager
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.data.prefs.SettingsDataStore
@@ -31,6 +32,7 @@ import com.mgp.app.data.remote.metadata.MikanMetadataProvider
 import com.mgp.app.data.repository.SearchRepositoryImpl
 import com.mgp.app.data.repository.SettingsRepositoryImpl
 import com.mgp.app.data.repository.TaskRepositoryImpl
+import com.mgp.app.domain.event.AppNoticeChannel
 import com.mgp.app.domain.repository.SearchRepository
 import com.mgp.app.domain.repository.SettingsRepository
 import com.mgp.app.domain.repository.TaskRepository
@@ -62,7 +64,8 @@ import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
-import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 import com.mgp.app.ui.components.AppToastController
 
 /**
@@ -82,8 +85,8 @@ val appModule = module {
         OkHttpClient.Builder()
             .proxySelector(proxySelector)
             .proxyAuthenticator(proxySelector.httpProxyAuthenticator())
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(12.seconds.toJavaDuration())
+            .readTimeout(20.seconds.toJavaDuration())
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -106,6 +109,7 @@ val appModule = module {
     single { PluginRegistry() }
     single<ImageRequestPolicy> { get<PluginRegistry>() }
     single { QuickJsPluginRuntime(get(), get()) }
+    single { PluginManager(get(), get(), get(), get()) }
     single { TrackerListClient(get()) }
     single { TorrentFileClient(get()) }
     single<RemoteTorrentFetcher> { get<TorrentFileClient>() }
@@ -115,8 +119,7 @@ val appModule = module {
 
     single<SearchRepository> {
         SearchRepositoryImpl(
-            pluginRegistry = get(),
-            pluginRuntime = get(),
+            pluginManager = get(),
         )
     }
     single<TaskRepository> { TaskRepositoryImpl(get()) }
@@ -230,9 +233,10 @@ val appModule = module {
     single { DownloadTaskManager(androidContext(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
     single { AppToastController() }
+    single { AppNoticeChannel() }
     single { CellularDownloadGuard(get(), get(), get(), get(), get()) }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

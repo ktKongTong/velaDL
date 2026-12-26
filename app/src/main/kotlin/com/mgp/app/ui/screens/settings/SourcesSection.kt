@@ -74,6 +74,7 @@ import com.mgp.app.ui.components.PrismText
 @Composable
 internal fun SourcesDetailScreen(
     sources: List<SearchSource>,
+    loadedPlugins: List<com.mgp.app.data.plugin.LoadedPlugin>,
     manifestsById: Map<String, PluginManifest>,
     userPluginIds: Set<String>,
     onToggleSource: (String, Boolean) -> Unit,
@@ -87,8 +88,6 @@ internal fun SourcesDetailScreen(
     val toast = LocalAppToastController.current
     val scope = rememberCoroutineScope()
     val liquidMenu = LocalLiquidMenuController.current
-    val pluginRegistry: com.mgp.app.data.plugin.PluginRegistry = org.koin.compose.koinInject()
-    val loadedPlugins by pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
 
     var editingSourceId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }

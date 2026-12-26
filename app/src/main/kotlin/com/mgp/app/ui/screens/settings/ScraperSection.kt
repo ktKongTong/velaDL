@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.mgp.app.R
-import com.mgp.app.data.prefs.ScraperProviderKey
+import com.mgp.app.domain.model.ScraperProviderKey
 import com.mgp.app.domain.model.AppSettings
 import kotlinx.coroutines.launch
 import com.mgp.app.ui.components.AppBottomSheet

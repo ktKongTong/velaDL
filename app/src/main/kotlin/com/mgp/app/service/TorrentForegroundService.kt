@@ -59,8 +59,6 @@ class TorrentForegroundService : LifecycleService() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
 
-        engineRegistry.startDefaultTorrentEngine()
-        localStreamServer.ensureStarted()
         idleTicks = 0
 
         if (syncJob == null) {
@@ -68,15 +66,18 @@ class TorrentForegroundService : LifecycleService() {
                 val currentSettings = settingsRepository.settings.first()
                 engineRegistry.setDefaultEngine(ProtocolFamily.TORRENT, currentSettings.torrentEngineId)
                 engineRegistry.startDefaultTorrentEngine()
+                localStreamServer.ensureStarted()
                 downloadTaskManager.updateStorageMode(currentSettings.storageMode)
                 engineRegistry.updateStorageModeAll(currentSettings.storageMode)
                 downloadTaskManager.updateMaxConcurrentDownloads(currentSettings.maxConcurrentDownloads)
                 engineRegistry.applyConfigAll(EngineNetworkConfig.fromSettings(currentSettings))
-                if (currentSettings.syncedTrackers.isEmpty() &&
-                    currentSettings.trackerListUpdatedAtMs == 0L &&
-                    currentSettings.trackerListUrl.isNotBlank()
+                val firstSub = currentSettings.trackerSubscriptions.firstOrNull()
+                if (firstSub != null &&
+                    firstSub.trackers.isEmpty() &&
+                    firstSub.lastSyncedAtMs == 0L &&
+                    firstSub.url.isNotBlank()
                 ) {
-                    launch { autoSyncInitialTrackerList(currentSettings.trackerListUrl) }
+                    launch { autoSyncInitialTrackerList(firstSub.id, firstSub.url) }
                 }
                 downloadTaskManager.restoreSavedTasks(currentSettings.sequentialStreaming)
                 while (isActive) {
@@ -98,14 +99,14 @@ class TorrentForegroundService : LifecycleService() {
         return START_STICKY
     }
 
-    private suspend fun autoSyncInitialTrackerList(url: String) {
+    private suspend fun autoSyncInitialTrackerList(subId: String, url: String) {
         val parsed = withTimeoutOrNull(8_000L) {
             runCatching {
                 parseTrackerLines(trackerListClient.fetchTrackerListText(url.trim()))
             }.getOrDefault(emptyList())
         }.orEmpty()
         if (parsed.isNotEmpty()) {
-            settingsRepository.saveTrackerList(url.trim(), parsed, System.currentTimeMillis())
+            settingsRepository.updateTrackerSubscription(subId, parsed, System.currentTimeMillis())
             val latest = settingsRepository.settings.first()
             engineRegistry.applyConfigAll(EngineNetworkConfig.fromSettings(latest))
         }

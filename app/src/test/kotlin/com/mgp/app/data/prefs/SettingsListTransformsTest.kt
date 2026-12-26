@@ -117,14 +117,19 @@ class SettingsListTransformsTest {
         ) = Unit
 
         override suspend fun setScraperProviderConfig(
-            provider: ScraperProviderKey,
+            provider: com.mgp.app.domain.model.ScraperProviderKey,
             baseUrl: String,
             token: String,
         ) = Unit
 
         override suspend fun setDhtEnabled(enabled: Boolean) = Unit
         override suspend fun setSearchProxyUrl(url: String) = Unit
-        override suspend fun saveTrackerList(url: String, trackers: List<String>, updatedAtMs: Long) = Unit
+        override suspend fun addTrackerSubscription(url: String, label: String): com.mgp.app.domain.model.TrackerSubscription? = null
+        override suspend fun removeTrackerSubscription(id: String) = Unit
+        override suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) = Unit
         override suspend fun saveCustomTrackers(trackers: List<String>) = Unit
+        override suspend fun setAutoCheckUpdate(enabled: Boolean) = Unit
+        override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) = Unit
+        override suspend fun setIgnoredUpdateTag(tag: String) = Unit
     }
 }

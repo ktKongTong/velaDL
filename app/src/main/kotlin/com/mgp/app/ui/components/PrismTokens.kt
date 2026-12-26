@@ -40,8 +40,6 @@ object PrismSpacing {
     val titleValueGap: Dp = 16.dp
     val sheetDragHandleWidth: Dp = 28.dp
     val sheetDragHandleHeight: Dp = 4.dp
-    val sheetBarHeight: Dp = 68.dp
-    val barButtonSize: Dp = 40.dp
 }
 
 /**
@@ -49,18 +47,15 @@ object PrismSpacing {
  */
 object PrismText {
     val body: TextStyle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp)
-    val bodyEmphasized: TextStyle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
-    val title3: TextStyle = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
     val header: TextStyle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
     val subheadline: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp)
     val footnote: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp)
-    val caption2Emphasized: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
 }
 
 /**
  * Surfaces form a strict ladder (never two grays stacked on the same level):
- * light: page = surfaceContainer, card = surfaceBright (near white), block = surfaceContainer, inset = surfaceContainerHighest.
- * dark:  page = surface, card = surfaceContainer, block = surfaceContainerHigh, inset = surfaceContainerHighest.
+ * light: page = surface, card = surfaceContainerLowest, block = surfaceContainerLow, inset = surfaceContainerHigh.
+ * dark:  page = surface, card = surfaceContainer, block = surfaceContainerHigh, inset = surfaceContainerHigh.
  */
 enum class PrismSurfaceLevel {
     page,
