@@ -405,7 +405,6 @@ fun SearchScreen(
             item = item,
             manifest = itemManifest,
             pluginDetail = state.pluginDetail,
-            parsedTitle = state.parsedTitles[item.id],
             mediaInfo = state.resolvedMedia[item.id] ?: item.inlineMedia,
             isAdded = isResultInTasks(item),
             isEnqueuing = item.id in state.enqueuingResultIds,

@@ -805,8 +805,12 @@ fun PluginDetailSheetContent(
                                     isAdded = isAdded,
                                     isEnqueuing = isEnqueuing,
                                     onRowClick = {
-                                        val openUri = res.openAction?.uri ?: res.magnetUri
-                                        if (openUri.isNotBlank()) onOpenMagnet(openUri)
+                                        if (isAdded) {
+                                            onNavigateToTasks()
+                                        } else {
+                                            val openUri = res.openAction?.uri ?: res.magnetUri
+                                            if (openUri.isNotBlank()) onOpenMagnet(openUri)
+                                        }
                                     },
                                     onCopyClick = {
                                         val text = res.copyText ?: res.magnetUri

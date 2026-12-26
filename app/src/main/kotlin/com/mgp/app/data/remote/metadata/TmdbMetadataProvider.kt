@@ -206,10 +206,11 @@ class TmdbMetadataClient(
 class TmdbMetadataProvider(
     private val tmdbClient: TmdbMetadataClient,
 ) : MetadataProvider {
-    override val supportedStrategies: Set<String> = setOf("video")
+    override val supportedStrategies: Set<String> = setOf("video", "video_relaxed")
 
     override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
-        if (parsed.resolution == null && parsed.codec == null && parsed.year == null &&
+        if (result.enrichStrategy != "video_relaxed" &&
+            parsed.resolution == null && parsed.codec == null && parsed.year == null &&
             parsed.season == null && parsed.episode == null
         ) return null
         val key = parsed.mediaKey ?: return null

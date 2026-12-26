@@ -270,10 +270,10 @@ class ImdbMetadataClient(
 class ImdbMetadataProvider(
     private val imdbClient: ImdbMetadataClient,
 ) : MetadataProvider {
-    override val supportedStrategies: Set<String> = setOf("video")
+    override val supportedStrategies: Set<String> = setOf("video", "video_relaxed")
 
     override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
-        if (!hasVideoSignal(parsed)) return null
+        if (result.enrichStrategy != "video_relaxed" && !hasVideoSignal(parsed)) return null
         val mediaKey = parsed.mediaKey ?: return null
         return "video:$mediaKey:y${parsed.year ?: 0}:s${parsed.season ?: 0}"
     }

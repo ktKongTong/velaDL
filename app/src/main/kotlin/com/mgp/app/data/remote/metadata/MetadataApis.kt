@@ -86,4 +86,12 @@ interface MetaTubeApi {
         @Query("fallback") fallback: Boolean,
         @Header("Authorization") authorization: String?,
     ): String
+
+    @Headers("Accept: application/json")
+    @GET
+    suspend fun fetchMovieDetail(
+        @Url url: String,
+        @Query("lazy") lazy: Boolean = true,
+        @Header("Authorization") authorization: String?,
+    ): String
 }

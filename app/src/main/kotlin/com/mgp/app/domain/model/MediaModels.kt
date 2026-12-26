@@ -32,7 +32,28 @@ data class MediaInfo(
     val source: MediaSource,
     val subjectUrl: String? = null,
     val totalEpisodes: Int? = null,
-)
+    val tags: List<String> = emptyList(),
+    val backdropUrl: String? = null,
+    val code: String? = null,
+    val releaseDate: String? = null,
+    val runtimeMinutes: Int? = null,
+    val actors: List<String> = emptyList(),
+    val director: String? = null,
+    val studio: String? = null,
+    val label: String? = null,
+    val series: String? = null,
+    val genres: List<String> = emptyList(),
+    val previewImages: List<String> = emptyList(),
+) {
+    val isSparsePluginSeed: Boolean
+        get() = source == MediaSource.PLUGIN &&
+            summary.isNullOrBlank() &&
+            actors.isEmpty() &&
+            genres.isEmpty() &&
+            releaseDate.isNullOrBlank() &&
+            previewImages.isEmpty() &&
+            studio.isNullOrBlank()
+}
 
 /**
  * Best-effort structured fields extracted from a raw torrent release title.

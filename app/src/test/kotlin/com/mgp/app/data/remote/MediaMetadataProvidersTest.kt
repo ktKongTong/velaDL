@@ -364,6 +364,73 @@ class MediaMetadataProvidersTest {
     }
 
     @Test
+    fun metaTubeParseDetailResponse_extractsFullMetadataAndProxiedPreviews() {
+        val fallback = MediaInfo(
+            mediaId = "metatube:JavBus:SNOS-535",
+            title = "SNOS-535 Fallback Title",
+            coverUrl = "https://mt.example.com/v1/images/primary/JavBus/SNOS-535",
+            summary = "演员：旧演员",
+            source = MediaSource.METATUBE,
+        )
+        val detailJson = """
+            {
+              "data": {
+                "provider": "JavBus",
+                "id": "SNOS-535",
+                "number": "SNOS-535",
+                "title": "Sample Full Movie",
+                "summary": "Full synopsis text",
+                "director": "山田太郎",
+                "actors": ["演员A", "演员B"],
+                "maker": "S1 NO.1 STYLE",
+                "label": "S1",
+                "series": "测试系列",
+                "genres": ["单体作品", "高清"],
+                "runtime": 120,
+                "score": 4.2,
+                "release_date": "2024-03-19T00:00:00Z",
+                "homepage": "https://www.javbus.com/SNOS-535",
+                "preview_images": [
+                  "https://pics.example.com/01.jpg",
+                  "http://pics.example.com/02.jpg",
+                  "not-a-url"
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = MetaTubeApiClient.parseDetailResponse(
+            json = json,
+            raw = detailJson,
+            origin = "https://mt.example.com",
+            fallback = fallback,
+        )
+        assertNotNull(parsed)
+        assertEquals("SNOS-535", parsed?.code)
+        assertEquals("SNOS-535 Sample Full Movie", parsed?.title)
+        assertEquals("https://mt.example.com/v1/images/primary/JavBus/SNOS-535", parsed?.coverUrl)
+        assertEquals("https://mt.example.com/v1/images/backdrop/JavBus/SNOS-535", parsed?.backdropUrl)
+        assertEquals("2024-03-19", parsed?.releaseDate)
+        assertEquals(2024, parsed?.year)
+        assertEquals(120, parsed?.runtimeMinutes)
+        assertEquals(8.4, parsed?.rating ?: 0.0, 0.001)
+        assertEquals("Full synopsis text", parsed?.summary)
+        assertEquals(listOf("演员A", "演员B"), parsed?.actors)
+        assertEquals("山田太郎", parsed?.director)
+        assertEquals("S1 NO.1 STYLE", parsed?.studio)
+        assertEquals("S1", parsed?.label)
+        assertEquals("测试系列", parsed?.series)
+        assertEquals(listOf("单体作品", "高清"), parsed?.genres)
+        assertEquals(
+            listOf(
+                "https://mt.example.com/v1/images/backdrop/JavBus/SNOS-535?url=https%3A%2F%2Fpics.example.com%2F01.jpg",
+                "https://mt.example.com/v1/images/backdrop/JavBus/SNOS-535?url=http%3A%2F%2Fpics.example.com%2F02.jpg",
+            ),
+            parsed?.previewImages,
+        )
+    }
+
+    @Test
     fun defaultMediaMetadataResolver_dispatchesRegisteredProvidersByStrategy() = runBlocking {
         val fakeBookMedia = MediaInfo(
             mediaId = "book:9780134685991",

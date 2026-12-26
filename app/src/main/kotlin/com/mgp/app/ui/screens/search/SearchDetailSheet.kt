@@ -32,7 +32,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,16 +45,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mgp.app.data.media.TaskReleaseTagExtractor
 import com.mgp.app.domain.model.MagnetResult
 import com.mgp.app.domain.model.MediaInfo
-import com.mgp.app.domain.model.ParsedReleaseTitle
 import com.mgp.app.domain.model.formatBytes
 import com.mgp.app.domain.plugin.PluginManifest
 import com.mgp.app.domain.plugin.PluginResourceItem
 import com.mgp.app.ui.components.AppBottomSheet
 import com.mgp.app.ui.components.AppSheetVariant
 import com.mgp.app.ui.components.PosterThumbnail
-import java.util.Locale
 
 internal fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
     if (text.isBlank()) return false
@@ -66,7 +68,6 @@ internal fun SearchDetailBottomSheet(
     item: MagnetResult,
     manifest: PluginManifest?,
     pluginDetail: PluginDetailUiState,
-    parsedTitle: ParsedReleaseTitle?,
     mediaInfo: MediaInfo?,
     isAdded: Boolean,
     isEnqueuing: Boolean,
@@ -111,7 +112,10 @@ internal fun SearchDetailBottomSheet(
     }
 
     val shareableLink = item.magnetUri.ifBlank { item.torrentUrl.orEmpty() }
-    val hasBackdropCover = !mediaInfo?.coverUrl.isNullOrBlank()
+    val backdropUrl = mediaInfo?.backdropUrl?.takeIf { it.isNotBlank() }
+        ?: mediaInfo?.coverUrl?.takeIf { it.isNotBlank() }
+    val hasBackdropCover = backdropUrl != null
+    var galleryStartIndex by remember(item.id) { mutableStateOf<Int?>(null) }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,10 +124,9 @@ internal fun SearchDetailBottomSheet(
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (hasBackdropCover) {
-                val coverMedia = mediaInfo
                 PosterThumbnail(
-                    coverUrl = coverMedia.coverUrl,
-                    contentDescription = coverMedia.title,
+                    coverUrl = backdropUrl,
+                    contentDescription = mediaInfo?.title ?: item.title,
                     shape = RectangleShape,
                     showPlaceholder = false,
                     modifier = Modifier
@@ -156,64 +159,86 @@ internal fun SearchDetailBottomSheet(
             ) {
                 Spacer(modifier = Modifier.height(if (hasBackdropCover) 40.dp else 22.dp))
 
+                if (mediaInfo != null) {
+                    val code = mediaInfo.code?.takeIf { it.isNotBlank() }
+                    val headingTitle = if (code != null && mediaInfo.title.startsWith("$code ", ignoreCase = true)) {
+                        mediaInfo.title.removePrefix(code).trim().ifBlank { mediaInfo.title }
+                    } else {
+                        mediaInfo.title
+                    }
+                    val displaySummary = mediaInfo.summary?.takeIf { s ->
+                        s.isNotBlank() && !(mediaInfo.actors.isNotEmpty() && s.startsWith("演员："))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (code != null) {
+                            Text(
+                                text = code,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            text = headingTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        mediaInfo.originalTitle?.takeIf {
+                            it.isNotBlank() && it != mediaInfo.title && it != headingTitle
+                        }?.let { orig ->
+                            Text(
+                                text = orig,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MediaMetadataLine(
+                            mediaInfo = mediaInfo,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        MediaDetailsBlock(
+                            mediaInfo = mediaInfo,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        displaySummary?.let { summary ->
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+
+                    if (mediaInfo.previewImages.isNotEmpty()) {
+                        MediaPreviewGallery(
+                            images = mediaInfo.previewImages,
+                            onImageClick = { galleryStartIndex = it },
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (mediaInfo != null) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Text(
-                                text = mediaInfo.title,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            mediaInfo.originalTitle?.let { orig ->
-                                Text(
-                                    text = orig,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 2.dp),
-                            ) {
-                                mediaInfo.year?.let { DetailStatPill(text = "$it") }
-                                mediaInfo.rating?.let { r ->
-                                    DetailStatPill(
-                                        text = String.format(Locale.US, "★ %.1f", r),
-                                        contentColor = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                mediaInfo.totalEpisodes?.let { eps ->
-                                    DetailStatPill(text = "$eps 集")
-                                }
-                                DetailStatPill(text = mediaSourceLabel(mediaInfo.source))
-                            }
-                            mediaInfo.summary?.let { summary ->
-                                Text(
-                                    text = summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                        }
-                    }
 
                     Text(
                         text = item.title,
@@ -229,31 +254,107 @@ internal fun SearchDetailBottomSheet(
                         },
                     )
 
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val supportsSeeders = manifest?.capabilities?.supportsSeeders ?: true
+                    val supportsSeeders = manifest?.capabilities?.supportsSeeders ?: true
+                    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    val resourceStats = buildList<@Composable () -> Unit> {
                         if (item.sizeBytes > 0L) {
-                            DetailStatPill(text = formatBytes(item.sizeBytes))
+                            add {
+                                Text(
+                                    text = formatBytes(item.sizeBytes),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                         if (supportsSeeders) {
-                            DetailStatPill(
-                                text = "${item.seeders} 做种",
-                                contentColor = seederHealthColor(item.seeders),
-                            )
+                            add {
+                                Text(
+                                    text = "${item.seeders} 做种",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = seederHealthColor(item.seeders),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             if (item.leechers > 0) {
-                                DetailStatPill(text = "${item.leechers} 下载")
+                                add {
+                                    Text(
+                                        text = "${item.leechers} 下载",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         } else {
                             item.publishedAtEpochMs?.let { ts ->
-                                DetailStatPill(text = formatPublishedDateTime(ts))
+                                add {
+                                    Text(
+                                        text = formatPublishedDateTime(ts),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
-                        DetailStatPill(text = item.sourceName)
-                        parsedTitle?.releaseGroup?.let { DetailStatPill(text = it) }
-                        parsedTitle?.compactTags?.forEach { tag -> DetailStatPill(text = tag) }
+                        if (item.sourceName.isNotBlank()) {
+                            add {
+                                Text(
+                                    text = item.sourceName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                    if (resourceStats.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            resourceStats.forEachIndexed { index, stat ->
+                                if (index > 0) {
+                                    Text(
+                                        text = "·",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = dotColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                                stat()
+                            }
+                        }
+                    }
+                    val extractedTags = remember(item.title) {
+                        TaskReleaseTagExtractor.extractFromTitles(listOf(item.title)).toOrderedList()
+                    }
+                    if (extractedTags.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            extractedTags.forEach { tag ->
+                                DetailStatPill(
+                                    text = tag,
+                                    contentColor = if (TaskReleaseTagExtractor.isHighlightTag(tag)) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
                     }
 
                     if (shareableLink.isNotBlank()) {
@@ -283,7 +384,7 @@ internal fun SearchDetailBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (item.magnetUri.isNotBlank()) {
+                        if (!isAdded && item.magnetUri.isNotBlank()) {
                             FilledTonalButton(
                                 onClick = {
                                     onDismiss()
@@ -337,5 +438,13 @@ internal fun SearchDetailBottomSheet(
                 }
             }
         }
+    }
+
+    galleryStartIndex?.let { startIndex ->
+        MediaGalleryViewerDialog(
+            images = mediaInfo?.previewImages.orEmpty(),
+            initialIndex = startIndex,
+            onDismiss = { galleryStartIndex = null },
+        )
     }
 }

@@ -164,4 +164,65 @@ class MetadataHttpTest {
         assertTrue(error is IllegalStateException)
         assertEquals("HTTP 404", error?.message)
     }
+
+    @Test
+    fun metaTubeSearchMovie_chainsDetailEndpoint_andFallsBackOn404() = runBlocking {
+        val client = MetaTubeApiClient(retrofit().create(MetaTubeApi::class.java), json)
+        val origin = server.url("/").toString().trimEnd('/')
+
+        val searchBody = """
+            {
+              "data": [
+                {
+                  "id": "SSIS-001",
+                  "number": "SSIS-001",
+                  "title": "Search Title",
+                  "provider": "JavBus",
+                  "release_date": "2021-02-18T00:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+        val detailBody = """
+            {
+              "data": {
+                "id": "SSIS-001",
+                "number": "SSIS-001",
+                "title": "Detail Title",
+                "provider": "JavBus",
+                "maker": "S1",
+                "runtime": 150,
+                "actors": ["葵つかさ"],
+                "genres": ["单体作品"],
+                "preview_images": ["https://pics.example.com/a.jpg"]
+              }
+            }
+        """.trimIndent()
+
+        server.enqueue(jsonResponse(searchBody))
+        server.enqueue(jsonResponse(detailBody))
+        val rich = client.searchMovie("SSIS-001", origin, "tok")
+        val req1 = server.takeRequest()
+        val req2 = server.takeRequest()
+        assertEquals("/v1/movies/search", req1.url.encodedPath)
+        assertEquals("/v1/movies/JavBus/SSIS-001", req2.url.encodedPath)
+        assertEquals("true", req2.url.queryParameter("lazy"))
+        assertEquals("Bearer tok", req2.headers["Authorization"])
+        assertEquals("SSIS-001 Detail Title", rich?.title)
+        assertEquals("S1", rich?.studio)
+        assertEquals(150, rich?.runtimeMinutes)
+        assertEquals(listOf("葵つかさ"), rich?.actors)
+        assertEquals(listOf("单体作品"), rich?.genres)
+        assertEquals(1, rich?.previewImages?.size)
+
+        // Detail endpoint returning 404 gracefully falls back to search hit.
+        server.enqueue(jsonResponse(searchBody))
+        server.enqueue(jsonResponse("""{"error":"not found"}""", code = 404))
+        val fallback = client.searchMovie("SSIS-001", origin, "")
+        server.takeRequest()
+        server.takeRequest()
+        assertNotNull(fallback)
+        assertEquals("SSIS-001 Search Title", fallback?.title)
+        assertEquals("2021-02-18", fallback?.releaseDate)
+    }
 }

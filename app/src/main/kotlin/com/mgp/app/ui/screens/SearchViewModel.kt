@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mgp.app.data.media.SearchMediaEnricher
+import com.mgp.app.data.media.TaskReleaseTagExtractor
 import com.mgp.app.data.plugin.PluginRegistry
 import com.mgp.app.data.plugin.QuickJsPluginRuntime
 import com.mgp.app.domain.media.ReleaseTitleParser
@@ -360,12 +361,58 @@ class SearchViewModel(
         val detailMedia = detail?.takeIf {
             !it.backdropUrl.isNullOrBlank() || it.title.isNotBlank()
         }?.let { d ->
+            val code = d.eyebrow?.trim()?.takeIf { it.isNotBlank() }
+            val rawTitle = d.title.ifBlank { resource.title }.trim()
+            val displayTitle = when {
+                code != null && !rawTitle.contains(code, ignoreCase = true) -> "$code $rawTitle"
+                else -> rawTitle
+            }
+            val releaseDate = d.meta.firstOrNull { it.icon == "calendar" }
+                ?.label?.trim()?.takeIf { it.isNotBlank() }
+            val year = releaseDate?.take(4)?.toIntOrNull()?.takeIf { it in 1900..2100 }
+            val runtimeMinutes = d.meta.firstOrNull { it.icon == "schedule" }
+                ?.label?.let { Regex("""(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+                ?.takeIf { it > 0 }
+            val actors = d.meta.firstOrNull { it.icon == "person" }
+                ?.label
+                ?.split(Regex("""[\s、,，/]+"""))
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                .orEmpty()
+            val secondaryParts = d.secondaryLines
+                .firstOrNull { it.isNotBlank() }
+                ?.split(Regex("""\s{2,}"""))
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            val studio = secondaryParts.getOrNull(0)
+            val series = secondaryParts.getOrNull(1)
+            val genres = d.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val cover = d.backdropUrl?.takeIf { it.isNotBlank() }
+            val previewImages = d.gallery
+                .mapNotNull { g ->
+                    g.fullUrl.ifBlank { g.thumbUrl }.trim()
+                        .takeIf { it.isNotBlank() && it != cover }
+                }
+                .distinct()
+                .take(12)
             MediaInfo(
-                mediaId = "plugin:${sourceName}:${d.title.ifBlank { resource.id }}",
-                title = d.title.ifBlank { resource.title },
+                mediaId = "plugin:${sourceName}:${code ?: d.title.ifBlank { resource.id }}",
+                title = displayTitle,
                 originalTitle = d.originalTitle,
-                coverUrl = d.backdropUrl?.takeIf { it.isNotBlank() },
+                coverUrl = cover,
+                backdropUrl = cover,
+                code = code,
+                releaseDate = releaseDate,
+                year = year,
+                runtimeMinutes = runtimeMinutes,
                 summary = d.summary,
+                actors = actors,
+                studio = studio,
+                series = series,
+                genres = genres,
+                previewImages = previewImages,
                 source = MediaSource.PLUGIN,
             )
         }
@@ -604,16 +651,24 @@ class SearchViewModel(
     }
 
     private fun resolveMediaForResult(result: MagnetResult): MediaInfo? {
-        resolvedMediaFlow.value[result.id]?.let { return it }
-        result.inlineMedia?.let { return it }
-        val card = result.pluginItem?.card ?: return null
-        val cover = card.coverUrl?.takeIf { it.isNotBlank() } ?: return null
-        return MediaInfo(
-            mediaId = "plugin:${result.sourceId.ifBlank { result.sourceName }}:${result.id}",
-            title = card.title.ifBlank { result.title },
-            coverUrl = cover,
-            source = MediaSource.PLUGIN,
-        )
+        val baseMedia = resolvedMediaFlow.value[result.id]
+            ?: result.inlineMedia
+            ?: run {
+                val card = result.pluginItem?.card ?: return null
+                val cover = card.coverUrl?.takeIf { it.isNotBlank() } ?: return null
+                MediaInfo(
+                    mediaId = "plugin:${result.sourceId.ifBlank { result.sourceName }}:${result.id}",
+                    title = card.title.ifBlank { result.title },
+                    coverUrl = cover,
+                    source = MediaSource.PLUGIN,
+                )
+            }
+        val extractedTags = TaskReleaseTagExtractor.extractFromTitles(listOf(result.title)).toOrderedList()
+        return if (extractedTags.isEmpty()) {
+            baseMedia
+        } else {
+            baseMedia.copy(tags = (baseMedia.tags + extractedTags).distinct())
+        }
     }
 
     fun startResultDownload(
