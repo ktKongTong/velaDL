@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReleaseTitle } from "../release-title.js";
-import { extractAdultCode } from "../adult-code.js";
-import { parseRssDate, formatRelativeDate, formatLangLabels } from "../format.js";
-import { parseHumanSize, formatBytes } from "../size.js";
-import { extractInfoHash, buildMagnetUri } from "../magnet.js";
-import { subtitleText, buildEnqueueAction, seedersFooterItem } from "../item.js";
+import { parseReleaseTitle } from "../release-title.ts";
+import { extractAdultCode } from "../adult-code.ts";
+import { parseRssDate, formatRelativeDate, formatLangLabels } from "../format.ts";
+import { parseHumanSize, formatBytes } from "../size.ts";
+import { extractInfoHash, buildMagnetUri } from "../magnet.ts";
+import { subtitleText, buildEnqueueAction, seedersFooterItem } from "../item.ts";
 
 test("parseReleaseTitle mirrors Kotlin fansub fixtures", () => {
   const ani = parseReleaseTitle(

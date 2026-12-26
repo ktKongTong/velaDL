@@ -1,0 +1,24 @@
+{
+  "name": "@mgp/plugin-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./adult-code": "./adult-code.ts",
+    "./format": "./format.ts",
+    "./http": "./http.ts",
+    "./item": "./item.ts",
+    "./magnet": "./magnet.ts",
+    "./release-title": "./release-title.ts",
+    "./rss": "./rss.ts",
+    "./size": "./size.ts",
+    "./types": "./types.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}

@@ -7,9 +7,14 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
+const pluginsRoot = path.join(repoRoot, "plugins");
 const pluginsOutDir = process.env.MGP_PLUGINS_DIR
   ? path.resolve(process.env.MGP_PLUGINS_DIR)
-  : path.join(repoRoot, "dist", "plugins");
+  : null;
+
+function pluginBundleDir(id) {
+  return pluginsOutDir ? path.join(pluginsOutDir, id) : path.join(pluginsRoot, id, "dist");
+}
 const shimPath = path.join(repoRoot, "app", "src", "main", "resources", "plugin_runtime", "shim.js");
 const shimSource = fs.readFileSync(shimPath, "utf8");
 const SHIM_MODULE = "__mgp_runtime__/shim.js";
@@ -72,18 +77,22 @@ async function loadBundledPlugin(id, mockBridge) {
   const shimModule = await loadModule(SHIM_MODULE, shimSource);
   await shimModule.evaluate();
 
-  const code = fs.readFileSync(path.join(pluginsOutDir, id, "main.js"), "utf8");
+  const code = fs.readFileSync(path.join(pluginBundleDir(id), "main.js"), "utf8");
   const entry = await loadModule(`${id}/main.js`, code);
   await entry.evaluate();
   return entry.namespace;
 }
 
 function pluginSource(id) {
-  return fs.readFileSync(path.join(pluginsOutDir, id, "main.js"), "utf8");
+  return fs.readFileSync(path.join(pluginBundleDir(id), "main.js"), "utf8");
 }
 
-test("all 9 built-in plugin bundles expose expected exports in isolated VM", async () => {
-  const ids = fs.readdirSync(pluginsOutDir).sort();
+test("all 9 plugin bundles expose expected exports in isolated VM", async () => {
+  const ids = fs
+    .readdirSync(pluginsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"))
+    .map((entry) => entry.name)
+    .sort();
   assert.equal(ids.length, 9);
   for (const id of ids) {
     const ns = await loadBundledPlugin(id, createMockBridge({}));
