@@ -1,6 +1,5 @@
 package com.mgp.app.data.plugin
 
-import com.mgp.app.data.prefs.SettingsDataStore
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginCardModel
 import com.mgp.app.domain.plugin.PluginFilterState
@@ -31,12 +30,24 @@ class PluginSystemTest {
             File("build/generated/builtin-plugins/plugins/$id"),
             File("app/build/generated/builtin-plugins/plugins/$id"),
         ).firstOrNull { it.isDirectory }
-            ?: error("built plugin '$id' not found — run :app:buildBuiltinPlugins first")
+        if (dir != null) {
+            val manifest = json.decodeFromString(
+                PluginManifest.serializer(),
+                File(dir, "manifest.json").readText(),
+            )
+            return LoadedPlugin(manifest, File(dir, "main.js").readText())
+        }
+        // Non-built-in plugins are distributed separately and are not bundled into assets.
+        val sourceDir = listOf(
+            File("../plugins/$id"),
+            File("plugins/$id"),
+        ).firstOrNull { it.isDirectory }
+            ?: error("plugin '$id' not found — run :app:buildBuiltinPlugins first")
         val manifest = json.decodeFromString(
             PluginManifest.serializer(),
-            File(dir, "manifest.json").readText(),
+            File(sourceDir, "manifest.json").readText(),
         )
-        return LoadedPlugin(manifest, File(dir, "main.js").readText())
+        return LoadedPlugin(manifest, "")
     }
 
     @Test
@@ -146,25 +157,13 @@ class PluginSystemTest {
     }
 
     @Test
-    fun detailCacheKeyAndLenientOverrides_isolateCorrectly() {
+    fun detailCacheKey_isolatesBySourceConfig() {
         val s1 = SearchSource("src_a", "A1", true, mapOf("baseUrl" to "https://mirror1.example.com"))
         val s2 = SearchSource("src_a", "A2", true, mapOf("baseUrl" to "https://mirror2.example.com"))
         assertNotEquals(
             QuickJsPluginRuntime.buildDetailCacheKey("src_a", s1, "item-1"),
             QuickJsPluginRuntime.buildDetailCacheKey("src_a", s2, "item-1"),
         )
-
-        val raw = """
-            {
-              "mikan_rss": {"enabled": true, "config": {"baseUrl": "https://mikanime.tv"}},
-              "broken": "not-an-object",
-              "knaben": {"enabled": false}
-            }
-        """.trimIndent()
-        val decoded = SettingsDataStore.decodeOverridesLeniently(json, raw)
-        assertEquals(setOf("mikan_rss", "knaben"), decoded.keys)
-        assertEquals("https://mikanime.tv", decoded["mikan_rss"]?.config?.get("baseUrl"))
-        assertEquals(false, decoded["knaben"]?.enabled)
     }
 
     @Test
@@ -216,6 +215,15 @@ class PluginSystemTest {
     }
 
     @Test
+    fun javbusPlugin_isNotBundledAsBuiltin() {
+        val builtinDirs = listOf(
+            File("build/generated/builtin-plugins/plugins/javbus_api"),
+            File("app/build/generated/builtin-plugins/plugins/javbus_api"),
+        )
+        assertTrue(builtinDirs.none { it.exists() })
+    }
+
+    @Test
     fun builtinPlugins_declareBareOriginBaseUrls() {
         val originRegex = Regex("^https://[^/?#]+$")
         listOf(
@@ -251,7 +259,7 @@ class PluginSystemTest {
     @Test
     fun builtinPlugins_doNotUseHostObjectAndBundleOwnXmlParser() {
         listOf(
-            "acgrip_rss", "javbus_api", "knaben", "mikan_rss", "nyaa_rss",
+            "acgrip_rss", "knaben", "mikan_rss", "nyaa_rss",
             "sukebei_rss", "torrentscsv", "torznab_rss", "yts",
         ).forEach { id ->
             val plugin = loadPlugin(id)

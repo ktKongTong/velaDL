@@ -1,6 +1,7 @@
 package com.mgp.app.data.plugin
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.util.Log
 import com.mgp.app.domain.model.SearchSource
 import com.mgp.app.domain.plugin.PluginManifest
@@ -14,8 +15,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.MessageDigest
 
 data class LoadedPlugin(
     val manifest: PluginManifest,
@@ -68,6 +71,35 @@ interface ImageRequestPolicy {
     }
 }
 
+@Serializable
+internal data class PluginStoreState(
+    val seededBuiltIns: Map<String, String> = emptyMap(),
+    val userPluginIds: Set<String> = emptySet(),
+)
+
+internal interface BundledPluginSource {
+    fun listPluginIds(): List<String>
+    fun listFiles(pluginId: String): List<String>
+    fun readBytes(pluginId: String, fileName: String): ByteArray?
+}
+
+private class AssetBundledPluginSource(private val assets: AssetManager) : BundledPluginSource {
+    override fun listPluginIds(): List<String> =
+        runCatching { assets.list(ASSETS_ROOT).orEmpty().sorted() }.getOrDefault(emptyList())
+
+    override fun listFiles(pluginId: String): List<String> =
+        runCatching { assets.list("$ASSETS_ROOT/$pluginId").orEmpty().sorted() }.getOrDefault(emptyList())
+
+    override fun readBytes(pluginId: String, fileName: String): ByteArray? =
+        runCatching {
+            assets.open("$ASSETS_ROOT/$pluginId/$fileName").use { it.readBytes() }
+        }.getOrNull()
+
+    private companion object {
+        const val ASSETS_ROOT = "plugins"
+    }
+}
+
 class PluginRegistry(
     plugins: List<LoadedPlugin> = emptyList(),
 ) : ImageRequestPolicy {
@@ -77,15 +109,17 @@ class PluginRegistry(
     private val _userPluginIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     val userPluginIdsFlow: StateFlow<Set<String>> = _userPluginIdsFlow.asStateFlow()
 
+    private val _overridesFlow = MutableStateFlow<Map<String, PluginSourceOverride>>(emptyMap())
+    val overridesFlow: StateFlow<Map<String, PluginSourceOverride>> = _overridesFlow.asStateFlow()
+
     private val mutex = Mutex()
     private var appContext: Context? = null
     private var jsonCodec: Json? = null
-    private var builtInById: Map<String, LoadedPlugin> = plugins.associateBy { it.id }
 
     @Volatile
     private var initJob: Deferred<Boolean>? = null
 
-    /** Non-blocking lazy initialization: loads manifests and user plugins on Dispatchers.IO once. */
+    /** Non-blocking lazy initialization: seeds built-in plugins and loads from private storage once. */
     suspend fun ensureInitialized(context: Context, json: Json): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         val winner = synchronized(this) {
@@ -143,51 +177,35 @@ class PluginRegistry(
     }
 
     private fun loadInternal(context: Context, json: Json) {
-        val rawBuiltIn = loadFromAssets(context, json)
-        val builtIn = rawBuiltIn.map { lp ->
-            lp.copy(iconFile = extractAssetIcon(context, lp.manifest))
-        }
-        builtInById = builtIn.associateBy { it.id }
-
-        val removed = readRemovedBuiltIns(context)
-        val merged = LinkedHashMap<String, LoadedPlugin>()
-        builtIn.forEach { if (it.id !in removed) merged[it.id] = it }
-
-        val uDir = File(context.filesDir, USER_PLUGINS_DIR)
-        val userIds = LinkedHashSet<String>()
-        val dirs = uDir.listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
-        for (dir in dirs) {
-            runCatching {
-                val manifestFile = File(dir, "manifest.json")
-                val scriptFile = File(dir, "main.js")
-                val manifest = json.decodeFromString(PluginManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
-                if (manifest.id == dir.name && manifest.id.isNotBlank()) {
-                    merged[manifest.id] = LoadedPlugin(
-                        manifest = manifest,
-                        iconFile = PluginPackageInstaller.resolveIconFile(dir, manifest),
-                        scriptLoader = { scriptFile.readText(Charsets.UTF_8) },
-                    )
-                    userIds += manifest.id
-                }
-            }.onFailure { t ->
-                Log.w(TAG, "Failed to load user plugin ${dir.name}: ${t.message}")
-            }
-        }
-        _userPluginIdsFlow.value = userIds
-        _pluginsFlow.value = merged.values.toList()
+        val pluginsDir = pluginsRootDir(context)
+        val stateFile = stateFile(context)
+        val state = seedBundledPlugins(
+            pluginsDir = pluginsDir,
+            stateFile = stateFile,
+            bundled = AssetBundledPluginSource(context.assets),
+            json = json,
+        )
+        val (loadedPlugins, overrides) = loadPluginsFromDir(
+            pluginsDir = pluginsDir,
+            json = json,
+            warn = { msg -> Log.w(TAG, msg) },
+        )
+        val loadedIds = loadedPlugins.mapTo(HashSet()) { it.id }
+        _userPluginIdsFlow.value = state.userPluginIds.intersect(loadedIds)
+        _overridesFlow.value = overrides
+        _pluginsFlow.value = loadedPlugins
     }
 
     suspend fun installPackage(pkg: ParsedPluginPackage): Unit = mutex.withLock {
         val context = appContext ?: throw IllegalStateException("PluginRegistry 尚未初始化")
         val codec = jsonCodec ?: throw IllegalStateException("PluginRegistry 尚未初始化")
-        val uDir = File(context.filesDir, USER_PLUGINS_DIR)
-        PluginPackageInstaller.installToDir(File(uDir, pkg.manifest.id), pkg, codec)
-
-        val removed = readRemovedBuiltIns(context) - pkg.manifest.id
-        writeRemovedBuiltIns(context, removed)
+        val pkgDir = pluginDirectory(context, pkg.manifest.id)
+        val state = withContext(Dispatchers.IO) {
+            PluginPackageInstaller.installToDir(pkgDir, pkg, codec)
+            markUserPluginInstalled(stateFile(context), pkg.manifest.id, codec)
+        }
 
         val updated = _pluginsFlow.value.toMutableList()
-        val pkgDir = File(uDir, pkg.manifest.id)
         val loaded = LoadedPlugin(
             manifest = pkg.manifest.copy(allowedHosts = PluginPackageInstaller.mergedAllowedHosts(pkg.manifest)),
             scriptSource = pkg.scriptSource,
@@ -196,101 +214,218 @@ class PluginRegistry(
         val idx = updated.indexOfFirst { it.id == pkg.manifest.id }
         if (idx >= 0) updated[idx] = loaded else updated.add(loaded)
         _pluginsFlow.value = updated
-        _userPluginIdsFlow.value = _userPluginIdsFlow.value + pkg.manifest.id
+        _userPluginIdsFlow.value = state.userPluginIds
+        val override = PluginConfigStore.read(File(pkgDir, PluginConfigStore.CONFIG_FILE_NAME), codec)
+        _overridesFlow.value = if (override != null) {
+            _overridesFlow.value + (pkg.manifest.id to override)
+        } else {
+            _overridesFlow.value - pkg.manifest.id
+        }
     }
 
     /**
-     * Removes a plugin: deletes user-installed plugin files, or records built-in plugin
-     * ids in a tombstone file so they stay removed until restored.
+     * Removes a plugin by deleting its directory (manifest, script, icon, and config.json).
+     * Built-in IDs remain recorded in [PluginStoreState.seededBuiltIns] so they are not re-seeded.
      */
     suspend fun removePlugin(pluginId: String): Unit = mutex.withLock {
         val context = appContext ?: return@withLock
-        File(context.filesDir, "$USER_PLUGINS_DIR/$pluginId").deleteRecursively()
-
-        if (builtInById.containsKey(pluginId)) {
-            writeRemovedBuiltIns(context, readRemovedBuiltIns(context) + pluginId)
+        val codec = jsonCodec ?: return@withLock
+        require(PluginPackageInstaller.PLUGIN_ID_REGEX.matches(pluginId)) { "非法插件 id" }
+        val state = withContext(Dispatchers.IO) {
+            removePluginFromDir(pluginsRootDir(context), stateFile(context), pluginId, codec)
         }
-
-        _userPluginIdsFlow.value = _userPluginIdsFlow.value - pluginId
+        _userPluginIdsFlow.value = state.userPluginIds
+        _overridesFlow.value = _overridesFlow.value - pluginId
         _pluginsFlow.value = _pluginsFlow.value.filterNot { it.id == pluginId }
     }
 
-    private fun extractAssetIcon(context: Context, manifest: PluginManifest): File? {
-        val assets = context.assets
-        val dirPath = "$ASSETS_ROOT/${manifest.id}"
-        val listed = runCatching { assets.list(dirPath).orEmpty().toList() }.getOrDefault(emptyList())
-        val declared = manifest.icon.trim()
-        val candidates = buildList {
-            if (PluginPackageInstaller.isSafeIconName(declared)) add(declared)
-            add("icon.png")
-            add("icon.webp")
-            add("icon.jpg")
-        }.distinct()
-        for (name in candidates) {
-            if (name !in listed) continue
-            val outDir = File(context.filesDir, BUILTIN_ICON_DIR).apply { mkdirs() }
-            val outFile = File(outDir, "${manifest.id}_$name")
-            val written = runCatching {
-                assets.open("$dirPath/$name").use { input -> outFile.writeBytes(input.readBytes()) }
-            }.isSuccess
-            if (written) return outFile.takeIf { it.exists() && it.length() > 0L }
+    suspend fun updatePluginOverride(pluginId: String, override: PluginSourceOverride?): Unit = mutex.withLock {
+        val context = appContext ?: throw IllegalStateException("PluginRegistry 尚未初始化")
+        val codec = jsonCodec ?: throw IllegalStateException("PluginRegistry 尚未初始化")
+        require(PluginPackageInstaller.PLUGIN_ID_REGEX.matches(pluginId)) { "非法插件 id" }
+        require(_pluginsFlow.value.any { it.id == pluginId }) { "未找到插件：$pluginId" }
+        val configFile = File(pluginDirectory(context, pluginId), PluginConfigStore.CONFIG_FILE_NAME)
+        withContext(Dispatchers.IO) {
+            if (override == null) {
+                configFile.delete()
+            } else {
+                PluginConfigStore.write(configFile, override, codec)
+            }
         }
-        return null
-    }
-
-    private fun readRemovedBuiltIns(context: Context): Set<String> {
-        val file = File(context.filesDir, REMOVED_BUILT_IN_FILE)
-        if (!file.exists()) return emptySet()
-        return runCatching {
-            file.readText(Charsets.UTF_8).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        }.getOrDefault(emptySet())
-    }
-
-    private fun writeRemovedBuiltIns(context: Context, ids: Set<String>) {
-        val file = File(context.filesDir, REMOVED_BUILT_IN_FILE)
-        if (ids.isEmpty()) {
-            file.delete()
+        _overridesFlow.value = if (override == null) {
+            _overridesFlow.value - pluginId
         } else {
-            file.writeText(ids.joinToString("\n"), Charsets.UTF_8)
+            _overridesFlow.value + (pluginId to override)
         }
     }
+
+    private fun pluginsRootDir(context: Context): File =
+        File(context.filesDir, USER_PLUGINS_DIR)
+
+    private fun pluginDirectory(context: Context, pluginId: String): File =
+        File(pluginsRootDir(context), pluginId)
+
+    private fun stateFile(context: Context): File =
+        File(context.filesDir, PLUGIN_STATE_FILE)
 
     companion object {
         private const val TAG = "PluginRegistry"
-        private const val ASSETS_ROOT = "plugins"
         private const val USER_PLUGINS_DIR = "installed_plugins"
-        private const val BUILTIN_ICON_DIR = "plugin_icons"
-        private const val REMOVED_BUILT_IN_FILE = "removed_builtin_plugins.txt"
+        private const val PLUGIN_STATE_FILE = "plugin_state.json"
+        private val ICON_FILE_NAMES = listOf("icon.png", "icon.webp", "icon.jpg", "icon.jpeg")
 
-        private fun loadFromAssets(context: Context, json: Json): List<LoadedPlugin> {
-            val assets = context.assets
-            val dirs = runCatching { assets.list(ASSETS_ROOT).orEmpty().sorted() }.getOrDefault(emptyList())
-            val loaded = mutableListOf<LoadedPlugin>()
-            for (dir in dirs) {
-                val manifestText = runCatching {
-                    assets.open("$ASSETS_ROOT/$dir/manifest.json").bufferedReader().use { it.readText() }
-                }.getOrNull() ?: continue
-                val scriptPath = "$ASSETS_ROOT/$dir/main.js"
-                val hasScript = runCatching {
-                    assets.open(scriptPath).use { it.available() > 0 }
-                }.getOrDefault(false)
-                if (!hasScript) continue
-                try {
-                    val manifest = json.decodeFromString(PluginManifest.serializer(), manifestText)
-                    if (manifest.id.isNotBlank()) {
-                        loaded += LoadedPlugin(
-                            manifest = manifest,
-                            iconFile = null,
-                            scriptLoader = {
-                                assets.open(scriptPath).bufferedReader().use { it.readText() }
-                            },
-                        )
+        internal fun seedBundledPlugins(
+            pluginsDir: File,
+            stateFile: File,
+            bundled: BundledPluginSource,
+            json: Json,
+        ): PluginStoreState {
+            val hadStateFile = stateFile.isFile
+            val initialState = readState(stateFile, json)
+            val bundledIds = bundled.listPluginIds()
+                .filter { PluginPackageInstaller.PLUGIN_ID_REGEX.matches(it) }
+            val bundledIdSet = bundledIds.toSet()
+
+            val nextSeeded = LinkedHashMap(initialState.seededBuiltIns)
+            val nextUserIds = LinkedHashSet(initialState.userPluginIds)
+            var changed = !hadStateFile
+
+            if (!hadStateFile) {
+                val existingDirs = pluginsDir.listFiles { f -> f.isDirectory }.orEmpty()
+                for (dir in existingDirs) {
+                    val hasPlugin = File(dir, "manifest.json").isFile && File(dir, "main.js").isFile
+                    if (hasPlugin && dir.name !in bundledIdSet) {
+                        nextUserIds += dir.name
                     }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Skipping plugin '$dir': ${t::class.simpleName}: ${t.message}")
                 }
             }
-            return loaded
+
+            for (id in bundledIds) {
+                val files = bundled.listFiles(id)
+                val manifestBytes = if ("manifest.json" in files) bundled.readBytes(id, "manifest.json") else null
+                val scriptBytes = if ("main.js" in files) bundled.readBytes(id, "main.js") else null
+                if (manifestBytes == null || manifestBytes.isEmpty() || scriptBytes == null || scriptBytes.isEmpty()) {
+                    continue
+                }
+                val iconFiles = files.filter { PluginPackageInstaller.isSafeIconName(it) }
+                    .mapNotNull { name -> bundled.readBytes(id, name)?.takeIf { it.isNotEmpty() }?.let { name to it } }
+                val fingerprint = computeFingerprint(manifestBytes, scriptBytes, iconFiles)
+
+                val pluginDir = File(pluginsDir, id)
+                val alreadySeeded = id in initialState.seededBuiltIns
+                val isUserOverride = id in nextUserIds
+                val upToDate = initialState.seededBuiltIns[id] == fingerprint
+
+                // Never resurrect a deleted built-in plugin or overwrite a user-installed override.
+                if (alreadySeeded && (!pluginDir.isDirectory || isUserOverride || upToDate)) {
+                    continue
+                }
+
+                pluginDir.mkdirs()
+                File(pluginDir, "manifest.json").writeBytes(manifestBytes)
+                File(pluginDir, "main.js").writeBytes(scriptBytes)
+                ICON_FILE_NAMES.forEach { File(pluginDir, it).delete() }
+                iconFiles.forEach { (name, bytes) ->
+                    File(pluginDir, name).writeBytes(bytes)
+                }
+                nextSeeded[id] = fingerprint
+                changed = true
+            }
+
+            val finalState = PluginStoreState(seededBuiltIns = nextSeeded, userPluginIds = nextUserIds)
+            if (changed) {
+                writeState(stateFile, finalState, json)
+            }
+            return finalState
+        }
+
+        internal fun loadPluginsFromDir(
+            pluginsDir: File,
+            json: Json,
+            warn: (String) -> Unit = {},
+        ): Pair<List<LoadedPlugin>, Map<String, PluginSourceOverride>> {
+            val loaded = mutableListOf<LoadedPlugin>()
+            val overrides = LinkedHashMap<String, PluginSourceOverride>()
+            val dirs = pluginsDir.listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
+            for (dir in dirs) {
+                val manifestFile = File(dir, "manifest.json")
+                val scriptFile = File(dir, "main.js")
+                if (!manifestFile.isFile || !scriptFile.isFile) continue
+                runCatching {
+                    val manifest = json.decodeFromString(PluginManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
+                    if (manifest.id == dir.name && manifest.id.isNotBlank()) {
+                        loaded += LoadedPlugin(
+                            manifest = manifest,
+                            iconFile = PluginPackageInstaller.resolveIconFile(dir, manifest),
+                            scriptLoader = { scriptFile.readText(Charsets.UTF_8) },
+                        )
+                        val configFile = File(dir, PluginConfigStore.CONFIG_FILE_NAME)
+                        val override = PluginConfigStore.read(configFile, json)
+                        if (override != null) {
+                            overrides[manifest.id] = override
+                        } else if (configFile.isFile) {
+                            warn("Ignoring invalid config for plugin ${manifest.id}")
+                        }
+                    }
+                }.onFailure { t ->
+                    warn("Failed to load plugin ${dir.name}: ${t.message}")
+                }
+            }
+            return loaded to overrides
+        }
+
+        internal fun markUserPluginInstalled(
+            stateFile: File,
+            pluginId: String,
+            json: Json,
+        ): PluginStoreState {
+            val current = readState(stateFile, json)
+            val updated = current.copy(userPluginIds = current.userPluginIds + pluginId)
+            writeState(stateFile, updated, json)
+            return updated
+        }
+
+        internal fun removePluginFromDir(
+            pluginsDir: File,
+            stateFile: File,
+            pluginId: String,
+            json: Json,
+        ): PluginStoreState {
+            File(pluginsDir, pluginId).deleteRecursively()
+            val current = readState(stateFile, json)
+            val updated = current.copy(userPluginIds = current.userPluginIds - pluginId)
+            writeState(stateFile, updated, json)
+            return updated
+        }
+
+        private fun readState(stateFile: File, json: Json): PluginStoreState {
+            if (!stateFile.isFile) return PluginStoreState()
+            return runCatching {
+                json.decodeFromString(PluginStoreState.serializer(), stateFile.readText(Charsets.UTF_8))
+            }.getOrDefault(PluginStoreState())
+        }
+
+        private fun writeState(stateFile: File, state: PluginStoreState, json: Json) {
+            stateFile.parentFile?.mkdirs()
+            stateFile.writeText(json.encodeToString(PluginStoreState.serializer(), state), Charsets.UTF_8)
+        }
+
+        private fun computeFingerprint(
+            manifestBytes: ByteArray,
+            scriptBytes: ByteArray,
+            iconFiles: List<Pair<String, ByteArray>>,
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            fun feed(name: String, bytes: ByteArray) {
+                digest.update(name.toByteArray(Charsets.UTF_8))
+                digest.update(0)
+                digest.update(bytes)
+                digest.update(0)
+            }
+            feed("manifest.json", manifestBytes)
+            feed("main.js", scriptBytes)
+            iconFiles.sortedBy { it.first }.forEach { (name, bytes) -> feed(name, bytes) }
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
     }
 }

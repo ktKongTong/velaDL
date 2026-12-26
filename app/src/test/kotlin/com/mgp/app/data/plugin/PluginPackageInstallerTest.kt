@@ -49,10 +49,11 @@ class PluginPackageInstallerTest {
     }
 
     @Test
-    fun parseJsonDescriptorWithManifestAndScriptFields() {
-        val jsonPackage = """{ "manifest": $manifestJson, "script": ${json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(scriptSource))} }"""
-        val pkg = PluginPackageInstaller.parse(jsonPackage.toByteArray(), json)
-        assertEquals("demo_source", pkg.manifest.id)
+    fun rejectsNonZipPackage() {
+        val jsonPackage = """{ "manifest": $manifestJson, "script": "export function search() { return []; }" }"""
+        assertThrows(IllegalArgumentException::class.java) {
+            PluginPackageInstaller.parse(jsonPackage.toByteArray(), json)
+        }
     }
 
     @Test

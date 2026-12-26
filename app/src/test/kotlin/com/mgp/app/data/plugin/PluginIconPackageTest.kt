@@ -6,7 +6,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -52,15 +51,6 @@ class PluginIconPackageTest {
         } finally {
             tmpDir.deleteRecursively()
         }
-    }
-
-    @Test
-    fun `json package with iconBase64 extracts icon`() {
-        val b64 = Base64.getEncoder().encodeToString(pngBytes)
-        val jsonText = """{"manifest":{"id":"demo_icon","name":"Demo","icon":"icon.png"},"script":"export function search(q) { return []; }","iconBase64":"$b64"}"""
-        val pkg = PluginPackageInstaller.parse(jsonText.toByteArray(), json)
-        assertEquals("icon.png", pkg.iconFileName)
-        assertTrue(pkg.iconBytes!!.contentEquals(pngBytes))
     }
 
     @Test

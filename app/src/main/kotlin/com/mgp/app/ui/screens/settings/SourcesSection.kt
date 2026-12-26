@@ -76,7 +76,6 @@ internal fun SourcesDetailScreen(
     sources: List<SearchSource>,
     manifestsById: Map<String, PluginManifest>,
     userPluginIds: Set<String>,
-    probeStates: Map<String, SourceProbeState>,
     onToggleSource: (String, Boolean) -> Unit,
     onProbeMirror: suspend (SearchSource) -> SourceProbeState,
     onSaveConfig: (sourceId: String, config: Map<String, String>) -> Unit,
@@ -125,7 +124,7 @@ internal fun SourcesDetailScreen(
                 )
             }
         },
-    ) { topContentPadding, detailBackdrop ->
+    ) { topContentPadding, _ ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = topContentPadding, bottom = 24.dp),
@@ -153,7 +152,7 @@ internal fun SourcesDetailScreen(
                             valueColor = primaryValueColor,
                             showChevron = false,
                             leading = {
-                                com.mgp.app.ui.components.PluginSourceIcon(
+                                PluginSourceIcon(
                                     plugin = loadedPlugin,
                                     modifier = Modifier.size(28.dp),
                                 )
@@ -204,7 +203,13 @@ internal fun SourcesDetailScreen(
         AddPluginDialog(
             onPickLocalFile = {
                 showAddDialog = false
-                filePicker.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "*/*"))
+                filePicker.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
+                    ),
+                )
             },
             onInstallUrl = { url, onDone ->
                 scope.launch {
@@ -280,7 +285,7 @@ private fun AddPluginDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "支持 .zip / .mgnplugin（含 manifest.json 与 main.js）或 .json 插件描述文件。",
+                    text = "支持 .zip 插件包（含 manifest.json、main.js 与可选图标）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -296,7 +301,7 @@ private fun AddPluginDialog(
                     value = url,
                     onValueChange = { url = it; errorText = null },
                     label = { Text("或通过下载链接安装") },
-                    placeholder = { Text("https://…/plugin.mgnplugin") },
+                    placeholder = { Text("https://…/plugin.zip") },
                     singleLine = true,
                     isError = errorText != null,
                     supportingText = errorText?.let { { Text(it) } },
@@ -406,7 +411,6 @@ private fun SourceConfigFormSheet(
                                     message = "测速失败：${result.message}",
                                     autoDismissMs = 4_000L,
                                 )
-                                SourceProbeState.Probing -> Unit
                             }
                         }
                     }

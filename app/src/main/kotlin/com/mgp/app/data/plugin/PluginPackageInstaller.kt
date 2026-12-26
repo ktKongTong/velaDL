@@ -20,44 +20,16 @@ data class ParsedPluginPackage(
 
 object PluginPackageInstaller {
     const val MAX_PACKAGE_BYTES = 4 * 1024 * 1024
+    internal val PLUGIN_ID_REGEX = Regex("""^[a-zA-Z0-9_\-]{1,64}$""")
 
     fun parse(bytes: ByteArray, json: Json): ParsedPluginPackage {
         require(bytes.isNotEmpty()) { "插件包为空" }
         require(bytes.size <= MAX_PACKAGE_BYTES) { "插件包超过 4MB 大小限制" }
 
-        // 1. ZIP (.zip / .mgnplugin)
-        if (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
-            return parseZip(bytes, json)
+        require(bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
+            "仅支持 .zip 插件包"
         }
-
-        // 2. JSON package: either { "manifest": {...}, "script": "..." } or manifest with "script" field
-        val text = bytes.toString(Charsets.UTF_8)
-        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-            ?: throw IllegalArgumentException("无法识别的插件包格式（支持 .zip/.mgnplugin 或 .json 插件描述文件）")
-
-        fun decodeIcon(rootObj: JsonObject): Pair<String, ByteArray>? {
-            val b64 = rootObj["iconBase64"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            if (b64 != null) {
-                val bytes = runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
-                if (bytes != null && bytes.isNotEmpty() && bytes.size <= MAX_ICON_BYTES) {
-                    return "icon.png" to bytes
-                }
-            }
-            return null
-        }
-        if (root["manifest"] is JsonObject) {
-            val manifestObj = root["manifest"]!!.jsonObject
-            val script = root["script"]?.jsonPrimitive?.contentOrNull
-                ?: throw IllegalArgumentException("插件包缺少 script 字段")
-            val icon = decodeIcon(root)
-            return buildPackage(manifestObj, script, json, icon?.first, icon?.second)
-        }
-        val script = root["script"]?.jsonPrimitive?.contentOrNull
-        if (script != null && root["id"] != null) {
-            val icon = decodeIcon(root)
-            return buildPackage(root, script, json, icon?.first, icon?.second)
-        }
-        throw IllegalArgumentException("JSON 插件包需包含 manifest 与 script 字段")
+        return parseZip(bytes, json)
     }
 
     private fun parseZip(bytes: ByteArray, json: Json): ParsedPluginPackage {
@@ -133,7 +105,7 @@ object PluginPackageInstaller {
         require(script.isNotBlank()) { "脚本内容为空" }
         val cleanMap = manifestObj.toMutableMap().apply { remove("script") }
         val manifest = json.decodeFromJsonElement(PluginManifest.serializer(), JsonObject(cleanMap))
-        require(manifest.id.matches(Regex("""^[a-zA-Z0-9_\-]{1,64}$"""))) {
+        require(manifest.id.matches(PLUGIN_ID_REGEX)) {
             "插件 id 只能包含字母、数字、下划线或连字符（最长 64 位）"
         }
         require(manifest.name.isNotBlank()) { "插件 name 不能为空" }
@@ -156,6 +128,8 @@ object PluginPackageInstaller {
         if (bytes != null && name != null && isSafeIconName(name) && bytes.isNotEmpty()) {
             File(pkgDir, "icon.png").delete()
             File(pkgDir, "icon.webp").delete()
+            File(pkgDir, "icon.jpg").delete()
+            File(pkgDir, "icon.jpeg").delete()
             File(pkgDir, name).writeBytes(bytes)
         }
     }

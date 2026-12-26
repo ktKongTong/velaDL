@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 
 private val Context.mgpDataStore: DataStore<Preferences> by preferencesDataStore(name = "mgp_settings")
 
@@ -48,7 +47,6 @@ class SettingsDataStore(
         val ipv6Mode = stringPreferencesKey("ipv6_mode")
         val preferredPlayer = stringPreferencesKey("preferred_player")
         val searchHistoryJson = stringPreferencesKey("search_history_json")
-        val pluginSourceOverridesJson = stringPreferencesKey("plugin_source_overrides_json")
         val dhtEnabled = booleanPreferencesKey("dht_enabled")
         val dhtBootstrapNodes = stringPreferencesKey("dht_bootstrap_nodes")
         val trackerListUrl = stringPreferencesKey("tracker_list_url")
@@ -73,14 +71,12 @@ class SettingsDataStore(
     val settingsFlow: Flow<AppSettings> = combine(
         context.mgpDataStore.data,
         pluginRegistry.pluginsFlow,
-    ) { prefs, _ ->
+        pluginRegistry.overridesFlow,
+    ) { prefs, _, overrides ->
         val history = prefs[Keys.searchHistoryJson]?.let { raw ->
             runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
         }.orEmpty()
 
-        val overrides = prefs[Keys.pluginSourceOverridesJson]?.let { raw ->
-            decodeOverridesLeniently(json, raw)
-        }.orEmpty()
         val sources = pluginRegistry.resolveSources(overrides)
 
         val syncedTrackers = prefs[Keys.syncedTrackersJson]?.let { raw ->
@@ -265,23 +261,7 @@ class SettingsDataStore(
     }
 
     suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) {
-        context.mgpDataStore.edit { prefs ->
-            val current = prefs[Keys.pluginSourceOverridesJson]?.let { raw ->
-                decodeOverridesLeniently(json, raw)
-            }.orEmpty().toMutableMap()
-            if (override == null) {
-                current.remove(pluginId)
-            } else {
-                current[pluginId] = override
-            }
-            prefs[Keys.pluginSourceOverridesJson] = json.encodeToString(current)
-        }
-    }
-
-    suspend fun clearPluginSourceOverrides() {
-        context.mgpDataStore.edit { prefs ->
-            prefs.remove(Keys.pluginSourceOverridesJson)
-        }
+        pluginRegistry.updatePluginOverride(pluginId, override)
     }
 
     suspend fun setScraperProviderConfig(
@@ -377,24 +357,6 @@ class SettingsDataStore(
         const val DEFAULT_MAX_CONNECTIONS = 300
         const val DEFAULT_UPLOAD_LIMIT_KBPS = 1024
         const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
-
-        /**
-         * Decodes per-plugin user overrides one entry at a time so removing or renaming
-         * a plugin never affects other saved overrides.
-         */
-        internal fun decodeOverridesLeniently(json: Json, raw: String): Map<String, PluginSourceOverride> {
-            val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
-                ?: return emptyMap()
-            val decoded = LinkedHashMap<String, PluginSourceOverride>()
-            obj.forEach { (pluginId, element) ->
-                runCatching {
-                    json.decodeFromJsonElement(PluginSourceOverride.serializer(), element)
-                }.getOrNull()?.let { override ->
-                    decoded[pluginId] = override
-                }
-            }
-            return decoded
-        }
     }
 }
 
