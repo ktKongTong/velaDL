@@ -24,29 +24,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.koft.veladl.ui.theme.LiquidGlassIntensity
 import dev.koft.veladl.ui.theme.VelaDarkMode
+import dev.koft.veladl.ui.theme.VelaPresetBackground
 import dev.koft.veladl.ui.theme.VelaThemePreset
 
 @Composable
 internal fun AppearanceSectionCard(
     selectedDarkMode: VelaDarkMode,
     selectedPreset: VelaThemePreset,
+    selectedThemePresetBackgroundId: String?,
     selectedLiquidIntensity: LiquidGlassIntensity,
     hasCustomBackground: Boolean,
     followDesktopBackground: Boolean,
+    selectedPresetBackgroundId: String?,
     onEditDarkMode: (Rect) -> Unit,
-    onEditThemePreset: (Rect) -> Unit,
     onEditLiquidIntensity: (Rect) -> Unit,
+    onEditThemePreset: () -> Unit,
     onEditBackground: () -> Unit,
 ) {
-    val swatchColor = if (selectedPreset == VelaThemePreset.DYNAMIC || selectedPreset == VelaThemePreset.BACKGROUND) {
-        // Match the actual applied theme primary (same for dynamic, preset and background-follow themes).
-        MaterialTheme.colorScheme.primary
+    val swatchColor = MaterialTheme.colorScheme.primary
+    val presetBg = VelaPresetBackground.fromId(selectedPresetBackgroundId)
+    val themePresetBg = if (selectedPreset == VelaThemePreset.CUSTOM) {
+        VelaPresetBackground.fromId(selectedThemePresetBackgroundId)
     } else {
-        selectedPreset.swatchColor
+        null
     }
 
     var darkModeAnchor by remember { mutableStateOf(Rect.Zero) }
-    var themeAnchor by remember { mutableStateOf(Rect.Zero) }
     var liquidAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
@@ -55,25 +58,6 @@ internal fun AppearanceSectionCard(
             value = selectedDarkMode.label,
             modifier = Modifier.onGloballyPositioned { darkModeAnchor = it.boundsInRoot() },
             onClick = { onEditDarkMode(darkModeAnchor) },
-        )
-
-        SettingsDivider(insetStartDp = 52)
-
-        SettingsValueRow(
-            title = "主题配色",
-            icon = Icons.Rounded.Palette,
-            value = selectedPreset.label,
-            modifier = Modifier.onGloballyPositioned { themeAnchor = it.boundsInRoot() },
-            onClick = { onEditThemePreset(themeAnchor) },
-            leadingTrailingContent = {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(swatchColor)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                )
-            },
         )
 
         SettingsDivider(insetStartDp = 52)
@@ -89,11 +73,30 @@ internal fun AppearanceSectionCard(
         SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
-            title = "自定义背景",
+            title = "主题配色",
+            icon = Icons.Rounded.Palette,
+            value = themePresetBg?.label ?: selectedPreset.label,
+            onClick = onEditThemePreset,
+            leadingTrailingContent = {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(swatchColor)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                )
+            },
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "背景",
             icon = Icons.Rounded.Wallpaper,
             value = when {
                 followDesktopBackground -> "跟随桌面"
-                hasCustomBackground -> "已设置"
+                presetBg != null -> presetBg.label
+                hasCustomBackground -> "自定义"
                 else -> "默认"
             },
             onClick = onEditBackground,

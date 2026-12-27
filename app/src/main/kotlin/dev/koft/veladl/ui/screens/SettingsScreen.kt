@@ -51,6 +51,7 @@ import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.ui.screens.settings.AppearanceSectionCard
 import dev.koft.veladl.ui.screens.settings.OtherSectionCard
 import dev.koft.veladl.ui.screens.settings.CustomBackgroundDialog
+import dev.koft.veladl.ui.screens.settings.ThemeColorSheet
 import dev.koft.veladl.ui.screens.settings.DhtBootstrapSheet
 import dev.koft.veladl.ui.screens.settings.DownloadSectionCard
 import dev.koft.veladl.ui.screens.settings.GeneralSectionCard
@@ -149,6 +150,7 @@ fun SettingsScreen(
     var showSearchProxySheet by remember { mutableStateOf(false) }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
+    var showThemeColorSheet by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -293,12 +295,16 @@ fun SettingsScreen(
             item { SettingsSectionHeader(title = "外观") }
             item {
                 val selectedLiquidIntensity by ThemePresetStore.liquidIntensity.collectAsStateWithLifecycle()
+                val selectedPresetBgId by ThemePresetStore.selectedPresetBackgroundId.collectAsStateWithLifecycle()
+                val selectedThemePresetBgId by ThemePresetStore.selectedThemePresetBackgroundId.collectAsStateWithLifecycle()
                 AppearanceSectionCard(
                     selectedDarkMode = selectedDarkMode,
                     selectedPreset = selectedThemePreset,
+                    selectedThemePresetBackgroundId = selectedThemePresetBgId,
                     selectedLiquidIntensity = selectedLiquidIntensity,
                     hasCustomBackground = hasCustomBg,
                     followDesktopBackground = followDesktopBg,
+                    selectedPresetBackgroundId = selectedPresetBgId,
                     onEditDarkMode = { anchor ->
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
@@ -308,42 +314,6 @@ fun SettingsScreen(
                                     label = mode.label,
                                     selected = selectedDarkMode == mode,
                                     onClick = { ThemePresetStore.selectDarkMode(context, mode) },
-                                )
-                            },
-                        )
-                    },
-                    onEditThemePreset = { anchor ->
-                        val seed = ThemePresetStore.backgroundSeedColor.value
-                        liquidMenu?.show(
-                            anchorBoundsInRoot = anchor,
-                            alignEnd = true,
-                            items = VelaThemePreset.entries.map { preset ->
-                                val isBgPreset = preset == VelaThemePreset.BACKGROUND
-                                val enabled = !isBgPreset || hasCustomBg
-                                val swatchColor = if (preset == VelaThemePreset.DYNAMIC || preset == VelaThemePreset.BACKGROUND) {
-                                    resolvePresetPrimaryForSwatch(
-                                        context, preset, dynamicColorEnabledSetting, isDarkThemeForSwatch, seed,
-                                    )
-                                } else {
-                                    preset.swatchColor
-                                }
-                                LiquidMenuItem(
-                                    label = preset.label,
-                                    subtitle = if (isBgPreset && !hasCustomBg) "需先设置自定义背景" else null,
-                                    enabled = enabled,
-                                    selected = selectedThemePreset == preset,
-                                    leadingContent = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                                        )
-                                    },
-                                    onClick = {
-                                        ThemePresetStore.select(context, preset)
-                                    },
                                 )
                             },
                         )
@@ -363,6 +333,7 @@ fun SettingsScreen(
                             },
                         )
                     },
+                    onEditThemePreset = { showThemeColorSheet = true },
                     onEditBackground = { showCustomBgDialog = true },
                 )
             }
@@ -485,15 +456,46 @@ fun SettingsScreen(
             onDismiss = { showSearchProxySheet = false },
         )
     }
+    if (showThemeColorSheet) {
+        val selectedThemePresetBgId by ThemePresetStore.selectedThemePresetBackgroundId.collectAsStateWithLifecycle()
+        val customSeedColor by ThemePresetStore.customThemeSeedColor.collectAsStateWithLifecycle()
+        ThemeColorSheet(
+            selectedPreset = selectedThemePreset,
+            selectedPresetBgId = selectedThemePresetBgId,
+            customSeedColor = customSeedColor,
+            dynamicColorEnabled = dynamicColorEnabledSetting,
+            darkTheme = isDarkThemeForSwatch,
+            hasBackground = hasCustomBg,
+            bgDim = customBgDim,
+            onSelectPresetTheme = { preset ->
+                screenScope.launch { ThemePresetStore.selectPresetThemeColor(context, preset) }
+            },
+            onSelectClassicPreset = { preset ->
+                ThemePresetStore.select(context, preset)
+            },
+            onSelectCustomSeed = { seed ->
+                ThemePresetStore.selectCustomSeedColor(context, seed)
+            },
+            onSelectFollowBackground = {
+                ThemePresetStore.select(context, VelaThemePreset.BACKGROUND)
+            },
+            onDismiss = { showThemeColorSheet = false },
+        )
+    }
     if (showCustomBgDialog) {
+        val selectedPresetBgId by ThemePresetStore.selectedPresetBackgroundId.collectAsStateWithLifecycle()
         CustomBackgroundDialog(
             hasBackground = hasCustomBg,
             followDesktop = followDesktopBg,
+            selectedPresetId = selectedPresetBgId,
             dim = customBgDim,
             onPickImage = {
                 backgroundPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                 )
+            },
+            onSelectPreset = { preset ->
+                screenScope.launch { ThemePresetStore.applyPresetBackground(context, preset) }
             },
             onFollowDesktopChange = { follow ->
                 ThemePresetStore.setFollowDesktopBackground(context, follow)

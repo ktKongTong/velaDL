@@ -26,6 +26,18 @@ class BackgroundSeedColorTest {
     }
 
     @Test
+    fun `pickSeedColorFromPixels ignores transparent cutout pixels`() {
+        val transparentBlack = 0x00000000
+        val orange = solidArgb(210, 110, 75)
+        // 80% transparent black + 20% warm terracotta orange (like transparent cutout presets)
+        val pixels = IntArray(1000) { if (it < 200) orange else transparentBlack }
+        val seed = pickSeedColorFromPixels(pixels)!!
+        val hct = com.materialkolor.hct.Hct.fromInt(seed.toArgb())
+        assertTrue("Expected orange chroma > 25, got ${hct.chroma}", hct.chroma > 25.0)
+        assertTrue("Expected warm hue near 10..65, got ${hct.hue}", hct.hue in 10.0..65.0)
+    }
+
+    @Test
     fun `seedColorScheme produces distinct readable light and dark schemes`() {
         val seed = Color(40, 110, 190)
         val light = seedColorScheme(seed, dark = false)
@@ -35,5 +47,4 @@ class BackgroundSeedColorTest {
         assertTrue(light.surface.luminance() > 0.8f)
         assertTrue(dark.surface.luminance() < 0.2f)
     }
-
 }
