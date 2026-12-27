@@ -1,0 +1,90 @@
+{
+  "id": "mikan_rss",
+  "name": "蜜柑计划",
+  "version": "1.0.0",
+  "description": "蜜柑计划番剧 RSS 搜索源（支持默认标题解析与 Bangumi 刮削）",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "RSS 地址",
+      "type": "url",
+      "required": true,
+      "default": "https://mikanani.me",
+      "placeholder": "https://mikanani.me",
+      "presets": [
+        { "label": "Mikanani.me", "value": "https://mikanani.me" },
+        { "label": "Mikanime.tv", "value": "https://mikanime.tv" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": false,
+    "detail": false,
+    "localFilter": true,
+    "remoteFilter": false,
+    "supportsSeeders": false,
+    "supportsSize": true
+  },
+  "allowedHosts": [
+    "mikanani.me",
+    "mikanime.tv"
+  ],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "published_desc", "label": "最新", "metric": "published_desc" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "filters": [
+    {
+      "id": "quality",
+      "label": "画质",
+      "type": "segmented_single",
+      "scope": "local",
+      "field": "resolution",
+      "options": [
+        { "value": "720p", "label": "720p", "matchValues": ["720p"] },
+        { "value": "1080p", "label": "1080p", "matchValues": ["1080p"] },
+        { "value": "2160p", "label": "2160p", "matchValues": ["2160p", "4k", "uhd"] },
+        { "value": "4K", "label": "4K", "matchValues": ["2160p", "4k", "uhd"] },
+        { "value": "8K", "label": "8K", "matchValues": ["8k", "4320p"] }
+      ]
+    },
+    {
+      "id": "languages",
+      "label": "字幕语言",
+      "type": "segmented_multi",
+      "scope": "local",
+      "field": "languages",
+      "matchMode": "all",
+      "options": [
+        { "value": "CHS", "label": "简" },
+        { "value": "CHT", "label": "繁" },
+        { "value": "JPN", "label": "日" },
+        { "value": "ENG", "label": "英" }
+      ]
+    },
+    {
+      "id": "releaseGroup",
+      "label": "字幕组",
+      "type": "drill_in_single",
+      "scope": "local",
+      "field": "releaseGroup",
+      "dynamicOptions": true,
+      "allLabel": "全部字幕组"
+    },
+    {
+      "id": "batchOnly",
+      "label": "仅合集",
+      "type": "switch",
+      "scope": "local",
+      "field": "isBatch"
+    }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "mikan",
+    "preferInline": false
+  }
+}

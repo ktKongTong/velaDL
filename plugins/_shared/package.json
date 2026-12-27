@@ -1,0 +1,27 @@
+{
+  "name": "@vela/plugin-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./adult-code": "./adult-code.ts",
+    "./format": "./format.ts",
+    "./http": "./http.ts",
+    "./item": "./item.ts",
+    "./lang": "./lang.ts",
+    "./magnet": "./magnet.ts",
+    "./release-title": "./release-title.ts",
+    "./rss": "./rss.ts",
+    "./size": "./size.ts",
+    "./types": "./types.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
+  }
+}

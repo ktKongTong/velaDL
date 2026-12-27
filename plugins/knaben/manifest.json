@@ -1,0 +1,40 @@
+{
+  "id": "knaben",
+  "name": "Knaben 聚合",
+  "version": "1.0.0",
+  "description": "Knaben JSON 聚合搜索接口",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "API 地址",
+      "type": "url",
+      "required": true,
+      "default": "https://api.knaben.org",
+      "placeholder": "https://api.knaben.org",
+      "presets": [
+        { "label": "api.knaben.org", "value": "https://api.knaben.org" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": false,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": ["api.knaben.org"],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "video",
+    "preferInline": false
+  }
+}

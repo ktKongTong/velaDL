@@ -1,0 +1,12 @@
+packages:
+  - "plugins/*"
+publicHoistPattern:
+  - bytes
+  - dayjs
+  - magnet-uri
+  - txml
+allowBuilds:
+  tsdown: true
+permissions:
+  tsdown:
+    skills: true

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">velaDL</string>
+    <string name="tab_search">搜索</string>
+    <string name="tab_tasks">任务</string>
+    <string name="tab_settings">设置</string>
+    <string name="torrent_service_channel_name">下载与流媒体服务</string>
+    <string name="torrent_service_channel_desc">显示磁力下载进度与本地流媒体播放状态</string>
+</resources>

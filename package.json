@@ -1,0 +1,12 @@
+{
+  "name": "vela-plugins-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "typecheck:plugins": "pnpm -r run typecheck",
+    "build:plugins": "pnpm -r run build",
+    "test:plugins": "pnpm run build:plugins && pnpm -r run test",
+    "check:plugins": "pnpm run typecheck:plugins && pnpm run test:plugins"
+  }
+}

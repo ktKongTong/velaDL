@@ -1,0 +1,40 @@
+{
+  "id": "torrentscsv",
+  "name": "TorrentsCSV",
+  "version": "1.0.0",
+  "description": "TorrentsCSV 开放游标分页搜索接口",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "API 地址",
+      "type": "url",
+      "required": true,
+      "default": "https://torrents-csv.com",
+      "placeholder": "https://torrents-csv.com",
+      "presets": [
+        { "label": "torrents-csv.com", "value": "https://torrents-csv.com" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": false,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": ["torrents-csv.com"],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "video",
+    "preferInline": false
+  }
+}

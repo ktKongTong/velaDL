@@ -1,0 +1,40 @@
+{
+  "id": "torznab_rss",
+  "name": "Torznab",
+  "version": "1.0.0",
+  "description": "兼容 Jackett / Prowlarr 的通用 Torznab RSS 接口",
+  "icon": "icon.png",
+  "defaultEnabled": false,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "Torznab 接口地址",
+      "type": "url",
+      "required": true,
+      "default": "",
+      "placeholder": "https://jackett.example/api/v2.0/indexers/all/results/torznab/api"
+    },
+    {
+      "key": "apiKey",
+      "label": "API Key（可选）",
+      "type": "secret",
+      "required": false,
+      "default": "",
+      "placeholder": "填入索引器 API Key"
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": false,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "mediaEnrich": { "enabled": false }
+}

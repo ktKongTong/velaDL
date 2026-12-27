@@ -1,0 +1,75 @@
+{
+  "id": "yts",
+  "name": "YTS",
+  "version": "2.0.0",
+  "description": "YTS 电影官方 API（按影片聚合、海报卡片、多画质详情与磁力选择）",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "API 节点地址",
+      "type": "url",
+      "required": true,
+      "default": "https://yts.pw",
+      "placeholder": "https://yts.pw",
+      "presets": [
+        { "label": "YTS.PW", "value": "https://yts.pw" },
+        { "label": "movies-api.accel.li", "value": "https://movies-api.accel.li" },
+        { "label": "YTS.GG", "value": "https://yts.gg" },
+        { "label": "YTS.LT", "value": "https://yts.lt" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": true,
+    "localFilter": true,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": [
+    "yts.pw",
+    "yts.gg",
+    "yts.lt",
+    "movies-api.accel.li"
+  ],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "published_desc", "label": "年份", "metric": "published_desc" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "filters": [
+    {
+      "id": "quality",
+      "label": "画质",
+      "type": "segmented_multi",
+      "scope": "local",
+      "field": "qualities",
+      "matchMode": "any",
+      "options": [
+        { "value": "720p", "label": "720p" },
+        { "value": "1080p", "label": "1080p" },
+        { "value": "2160p", "label": "2160p" },
+        { "value": "3D", "label": "3D" }
+      ]
+    },
+    {
+      "id": "releaseType",
+      "label": "片源",
+      "type": "segmented_single",
+      "scope": "local",
+      "field": "releaseType",
+      "options": [
+        { "value": "bluray", "label": "BluRay" },
+        { "value": "web", "label": "WEB" }
+      ]
+    }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "preferInline": true
+  }
+}
