@@ -1,13 +1,13 @@
-import { parseRssDate } from "@mgp/plugin-shared/format";
-import { extractInfoHash, buildMagnetUri } from "@mgp/plugin-shared/magnet";
-import { parseHumanSize } from "@mgp/plugin-shared/size";
+import { parseRssDate } from "@vela/plugin-shared/format";
+import { extractInfoHash, buildMagnetUri } from "@vela/plugin-shared/magnet";
+import { parseHumanSize } from "@vela/plugin-shared/size";
 import type {
   PluginGalleryItem,
   PluginMetaItem,
   PluginResourceItem,
   PluginSearchItem,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 
 interface JavBusMovieRaw {
   id?: string | number;
@@ -69,7 +69,7 @@ export interface JavBusPayload {
 
 export const REQUEST_HEADERS: Record<string, string> = {
   Accept: "application/json",
-  "User-Agent": "mgp/1.0 (Android)",
+  "User-Agent": "velaDL/1.0 (Android)",
 };
 
 export function normalizeBaseUrl(raw: string | undefined | null): string {

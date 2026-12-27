@@ -1,4 +1,4 @@
-// TypeScript port of app/src/main/kotlin/com/mgp/app/domain/media/AdultReleaseCodeExtractor.kt.
+// TypeScript port of app/src/main/kotlin/dev/koft/veladl/domain/media/AdultReleaseCodeExtractor.kt.
 // Keep both implementations in sync; plugins/_shared/test/shared.test.mjs mirrors
 // the Kotlin extractAdultCode fixtures to detect drift.
 

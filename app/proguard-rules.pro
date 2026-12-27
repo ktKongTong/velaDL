@@ -16,11 +16,11 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.mgp.app.**$$serializer { *; }
--keepclassmembers class com.mgp.app.** {
+-keep,includedescriptorclasses class dev.koft.veladl.**$$serializer { *; }
+-keepclassmembers class dev.koft.veladl.** {
     *** Companion;
 }
--keepclasseswithmembers class com.mgp.app.** {
+-keepclasseswithmembers class dev.koft.veladl.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 

@@ -2,7 +2,7 @@
 /// <reference path="./vendor.d.ts" />
 
 // Shared TypeScript contract mirroring Kotlin plugin models in
-// app/src/main/kotlin/com/mgp/app/domain/plugin/PluginModels.kt
+// app/src/main/kotlin/dev/koft/veladl/domain/plugin/PluginModels.kt
 // and QuickJsPluginRuntime.kt.
 
 type PluginMetaTone = "default" | "primary" | "muted";

@@ -1,6 +1,6 @@
-import { fetchText, resolveEndpointUrl } from "@mgp/plugin-shared/http";
-import { findRssItems } from "@mgp/plugin-shared/rss";
-import type { PluginSearchPage, PluginSearchRequest } from "@mgp/plugin-shared/types";
+import { fetchText, resolveEndpointUrl } from "@vela/plugin-shared/http";
+import { findRssItems } from "@vela/plugin-shared/rss";
+import type { PluginSearchPage, PluginSearchRequest } from "@vela/plugin-shared/types";
 import { parseAcgRipItem } from "./parser.ts";
 import { buildAcgRipItem } from "./item.ts";
 

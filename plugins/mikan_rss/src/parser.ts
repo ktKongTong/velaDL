@@ -1,7 +1,7 @@
-import { parseRssDate } from "@mgp/plugin-shared/format";
-import { extractInfoHash, buildMagnetUri } from "@mgp/plugin-shared/magnet";
-import { nodeText, extract40HexHash } from "@mgp/plugin-shared/rss";
-import type { RssEntry, RssNode } from "@mgp/plugin-shared/types";
+import { parseRssDate } from "@vela/plugin-shared/format";
+import { extractInfoHash, buildMagnetUri } from "@vela/plugin-shared/magnet";
+import { nodeText, extract40HexHash } from "@vela/plugin-shared/rss";
+import type { RssEntry, RssNode } from "@vela/plugin-shared/types";
 
 export function parseMikanItem(itemNode: RssNode, sourceId: string): RssEntry | null {
   const kids = Array.isArray(itemNode.children) ? itemNode.children : [];

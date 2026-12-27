@@ -1,6 +1,6 @@
-import { fetchText, resolveEndpointUrl } from "@mgp/plugin-shared/http";
-import { extractInfoHash } from "@mgp/plugin-shared/magnet";
-import type { PluginSearchItem, PluginSearchPage, PluginSearchRequest } from "@mgp/plugin-shared/types";
+import { fetchText, resolveEndpointUrl } from "@vela/plugin-shared/http";
+import { extractInfoHash } from "@vela/plugin-shared/magnet";
+import type { PluginSearchItem, PluginSearchPage, PluginSearchRequest } from "@vela/plugin-shared/types";
 import { buildKnabenItem, type KnabenHitRaw } from "./item.ts";
 
 const PAGE_SIZE = 35;

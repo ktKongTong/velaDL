@@ -1,4 +1,4 @@
-import { fetchText } from "@mgp/plugin-shared/http";
+import { fetchText } from "@vela/plugin-shared/http";
 import type {
   PluginDetailModel,
   PluginDetailRequest,
@@ -7,7 +7,7 @@ import type {
   PluginSearchItem,
   PluginSearchPage,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 import {
   REQUEST_HEADERS,
   normalizeBaseUrl,

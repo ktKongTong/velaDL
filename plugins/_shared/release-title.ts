@@ -1,4 +1,4 @@
-// TypeScript port of app/src/main/kotlin/com/mgp/app/domain/media/ReleaseTitleParser.kt.
+// TypeScript port of app/src/main/kotlin/dev/koft/veladl/domain/media/ReleaseTitleParser.kt.
 // Keep both implementations in sync; plugins/_shared/test/shared.test.mjs mirrors
 // the Kotlin ReleaseTitleParserTest fixtures to detect drift.
 

@@ -24,5 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "mgp"
+rootProject.name = "velaDL"
 include(":app")

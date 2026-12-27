@@ -35,7 +35,7 @@
     </queries>
 
     <application
-        android:name=".MgpApplication"
+        android:name=".VelaApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -43,7 +43,7 @@
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Mgp">
+        android:theme="@style/Theme.Vela">
 
 <activity
             android:name=".MainActivity"
@@ -103,7 +103,7 @@
                 <data android:pathPattern=".*\\.TORRENT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <!-- Share magnet text or .torrent file into mgp -->
+            <!-- Share magnet text or .torrent file into velaDL -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -1,12 +1,12 @@
 {
-  "name": "mgp-plugins-workspace",
+  "name": "vela-plugins-workspace",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.30.1",
   "scripts": {
     "typecheck:plugins": "pnpm -r run typecheck",
     "build:plugins": "pnpm -r run build",
-    "check:plugins": "pnpm run typecheck:plugins && pnpm run build:plugins",
-    "test:plugins": "pnpm run build:plugins && node --experimental-vm-modules --test scripts/test-plugins.mjs && pnpm --filter @mgp/plugin-shared run test"
+    "test:plugins": "pnpm run build:plugins && pnpm -r run test",
+    "check:plugins": "pnpm run typecheck:plugins && pnpm run test:plugins"
   }
 }

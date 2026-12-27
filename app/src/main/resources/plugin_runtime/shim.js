@@ -1,10 +1,10 @@
 // Runtime shim loaded into every plugin QuickJS context before plugin code.
 // It provides web-standard APIs (fetch, console, TextEncoder, ...) backed by
-// the private `__mgp` native bridge.
+// the private `__vela` native bridge.
 (function () {
-  var native = globalThis.__mgp;
+  var native = globalThis.__vela;
   if (!native) {
-    throw new Error("mgp runtime bridge is not installed");
+    throw new Error("velaDL runtime bridge is not installed");
   }
 
   function arrayIterator(items) {

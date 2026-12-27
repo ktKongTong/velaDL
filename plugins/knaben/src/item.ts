@@ -1,13 +1,13 @@
-import { seedersFooterItem, subtitleText } from "@mgp/plugin-shared/item";
-import { buildMagnetUri } from "@mgp/plugin-shared/magnet";
-import { parseReleaseTitle } from "@mgp/plugin-shared/release-title";
-import { formatBytes } from "@mgp/plugin-shared/size";
+import { seedersFooterItem, subtitleText } from "@vela/plugin-shared/item";
+import { buildMagnetUri } from "@vela/plugin-shared/magnet";
+import { parseReleaseTitle } from "@vela/plugin-shared/release-title";
+import { formatBytes } from "@vela/plugin-shared/size";
 import type {
   CategoryClassification,
   PluginMetaItem,
   PluginSearchItem,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 
 export interface KnabenHitRaw {
   title?: string;

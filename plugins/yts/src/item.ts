@@ -1,4 +1,4 @@
-import { buildMagnetUri } from "@mgp/plugin-shared/magnet";
+import { buildMagnetUri } from "@vela/plugin-shared/magnet";
 import type {
   PluginDetailModel,
   PluginDetailRequest,
@@ -7,7 +7,7 @@ import type {
   PluginResourceItem,
   PluginSearchItem,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 
 export const PAGE_SIZE = 20;
 

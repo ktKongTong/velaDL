@@ -1,14 +1,14 @@
-import { extractAdultCode } from "@mgp/plugin-shared/adult-code";
-import { seedersFooterItem, subtitleText } from "@mgp/plugin-shared/item";
-import { parseReleaseTitle } from "@mgp/plugin-shared/release-title";
-import { formatBytes } from "@mgp/plugin-shared/size";
+import { extractAdultCode } from "@vela/plugin-shared/adult-code";
+import { seedersFooterItem, subtitleText } from "@vela/plugin-shared/item";
+import { parseReleaseTitle } from "@vela/plugin-shared/release-title";
+import { formatBytes } from "@vela/plugin-shared/size";
 import type {
   CategoryClassification,
   ParsedReleaseTitle,
   PluginMetaItem,
   PluginSearchItem,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 
 export interface TorrentsCsvRowRaw {
   infohash?: string;

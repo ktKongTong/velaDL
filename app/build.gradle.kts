@@ -1,5 +1,5 @@
-import mgp.build.CollectBuiltinPluginsTask
-import mgp.build.registerMgpPluginTasks
+import vela.build.CollectBuiltinPluginsTask
+import vela.build.registerVelaPluginTasks
 import org.gradle.api.tasks.testing.Test
 
 plugins {
@@ -10,7 +10,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mgp.app"
+    namespace = "dev.koft.veladl"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -18,14 +18,14 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.mgp.app"
+        applicationId = "dev.koft.veladl"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
 
-        val githubUpdateRepo = providers.gradleProperty("mgp.githubRepo")
-            .orElse("owner/mgp")
+        val githubUpdateRepo = providers.gradleProperty("vela.githubRepo")
+            .orElse("owner/veladl")
             .get()
         buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
 
@@ -120,7 +120,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
-val buildBuiltinPlugins = registerMgpPluginTasks()
+val buildBuiltinPlugins = registerVelaPluginTasks()
 
 androidComponents {
     onVariants { variant ->

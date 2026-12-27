@@ -1,8 +1,8 @@
-import { formatRelativeDate } from "@mgp/plugin-shared/format";
-import { buildEnqueueAction, seedersFooterItem } from "@mgp/plugin-shared/item";
-import { parseReleaseTitle } from "@mgp/plugin-shared/release-title";
-import { formatBytes } from "@mgp/plugin-shared/size";
-import type { PluginMetaItem, PluginSearchItem, RssEntry } from "@mgp/plugin-shared/types";
+import { formatRelativeDate } from "@vela/plugin-shared/format";
+import { buildEnqueueAction, seedersFooterItem } from "@vela/plugin-shared/item";
+import { parseReleaseTitle } from "@vela/plugin-shared/release-title";
+import { formatBytes } from "@vela/plugin-shared/size";
+import type { PluginMetaItem, PluginSearchItem, RssEntry } from "@vela/plugin-shared/types";
 
 export function buildSukebeiItem(e: RssEntry): PluginSearchItem {
   const parsed = parseReleaseTitle(e.title);

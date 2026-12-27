@@ -1,21 +1,24 @@
 {
-  "name": "@mgp/plugin-acgrip-rss",
+  "name": "@vela/plugin-acgrip-rss",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@mgp/plugin-shared": "workspace:*",
+    "@vela/plugin-shared": "workspace:*",
     "bytes": "3.1.2",
     "dayjs": "1.11.23",
     "magnet-uri": "7.0.10",
     "txml": "6.0.4"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "tsdown": "0.23.11",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vitest": "5.1.2"
   }
 }

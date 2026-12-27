@@ -1,11 +1,11 @@
-import { fetchText, resolveEndpointUrl } from "@mgp/plugin-shared/http";
+import { fetchText, resolveEndpointUrl } from "@vela/plugin-shared/http";
 import type {
   PluginDetailModel,
   PluginDetailRequest,
   PluginSearchItem,
   PluginSearchPage,
   PluginSearchRequest,
-} from "@mgp/plugin-shared/types";
+} from "@vela/plugin-shared/types";
 import {
   PAGE_SIZE,
   buildYtsTorrents,
