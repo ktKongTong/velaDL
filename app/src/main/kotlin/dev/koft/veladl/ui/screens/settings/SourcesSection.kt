@@ -23,7 +23,9 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +50,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import dev.koft.veladl.BuildConfig
+import dev.koft.veladl.data.plugin.PluginIndexClient
+import dev.koft.veladl.data.plugin.PluginIndexDocument
+import dev.koft.veladl.data.plugin.PluginIndexEntry
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginConfigFieldSpec
 import dev.koft.veladl.domain.plugin.PluginManifest
@@ -83,6 +89,8 @@ internal fun SourcesDetailScreen(
     onRemovePlugin: (pluginId: String) -> Unit,
     onInstallFromUri: suspend (android.net.Uri) -> Result<String>,
     onInstallFromUrl: suspend (String) -> Result<String>,
+    onFetchPluginIndex: suspend (String) -> Result<PluginIndexDocument>,
+    onInstallPluginFromIndex: suspend (PluginIndexEntry) -> Result<String>,
     onBack: () -> Unit,
 ) {
     val toast = LocalAppToastController.current
@@ -91,6 +99,7 @@ internal fun SourcesDetailScreen(
 
     var editingSourceId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showIndexSheet by remember { mutableStateOf(false) }
     var pendingRemove by remember { mutableStateOf<SearchSource?>(null) }
 
 
@@ -110,17 +119,31 @@ internal fun SourcesDetailScreen(
         title = "搜索源",
         onBack = onBack,
         actions = { backdrop ->
-            LiquidButton(
-                backdrop = backdrop,
-                contentDescription = "添加插件",
-                onClick = { showAddDialog = true },
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidButton(
+                    backdrop = backdrop,
+                    contentDescription = "插件仓库",
+                    onClick = { showIndexSheet = true },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                LiquidButton(
+                    backdrop = backdrop,
+                    contentDescription = "添加插件",
+                    onClick = { showAddDialog = true },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         },
     ) { topContentPadding, _ ->
@@ -223,6 +246,15 @@ internal fun SourcesDetailScreen(
                 }
             },
             onDismiss = { showAddDialog = false },
+        )
+    }
+
+    if (showIndexSheet) {
+        PluginIndexSheet(
+            installedManifests = manifestsById,
+            onFetchIndex = onFetchPluginIndex,
+            onInstallEntry = onInstallPluginFromIndex,
+            onDismiss = { showIndexSheet = false },
         )
     }
 
@@ -335,6 +367,156 @@ private fun AddPluginDialog(
             }
         },
     )
+}
+
+@Composable
+private fun PluginIndexSheet(
+    installedManifests: Map<String, PluginManifest>,
+    onFetchIndex: suspend (String) -> Result<PluginIndexDocument>,
+    onInstallEntry: suspend (PluginIndexEntry) -> Result<String>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val toast = LocalAppToastController.current
+    var indexUrl by remember { mutableStateOf(BuildConfig.PLUGIN_INDEX_URL) }
+    var loading by remember { mutableStateOf(false) }
+    var installingId by remember { mutableStateOf<String?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var document by remember { mutableStateOf<PluginIndexDocument?>(null) }
+
+    fun refresh() {
+        if (loading) return
+        loading = true
+        errorText = null
+        scope.launch {
+            onFetchIndex(indexUrl)
+                .onSuccess { doc -> document = doc }
+                .onFailure { err -> errorText = err.message ?: "获取插件索引失败" }
+            loading = false
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        refresh()
+    }
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "插件仓库",
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PrismSpacing.pageMargin)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = indexUrl,
+                    onValueChange = { indexUrl = it },
+                    label = { Text("索引订阅地址") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { refresh() },
+                    enabled = !loading && indexUrl.isNotBlank(),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (loading) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("正在拉取插件索引…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (errorText != null) {
+                Text(
+                    text = errorText.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            val entries = document?.plugins.orEmpty()
+            if (!loading && errorText == null && entries.isEmpty()) {
+                Text(
+                    text = "索引中暂无可用插件。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            entries.forEach { entry ->
+                val localManifest = installedManifests[entry.id]
+                val hasUpdate = localManifest != null &&
+                    PluginIndexClient.isNewerPluginVersion(entry.version, localManifest.version)
+                val upToDate = localManifest != null && !hasUpdate
+                val isInstalling = installingId == entry.id
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${entry.name}  v${entry.version}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (entry.description.isNotBlank()) {
+                            Text(
+                                text = entry.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                    when {
+                        isInstalling -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        upToDate -> Text(
+                            text = "已最新",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        else -> Button(
+                            onClick = {
+                                if (installingId != null) return@Button
+                                installingId = entry.id
+                                scope.launch {
+                                    onInstallEntry(entry)
+                                        .onSuccess { name -> toast?.show("已${if (hasUpdate) "更新" else "安装"}：$name") }
+                                        .onFailure { err -> toast?.show(err.message ?: "安装失败") }
+                                    installingId = null
+                                }
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Text(if (hasUpdate) "更新" else "安装", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private sealed interface ConfigSubPage {

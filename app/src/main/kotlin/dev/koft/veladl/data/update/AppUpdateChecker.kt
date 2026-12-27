@@ -27,6 +27,7 @@ data class AppReleaseInfo(
     val apkDownloadUrl: String? = null,
     val apkFileName: String? = null,
     val apkSizeBytes: Long? = null,
+    val apkSha256: String? = null,
     val publishedAt: String? = null,
 ) {
     val preferredDownloadUrl: String
@@ -46,6 +47,7 @@ internal data class GithubReleaseAssetDto(
     @SerialName("browser_download_url")
     val browserDownloadUrl: String = "",
     val size: Long = 0L,
+    val digest: String? = null,
 )
 
 @Serializable
@@ -303,6 +305,8 @@ class AppUpdateChecker(
                             }
 
                             val asset = selectPreferredApkAsset(dto.assets, supportedAbisProvider())
+                            val assetSha256 = extractAssetSha256(asset)
+                                ?: fetchSha256FromChecksumsAsset(dto.assets, asset?.name)
                             val release = AppReleaseInfo(
                                 tagName = dto.tagName.trim(),
                                 versionName = dto.tagName.trim().removePrefix("v").removePrefix("V"),
@@ -312,6 +316,7 @@ class AppUpdateChecker(
                                 apkDownloadUrl = asset?.browserDownloadUrl?.trim()?.takeIf { it.isNotEmpty() },
                                 apkFileName = asset?.name?.trim()?.takeIf { it.isNotEmpty() },
                                 apkSizeBytes = asset?.size?.takeIf { it > 0L },
+                                apkSha256 = assetSha256,
                                 publishedAt = dto.publishedAt?.trim()?.takeIf { it.isNotEmpty() },
                             )
                             val encoded = json.encodeToString(AppReleaseInfo.serializer(), release)
@@ -367,7 +372,56 @@ class AppUpdateChecker(
         return UpdateCheckResult.UpdateAvailable(candidate)
     }
 
+    private fun extractAssetSha256(asset: GithubReleaseAssetDto?): String? {
+        val raw = asset?.digest?.trim().orEmpty()
+        if (!raw.startsWith("sha256:", ignoreCase = true)) return null
+        val hex = raw.substringAfter(':').trim().lowercase()
+        return hex.takeIf { SHA256_HEX_REGEX.matches(it) }
+    }
+
+    private fun fetchSha256FromChecksumsAsset(
+        assets: List<GithubReleaseAssetDto>,
+        apkName: String?,
+    ): String? {
+        if (apkName.isNullOrBlank()) return null
+        val checksumsAsset = assets.firstOrNull {
+            val n = it.name.trim().lowercase()
+            n == "sha256sums.txt" || n == "sha256sums"
+        } ?: return null
+        val url = checksumsAsset.browserDownloadUrl.trim()
+        if (!url.startsWith("https://", ignoreCase = true)) return null
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "velaDL/$currentVersionName")
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseSha256Sums(resp.body.string(), apkName)
+            }
+        }.getOrNull()
+    }
+
     companion object {
         const val DEFAULT_AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
+        private val SHA256_HEX_REGEX = Regex("""^[0-9a-f]{64}$""")
+
+        internal fun parseSha256Sums(content: String, targetFileName: String): String? {
+            val wanted = targetFileName.trim()
+            if (wanted.isEmpty()) return null
+            for (rawLine in content.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty() || line.startsWith("#")) continue
+                val parts = line.split(Regex("""\s+"""), limit = 2)
+                if (parts.size != 2) continue
+                val hash = parts[0].lowercase()
+                val fileName = parts[1].trimStart('*').substringAfterLast('/')
+                if (fileName == wanted && SHA256_HEX_REGEX.matches(hash)) {
+                    return hash
+                }
+            }
+            return null
+        }
     }
 }

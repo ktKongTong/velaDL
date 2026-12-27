@@ -21,13 +21,23 @@ android {
         applicationId = "dev.koft.veladl"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("vela.versionCode")
+            .map { it.toInt() }
+            .orElse(1)
+            .get()
+        versionName = providers.gradleProperty("vela.versionName")
+            .orElse("0.1.0")
+            .get()
 
         val githubUpdateRepo = providers.gradleProperty("vela.githubRepo")
-            .orElse("owner/veladl")
+            .orElse("ktKongTong/velaDL")
             .get()
         buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
+
+        val pluginIndexUrl = providers.gradleProperty("vela.pluginIndexUrl")
+            .orElse("https://ktkongtong.github.io/velaDL/plugins-index.json")
+            .get()
+        buildConfigField("String", "PLUGIN_INDEX_URL", "\"$pluginIndexUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -36,11 +46,43 @@ android {
         }
     }
 
+    val releaseStorePath = providers.environmentVariable("VELA_KEYSTORE_PATH")
+        .orElse(providers.gradleProperty("vela.keystorePath"))
+        .orNull
+    val releaseStorePassword = providers.environmentVariable("VELA_KEYSTORE_PASSWORD")
+        .orElse(providers.gradleProperty("vela.keystorePassword"))
+        .orNull
+    val releaseKeyAlias = providers.environmentVariable("VELA_KEY_ALIAS")
+        .orElse(providers.gradleProperty("vela.keyAlias"))
+        .orNull
+    val releaseKeyPassword = providers.environmentVariable("VELA_KEY_PASSWORD")
+        .orElse(providers.gradleProperty("vela.keyPassword"))
+        .orNull
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

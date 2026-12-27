@@ -356,6 +356,8 @@ fun VelaAppShell(
                                     onRemovePlugin = settingsViewModel::removePlugin,
                                     onInstallFromUri = settingsViewModel::installPluginFromUri,
                                     onInstallFromUrl = settingsViewModel::installPluginFromUrl,
+                                    onFetchPluginIndex = settingsViewModel::fetchPluginIndex,
+                                    onInstallPluginFromIndex = settingsViewModel::installPluginFromIndex,
                                     onBack = popTopDetail,
                                 )
                             }
@@ -529,14 +531,21 @@ fun VelaAppShell(
 
     val activeUpdateRelease = manualUpdateSheetRelease ?: pendingUpdatePrompt
     if (activeUpdateRelease != null) {
+        val updateInstallState by settingsViewModel.updateInstallState.collectAsStateWithLifecycle()
         AppUpdateSheet(
             release = activeUpdateRelease,
+            installState = updateInstallState,
+            onStartDownload = { settingsViewModel.downloadAndInstallUpdate(activeUpdateRelease) },
+            onRetryInstall = { apkFile -> settingsViewModel.launchPendingApkInstall(apkFile) },
+            onOpenPermissionSettings = { settingsViewModel.openInstallPermissionSettings() },
             onIgnore = {
                 manualUpdateSheetRelease = null
+                settingsViewModel.resetUpdateInstallState()
                 settingsViewModel.ignoreUpdate(activeUpdateRelease.tagName)
             },
             onDismiss = {
                 manualUpdateSheetRelease = null
+                settingsViewModel.resetUpdateInstallState()
                 settingsViewModel.dismissUpdatePrompt()
             },
         )

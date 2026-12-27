@@ -7,8 +7,13 @@ import android.net.Uri
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
+import dev.koft.veladl.data.plugin.PluginIndexClient
+import dev.koft.veladl.data.plugin.PluginIndexDocument
+import dev.koft.veladl.data.plugin.PluginIndexEntry
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginProbeResult
+import dev.koft.veladl.data.update.AppUpdateInstallState
+import dev.koft.veladl.data.update.AppUpdateInstaller
 import dev.koft.veladl.data.remote.AppProxyConfig
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerListClient
@@ -86,11 +91,20 @@ class SettingsViewModel(
     private val networkMonitor: NetworkMonitor,
     private val cellularDownloadGuard: CellularDownloadGuard,
     private val appUpdateChecker: AppUpdateChecker,
+    private val appUpdateInstaller: AppUpdateInstaller,
+    private val pluginIndexClient: PluginIndexClient,
 ) : ViewModel() {
     val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
     val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
     val availableUpdate: StateFlow<AppReleaseInfo?> = appUpdateChecker.availableUpdate
     val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = appUpdateChecker.pendingAutoPrompt
+    val updateInstallState: StateFlow<AppUpdateInstallState> = appUpdateInstaller.state
+
+    suspend fun fetchPluginIndex(indexUrl: String): Result<PluginIndexDocument> =
+        pluginIndexClient.fetchIndex(indexUrl)
+
+    suspend fun installPluginFromIndex(entry: PluginIndexEntry): Result<String> =
+        pluginIndexClient.installFromEntry(entry)
 
     val manifestsById: Map<String, PluginManifest>
         get() = pluginManager.manifestsById()
@@ -171,6 +185,22 @@ class SettingsViewModel(
 
     fun ignoreUpdate(tagName: String) {
         viewModelScope.launch { appUpdateChecker.ignoreUpdate(tagName) }
+    }
+
+    fun downloadAndInstallUpdate(release: AppReleaseInfo) {
+        viewModelScope.launch { appUpdateInstaller.downloadAndInstall(release) }
+    }
+
+    fun launchPendingApkInstall(apkFile: java.io.File) {
+        appUpdateInstaller.launchInstaller(apkFile)
+    }
+
+    fun openInstallPermissionSettings() {
+        appUpdateInstaller.openInstallPermissionSettings()
+    }
+
+    fun resetUpdateInstallState() {
+        appUpdateInstaller.reset()
     }
 
     fun setStorageMode(mode: DownloadStorageMode) {

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.R
 import dev.koft.veladl.data.update.AppReleaseInfo
+import dev.koft.veladl.data.update.AppUpdateInstallState
 import dev.koft.veladl.domain.model.formatBytes
 import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppDetailScaffold
@@ -371,6 +373,10 @@ internal fun AboutDetailScreen(
 @Composable
 internal fun AppUpdateSheet(
     release: AppReleaseInfo,
+    installState: AppUpdateInstallState = AppUpdateInstallState.Idle,
+    onStartDownload: () -> Unit = {},
+    onRetryInstall: (java.io.File) -> Unit = {},
+    onOpenPermissionSettings: () -> Unit = {},
     onIgnore: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -385,8 +391,9 @@ internal fun AppUpdateSheet(
             .onFailure { toast?.show("无法打开浏览器") }
     }
 
-    val showReleasePageButton = release.apkDownloadUrl != null &&
-        release.htmlUrl.isNotBlank() &&
+    val hasApkUrl = !release.apkDownloadUrl.isNullOrBlank() &&
+        release.apkDownloadUrl.startsWith("https://", ignoreCase = true)
+    val showReleasePageButton = release.htmlUrl.isNotBlank() &&
         release.htmlUrl != release.preferredDownloadUrl
 
     AppBottomSheet(
@@ -454,16 +461,108 @@ internal fun AppUpdateSheet(
                 )
             }
 
-            Button(
-                onClick = { openUrl(release.preferredDownloadUrl) },
-                shape = CircleShape,
-                enabled = release.preferredDownloadUrl.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = "前往浏览器下载",
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
+            when (installState) {
+                is AppUpdateInstallState.Downloading -> {
+                    val progress = if (installState.totalBytes > 0L) {
+                        (installState.downloadedBytes.toFloat() / installState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        val label = if (installState.totalBytes > 0L) {
+                            "正在下载 ${formatBytes(installState.downloadedBytes)} / ${formatBytes(installState.totalBytes)}"
+                        } else {
+                            "正在下载 ${formatBytes(installState.downloadedBytes)}"
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onSurfaceVariant,
+                        )
+                    }
+                }
+
+                is AppUpdateInstallState.Verifying -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "正在校验安装包 SHA-256…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onSurfaceVariant,
+                        )
+                    }
+                }
+
+                is AppUpdateInstallState.NeedsInstallPermission -> {
+                    Text(
+                        text = "下载完成，请先允许 velaDL 安装未知应用后再继续安装。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Button(
+                        onClick = onOpenPermissionSettings,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("前往授权", modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                    TextButton(
+                        onClick = { onRetryInstall(installState.apkFile) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("已授权，立即安装")
+                    }
+                }
+
+                is AppUpdateInstallState.ReadyToInstall -> {
+                    Button(
+                        onClick = { onRetryInstall(installState.apkFile) },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("重新拉起安装器", modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                }
+
+                is AppUpdateInstallState.Failed -> {
+                    Text(
+                        text = installState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Button(
+                        onClick = if (hasApkUrl) onStartDownload else ({ openUrl(release.preferredDownloadUrl) }),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (hasApkUrl) "重试下载" else "前往浏览器下载",
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                }
+
+                is AppUpdateInstallState.Idle -> {
+                    Button(
+                        onClick = if (hasApkUrl) onStartDownload else ({ openUrl(release.preferredDownloadUrl) }),
+                        shape = CircleShape,
+                        enabled = release.preferredDownloadUrl.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (hasApkUrl) "立即下载并安装" else "前往浏览器下载",
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                }
             }
 
             Row(
@@ -474,8 +573,8 @@ internal fun AppUpdateSheet(
                 TextButton(onClick = onIgnore) {
                     Text("忽略此版本", color = onSurfaceVariant)
                 }
-                if (showReleasePageButton) {
-                    TextButton(onClick = { openUrl(release.htmlUrl) }) {
+                if (showReleasePageButton || hasApkUrl) {
+                    TextButton(onClick = { openUrl(release.htmlUrl.ifBlank { release.preferredDownloadUrl }) }) {
                         Text("打开发布页", color = MaterialTheme.colorScheme.primary)
                     }
                 }

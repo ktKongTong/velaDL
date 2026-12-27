@@ -1,7 +1,10 @@
 package vela.build
 
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.io.File
+import java.security.MessageDigest
+import java.time.Instant
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -91,6 +94,123 @@ abstract class CollectBuiltinPluginsTask : DefaultTask() {
     }
 }
 
+abstract class GeneratePluginIndexTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val packageFiles: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val manifestFiles: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val packageJsonFiles: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val distDirs: ConfigurableFileCollection
+
+    @get:Input
+    abstract val baseUrl: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val outRoot = outputDir.get().asFile
+        if (outRoot.exists()) outRoot.deleteRecursively()
+        val packagesOut = File(outRoot, "packages").apply { mkdirs() }
+        val iconsOut = File(outRoot, "icons").apply { mkdirs() }
+
+        val cleanBase = baseUrl.get().trim().trimEnd('/')
+        val zipsById = packageFiles.files.associateBy { it.nameWithoutExtension }
+        val pkgJsonById = packageJsonFiles.files.associateBy { it.parentFile.name }
+        val distById = distDirs.files.associateBy { it.parentFile.name }
+
+        val slurper = JsonSlurper()
+        val entries = manifestFiles.files
+            .sortedBy { it.parentFile.name }
+            .map { manifestFile ->
+                val dirId = manifestFile.parentFile.name
+                val manifest = slurper.parseText(manifestFile.readText(Charsets.UTF_8)) as? Map<*, *>
+                    ?: error("Invalid manifest.json for plugin '$dirId'")
+                val id = (manifest["id"] as? String)?.trim().takeUnless { it.isNullOrEmpty() } ?: dirId
+                val version = (manifest["version"] as? String)?.trim().orEmpty()
+                val name = (manifest["name"] as? String)?.trim().takeUnless { it.isNullOrEmpty() } ?: id
+                val description = (manifest["description"] as? String)?.trim().orEmpty()
+                val docsUrl = (manifest["docsUrl"] as? String)?.trim().orEmpty()
+                val docsLabel = (manifest["docsLabel"] as? String)?.trim().orEmpty()
+                val declaredIcon = (manifest["icon"] as? String)?.trim().orEmpty()
+
+                val pkgJsonFile = pkgJsonById[dirId]
+                val pkgRoot = pkgJsonFile?.let { slurper.parseText(it.readText(Charsets.UTF_8)) as? Map<*, *> }
+                val velaMeta = pkgRoot?.get("vela") as? Map<*, *>
+                val builtin = velaMeta?.get("builtin") != false
+
+                val zipFile = zipsById[dirId]
+                    ?: error("Packaged zip missing for plugin '$dirId' — run packagePlugins first")
+                val destZip = File(packagesOut, "$id.zip")
+                zipFile.copyTo(destZip, overwrite = true)
+
+                val sha256 = sha256Hex(destZip)
+                val distDir = distById[dirId]
+                val iconSource = listOfNotNull(
+                    declaredIcon.takeIf { it.isNotEmpty() }?.let { distDir?.let { d -> File(d, it) } },
+                    distDir?.let { File(it, "icon.png") },
+                    distDir?.let { File(it, "icon.webp") },
+                    distDir?.let { File(it, "icon.jpg") },
+                ).firstOrNull { it.isFile }
+                val iconUrl = if (iconSource != null) {
+                    val iconName = "$id.${iconSource.extension.lowercase()}"
+                    iconSource.copyTo(File(iconsOut, iconName), overwrite = true)
+                    "$cleanBase/icons/$iconName"
+                } else {
+                    ""
+                }
+
+                linkedMapOf<String, Any>(
+                    "id" to id,
+                    "name" to name,
+                    "version" to version,
+                    "description" to description,
+                    "builtin" to builtin,
+                    "downloadUrl" to "$cleanBase/packages/$id.zip",
+                    "sha256" to sha256,
+                    "size" to destZip.length(),
+                ).apply {
+                    if (iconUrl.isNotEmpty()) put("iconUrl", iconUrl)
+                    if (docsUrl.isNotEmpty()) put("docsUrl", docsUrl)
+                    if (docsLabel.isNotEmpty()) put("docsLabel", docsLabel)
+                }
+            }
+
+        val index = linkedMapOf<String, Any>(
+            "schemaVersion" to 1,
+            "updatedAt" to Instant.now().toString(),
+            "plugins" to entries,
+        )
+        File(outRoot, "plugins-index.json").writeText(
+            JsonOutput.prettyPrint(JsonOutput.toJson(index)) + "\n",
+            Charsets.UTF_8,
+        )
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
 private fun pluginTaskSuffix(id: String): String =
     id.split('_', '-').joinToString("") { part ->
         part.replaceFirstChar { it.uppercaseChar() }
@@ -171,6 +291,21 @@ fun Project.registerVelaPluginTasks(): TaskProvider<CollectBuiltinPluginsTask> {
         group = "distribution"
         description = "Packages built-in plugins as distributable .zip archives."
         dependsOn(pluginPackageTasks.filter { it.first in builtinPluginIds }.map { it.second })
+    }
+
+    val pluginSiteBaseUrl = providers.gradleProperty("vela.pluginSiteBaseUrl")
+        .orElse("https://ktkongtong.github.io/velaDL")
+
+    tasks.register<GeneratePluginIndexTask>("generatePluginIndex") {
+        group = "distribution"
+        description = "Generates static Pages site (plugins-index.json, packages/, icons/) from manifest.json and packaged zips."
+        dependsOn(pluginPackageTasks.map { it.second })
+        packageFiles.from(pluginPackageTasks.map { (_, task) -> task.flatMap { it.archiveFile } })
+        manifestFiles.from(allPluginDirs.map { File(it, "manifest.json") })
+        packageJsonFiles.from(allPluginDirs.map { File(it, "package.json") })
+        distDirs.from(pluginBuildTasks.map { (_, task) -> task.flatMap { it.distDir } })
+        baseUrl.set(pluginSiteBaseUrl)
+        outputDir.set(layout.buildDirectory.dir("outputs/plugin-site"))
     }
 
     return tasks.register<CollectBuiltinPluginsTask>("buildBuiltinPlugins") {
