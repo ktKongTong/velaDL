@@ -137,8 +137,9 @@ internal fun TaskDetailSheet(
     val embeddedWebSeedCount = remember(task.magnetUri) {
         WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).size
     }
-    val cloudMirrorText = when {
-        !task.cloudMirrorUrl.isNullOrBlank() -> task.cloudMirrorUrl
+    val cloudMirrorUrl = task.cloudMirrorUrl
+    val cloudMirrorText: String = when {
+        !cloudMirrorUrl.isNullOrBlank() -> cloudMirrorUrl
         embeddedWebSeedCount > 0 -> "磁力内置 $embeddedWebSeedCount 个 WebSeed"
         else -> "未绑定"
     }
@@ -502,14 +503,15 @@ internal fun TaskDetailSheet(
                                 }
                             }
 
-                            if (isError && !task.errorMessage.isNullOrBlank()) {
+                            val errorText = task.errorMessage
+                            if (isError && !errorText.isNullOrBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        text = task.errorMessage,
+                                        text = errorText,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

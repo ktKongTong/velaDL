@@ -3,7 +3,6 @@ package dev.koft.veladl.resolver
 import dev.koft.veladl.domain.resolver.DownloadInput
 import dev.koft.veladl.domain.resolver.LinkResolver
 import dev.koft.veladl.domain.resolver.ResolverDescriptor
-import java.util.Locale
 
 /**
  * Thread-safe registry for built-in and future plugin-supplied [LinkResolver]s.
@@ -84,6 +83,6 @@ class LinkResolverRegistry(
     }
 
     companion object {
-        fun normalizeId(raw: String): String = raw.trim().lowercase(Locale.ROOT)
+        fun normalizeId(raw: String): String = raw.trim().lowercase()
     }
 }

@@ -19,6 +19,7 @@ import dev.koft.veladl.engine.DownloadEngine
 import dev.koft.veladl.engine.EngineDescriptor
 import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
+import dev.koft.veladl.engine.fromSettings
 import dev.koft.veladl.engine.WebSeedHelper
 import dev.koft.veladl.engine.RangeReadable
 import dev.koft.veladl.engine.TaskPrioritySchedulable

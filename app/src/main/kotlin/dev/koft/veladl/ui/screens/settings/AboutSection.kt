@@ -65,7 +65,6 @@ import dev.koft.veladl.ui.components.PrismSurfaceLevel
 import dev.koft.veladl.ui.components.PrismText
 import dev.koft.veladl.ui.components.liquid.LiquidSwitch
 import dev.koft.veladl.ui.components.prismSurfaceColor
-import java.util.Locale
 
 @Composable
 internal fun OtherSectionCard(

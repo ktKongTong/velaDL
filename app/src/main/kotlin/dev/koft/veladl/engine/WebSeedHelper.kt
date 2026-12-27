@@ -1,7 +1,7 @@
 package dev.koft.veladl.engine
 
-import java.net.URLDecoder
-import java.net.URLEncoder
+import io.ktor.http.decodeURLQueryComponent
+import io.ktor.http.encodeURLParameter
 
 object WebSeedHelper {
     private val WS_PARAM_REGEX = Regex("(?:^|[?&])(?:ws|as)=([^&]+)", RegexOption.IGNORE_CASE)
@@ -17,7 +17,7 @@ object WebSeedHelper {
         val seen = LinkedHashSet<String>()
         for (match in WS_PARAM_REGEX.findAll(magnetUri)) {
             val decoded = runCatching {
-                URLDecoder.decode(match.groupValues[1], Charsets.UTF_8.name())
+                match.groupValues[1].decodeURLQueryComponent(plusIsSpace = true)
             }.getOrNull()
             val normalized = normalizeHttpUrl(decoded) ?: continue
             seen += normalized
@@ -54,7 +54,7 @@ object WebSeedHelper {
             ?.split('/')
             ?.filter { it.isNotBlank() }
             ?.joinToString("/") { seg ->
-                URLEncoder.encode(seg, Charsets.UTF_8.name()).replace("+", "%20")
+                seg.encodeURLParameter(spaceToPlus = false)
             }
 
         normalizeHttpUrl(taskCloudMirrorUrl)?.let { explicit ->

@@ -99,7 +99,7 @@ import dev.koft.veladl.domain.plugin.PluginResourceItem
 import dev.koft.veladl.domain.plugin.PluginSearchItem
 import dev.koft.veladl.domain.plugin.PluginUiAction
 import dev.koft.veladl.domain.plugin.buildDynamicFilterOptions
-import java.util.Locale
+import dev.koft.veladl.domain.model.formatOneDecimal
 import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
 import dev.koft.veladl.ui.components.PosterThumbnail
 import dev.koft.veladl.ui.components.pluginIconVector
@@ -264,7 +264,7 @@ private fun PluginResultCardBody(
                                 modifier = Modifier.size(11.dp),
                             )
                             Text(
-                                text = String.format(Locale.US, "%.1f", inlineRating),
+                                text = formatOneDecimal(inlineRating),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Medium,
                                     fontFeatureSettings = "tnum",

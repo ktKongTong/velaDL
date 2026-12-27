@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
@@ -101,8 +102,12 @@ internal fun GeneralSectionCard(
 internal fun DownloadSectionCard(
     settings: AppSettings,
     activeEngineDescriptor: EngineDescriptor?,
+    installedEnginePluginCount: Int,
+    engineRestartRequired: Boolean,
+    engineHasLoadError: Boolean = false,
     hasAllFilesAccess: Boolean,
     onEditTorrentEngine: (Rect) -> Unit,
+    onOpenEnginePlugins: () -> Unit,
     onEditStorageLocation: (Rect) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onEditMaxConcurrent: () -> Unit,
@@ -122,6 +127,25 @@ internal fun DownloadSectionCard(
             value = activeEngineDescriptor?.displayName ?: settings.torrentEngineId,
             modifier = Modifier.onGloballyPositioned { engineAnchor = it.boundsInRoot() },
             onClick = { onEditTorrentEngine(engineAnchor) },
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "引擎插件",
+            icon = Icons.Rounded.Extension,
+            value = when {
+                engineRestartRequired -> "待重启生效"
+                engineHasLoadError -> "加载失败"
+                installedEnginePluginCount > 0 -> "$installedEnginePluginCount 个已安装"
+                else -> "导入 .zip"
+            },
+            valueColor = when {
+                engineRestartRequired -> MaterialTheme.colorScheme.primary
+                engineHasLoadError -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            onClick = onOpenEnginePlugins,
         )
 
         SettingsDivider(insetStartDp = 52)

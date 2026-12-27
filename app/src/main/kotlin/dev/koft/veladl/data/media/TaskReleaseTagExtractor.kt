@@ -4,7 +4,6 @@ import dev.koft.veladl.domain.media.ReleaseTitleParser
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
 import dev.koft.veladl.domain.model.isArchiveFileName
-import java.util.Locale
 
 data class ExtractedReleaseTags(
     val releaseGroup: String? = null,
@@ -122,12 +121,12 @@ object TaskReleaseTagExtractor {
                 "S$s1-S$s2"
             }
             parsed.season != null && !parsed.episode.isNullOrBlank() -> {
-                val ep = parsed.episode
+                val ep = parsed.episode.orEmpty()
                 isSingleEpisode = '-' !in ep
                 "S${parsed.season.toString().padStart(2, '0')}E$ep"
             }
             !parsed.episode.isNullOrBlank() -> {
-                val ep = parsed.episode
+                val ep = parsed.episode.orEmpty()
                 isSingleEpisode = '-' !in ep
                 "EP$ep"
             }
@@ -185,7 +184,7 @@ object TaskReleaseTagExtractor {
             sourceMedium,
             hdrTag,
             subtitleTag,
-        ).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        ).mapTo(HashSet()) { it.lowercase() }
 
         val releaseGroup = parsed.releaseGroup
             ?.trim()
@@ -194,7 +193,7 @@ object TaskReleaseTagExtractor {
                     candidate.length <= 20 &&
                     !PROMO_GROUP_REGEX.containsMatchIn(candidate) &&
                     !PURE_DIGITS_OR_HEX_REGEX.matches(candidate) &&
-                    candidate.lowercase(Locale.ROOT) !in existingLower
+                    candidate.lowercase() !in existingLower
             }
 
         return ExtractedReleaseTags(
@@ -238,7 +237,7 @@ object TaskReleaseTagExtractor {
     }
 
     fun extractForTask(task: DownloadTask): ExtractedReleaseTags {
-        val hash = task.infoHash.trim().lowercase(Locale.ROOT)
+        val hash = task.infoHash.trim().lowercase()
         val titles = buildList {
             val primary = task.title.trim()
             if (primary.isNotEmpty() && !HEX_40_REGEX.matches(primary) && !primary.equals(hash, ignoreCase = true)) {
@@ -269,7 +268,7 @@ object TaskReleaseTagExtractor {
             .replace(Regex("""\s+"""), "")
             .replace('~', '-')
             .replace('～', '-')
-            .uppercase(Locale.ROOT)
+            .uppercase()
             .replace(Regex("""-EP?"""), "-")
         return if ('-' in normalized) {
             normalized.split('-').joinToString("-") { part ->

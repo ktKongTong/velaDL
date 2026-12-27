@@ -15,7 +15,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 sealed interface TaskScrapeOutcome {
     data class Found(val mediaInfo: MediaInfo) : TaskScrapeOutcome
@@ -46,7 +45,7 @@ class TaskMediaScraper(
         TaskReleaseTagExtractor.stripArchiveExtensions(raw)
 
     internal fun extractCandidateTitles(task: DownloadTask): List<String> {
-        val hash = task.infoHash.trim().lowercase(Locale.ROOT)
+        val hash = task.infoHash.trim().lowercase()
         val result = ArrayList<String>(3)
         val seen = HashSet<String>()
 
@@ -57,7 +56,7 @@ class TaskMediaScraper(
             if (HEX_40_REGEX.matches(trimmed) || trimmed.equals(hash, ignoreCase = true)) return
             val cleaned = stripArchiveExtensions(trimmed)
             if (cleaned.isEmpty() || HEX_40_REGEX.matches(cleaned) || cleaned.equals(hash, ignoreCase = true)) return
-            val key = cleaned.lowercase(Locale.ROOT)
+            val key = cleaned.lowercase()
             if (seen.add(key)) {
                 result.add(cleaned)
             }
@@ -81,7 +80,8 @@ class TaskMediaScraper(
     }
 
     fun shouldAutoScrape(task: DownloadTask): Boolean {
-        if (task.mediaInfo != null && !task.mediaInfo.isSparsePluginSeed) return false
+        val existingMedia = task.mediaInfo
+        if (existingMedia != null && !existingMedia.isSparsePluginSeed) return false
         val candidates = extractCandidateTitles(task)
         if (candidates.isEmpty()) return false
         if (task.files.isEmpty()) return true
@@ -126,7 +126,7 @@ class TaskMediaScraper(
     }
 
     suspend fun scrape(task: DownloadTask, force: Boolean = false): TaskScrapeOutcome {
-        val hash = task.infoHash.trim().lowercase(Locale.ROOT)
+        val hash = task.infoHash.trim().lowercase()
         val candidates = extractCandidateTitles(task)
         if (candidates.isEmpty()) return TaskScrapeOutcome.Skipped
         if (!force && !shouldAutoScrape(task)) return TaskScrapeOutcome.Skipped

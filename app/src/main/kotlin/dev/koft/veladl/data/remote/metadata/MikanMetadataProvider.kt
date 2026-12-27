@@ -11,7 +11,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.Locale
 
 private const val DEFAULT_MIKAN_ORIGIN = "https://mikanani.me"
 
@@ -35,7 +34,7 @@ class MikanMetadataClient(
         infoHash: String,
         mikanOrigin: String = DEFAULT_MIKAN_ORIGIN,
     ): String? {
-        val cleanHash = infoHash.trim().lowercase(Locale.ROOT)
+        val cleanHash = infoHash.trim().lowercase()
         if (!HEX_40_REGEX.matches(cleanHash)) return null
         val origin = normalizeOrigin(mikanOrigin)
         val html = metadataCall { api.fetchPage("$origin/Home/Episode/$cleanHash") }
@@ -167,9 +166,10 @@ class MikanMetadataProvider(
 
         // Fast path: Bangumi GET search (~0.7s) avoids slow Mikan HTML fetches (4-6s) and
         // removed/unlinked Mikan bangumi pages (e.g. 404 on /Home/Bangumi/3141).
-        if (!parsed.cleanTitle.isNullOrBlank()) {
+        val cleanTitle = parsed.cleanTitle
+        if (!cleanTitle.isNullOrBlank()) {
             val bgm = try {
-                val media = bangumiClient.searchAnimeSubject(parsed.cleanTitle, season = parsed.season)
+                val media = bangumiClient.searchAnimeSubject(cleanTitle, season = parsed.season)
                 if (media != null) MetadataLookupResult.Found(media) else MetadataLookupResult.NotFound
             } catch (ce: CancellationException) {
                 throw ce
@@ -186,7 +186,7 @@ class MikanMetadataProvider(
         // Fallback: Mikan Episode -> Mikan Bangumi -> Bangumi subject by exact ID (or Mikan HTML fallback).
         val origin = context.sourceOrigin?.takeIf { it.isNotBlank() }?.let(MikanMetadataClient::normalizeOrigin)
             ?: DEFAULT_MIKAN_ORIGIN
-        val hash = result.infoHash.trim().lowercase(Locale.ROOT)
+        val hash = result.infoHash.trim().lowercase()
         if (hash.length == 40) {
             val bangumiId = try {
                 throttle()

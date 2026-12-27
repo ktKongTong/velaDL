@@ -1,12 +1,17 @@
 package dev.koft.veladl.data.plugin
 
 import dev.koft.veladl.domain.plugin.PluginManifest
+import kotlinx.io.Buffer
+import kotlinx.io.asInputStream
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.writeString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.util.zip.ZipInputStream
@@ -36,7 +41,8 @@ object PluginPackageInstaller {
         var manifestText: String? = null
         var scriptText: String? = null
         val iconFiles = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+        val input = Buffer().apply { write(bytes) }.asInputStream()
+        ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
@@ -115,21 +121,21 @@ object PluginPackageInstaller {
     }
 
     fun installToDir(pkgDir: File, pkg: ParsedPluginPackage, json: Json) {
-        pkgDir.mkdirs()
+        val dirPath = Path(pkgDir.path)
+        SystemFileSystem.createDirectories(dirPath)
         val cleanManifestText = json.encodeToString(
             PluginManifest.serializer(),
             pkg.manifest.copy(allowedHosts = mergedAllowedHosts(pkg.manifest)),
         )
-        File(pkgDir, "manifest.json").writeText(cleanManifestText, Charsets.UTF_8)
-        File(pkgDir, "main.js").writeText(pkg.scriptSource, Charsets.UTF_8)
+        SystemFileSystem.sink(Path(dirPath, "manifest.json")).buffered().use { it.writeString(cleanManifestText) }
+        SystemFileSystem.sink(Path(dirPath, "main.js")).buffered().use { it.writeString(pkg.scriptSource) }
         val bytes = pkg.iconBytes
         val name = pkg.iconFileName
         if (bytes != null && name != null && isSafeIconName(name) && bytes.isNotEmpty()) {
-            File(pkgDir, "icon.png").delete()
-            File(pkgDir, "icon.webp").delete()
-            File(pkgDir, "icon.jpg").delete()
-            File(pkgDir, "icon.jpeg").delete()
-            File(pkgDir, name).writeBytes(bytes)
+            listOf("icon.png", "icon.webp", "icon.jpg", "icon.jpeg").forEach { icon ->
+                SystemFileSystem.delete(Path(dirPath, icon), mustExist = false)
+            }
+            SystemFileSystem.sink(Path(dirPath, name)).buffered().use { it.write(bytes) }
         }
     }
 

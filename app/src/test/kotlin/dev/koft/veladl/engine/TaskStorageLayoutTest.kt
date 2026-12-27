@@ -29,7 +29,7 @@ class TaskStorageLayoutTest {
 
             File(working, "content").mkdirs()
             File(working, "content/movie.mp4").writeText("video")
-            File(working, ".${hash.uppercase()}.js").writeText("external-record")
+            File(working, ".${hash.uppercase()}.js").writeText("engine-record")
 
             val result = TaskStorageLayout.finalizeCompletedTask(
                 downloadRoot = root,

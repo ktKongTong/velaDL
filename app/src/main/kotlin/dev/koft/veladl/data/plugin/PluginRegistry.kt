@@ -15,6 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.readString
+import kotlinx.io.writeString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -215,7 +220,7 @@ class PluginRegistry(
         if (idx >= 0) updated[idx] = loaded else updated.add(loaded)
         _pluginsFlow.value = updated
         _userPluginIdsFlow.value = state.userPluginIds
-        val override = PluginConfigStore.read(File(pkgDir, PluginConfigStore.CONFIG_FILE_NAME), codec)
+        val override = PluginConfigStore.read(Path(pkgDir.path, PluginConfigStore.CONFIG_FILE_NAME), codec)
         _overridesFlow.value = if (override != null) {
             _overridesFlow.value + (pkg.manifest.id to override)
         } else {
@@ -244,12 +249,12 @@ class PluginRegistry(
         val codec = jsonCodec ?: throw IllegalStateException("PluginRegistry 尚未初始化")
         require(PluginPackageInstaller.PLUGIN_ID_REGEX.matches(pluginId)) { "非法插件 id" }
         require(_pluginsFlow.value.any { it.id == pluginId }) { "未找到插件：$pluginId" }
-        val configFile = File(pluginDirectory(context, pluginId), PluginConfigStore.CONFIG_FILE_NAME)
+        val configPath = Path(pluginDirectory(context, pluginId).path, PluginConfigStore.CONFIG_FILE_NAME)
         withContext(Dispatchers.IO) {
             if (override == null) {
-                configFile.delete()
+                SystemFileSystem.delete(configPath, mustExist = false)
             } else {
-                PluginConfigStore.write(configFile, override, codec)
+                PluginConfigStore.write(configPath, override, codec)
             }
         }
         _overridesFlow.value = if (override == null) {
@@ -310,12 +315,13 @@ class PluginRegistry(
                     continue
                 }
 
-                pluginDir.mkdirs()
-                File(pluginDir, "manifest.json").writeBytes(manifestBytes)
-                File(pluginDir, "main.js").writeBytes(scriptBytes)
-                ICON_FILE_NAMES.forEach { File(pluginDir, it).delete() }
+                val dirPath = Path(pluginDir.path)
+                SystemFileSystem.createDirectories(dirPath)
+                SystemFileSystem.sink(Path(dirPath, "manifest.json")).buffered().use { it.write(manifestBytes) }
+                SystemFileSystem.sink(Path(dirPath, "main.js")).buffered().use { it.write(scriptBytes) }
+                ICON_FILE_NAMES.forEach { SystemFileSystem.delete(Path(dirPath, it), mustExist = false) }
                 iconFiles.forEach { (name, bytes) ->
-                    File(pluginDir, name).writeBytes(bytes)
+                    SystemFileSystem.sink(Path(dirPath, name)).buffered().use { it.write(bytes) }
                 }
                 nextSeeded[id] = fingerprint
                 changed = true
@@ -341,18 +347,22 @@ class PluginRegistry(
                 val scriptFile = File(dir, "main.js")
                 if (!manifestFile.isFile || !scriptFile.isFile) continue
                 runCatching {
-                    val manifest = json.decodeFromString(PluginManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
+                    val manifest = json.decodeFromString(
+                        PluginManifest.serializer(),
+                        SystemFileSystem.source(Path(manifestFile.path)).buffered().use { it.readString() },
+                    )
                     if (manifest.id == dir.name && manifest.id.isNotBlank()) {
+                        val scriptPath = Path(scriptFile.path)
                         loaded += LoadedPlugin(
                             manifest = manifest,
                             iconFile = PluginPackageInstaller.resolveIconFile(dir, manifest),
-                            scriptLoader = { scriptFile.readText(Charsets.UTF_8) },
+                            scriptLoader = { SystemFileSystem.source(scriptPath).buffered().use { it.readString() } },
                         )
-                        val configFile = File(dir, PluginConfigStore.CONFIG_FILE_NAME)
-                        val override = PluginConfigStore.read(configFile, json)
+                        val configPath = Path(dir.path, PluginConfigStore.CONFIG_FILE_NAME)
+                        val override = PluginConfigStore.read(configPath, json)
                         if (override != null) {
                             overrides[manifest.id] = override
-                        } else if (configFile.isFile) {
+                        } else if (SystemFileSystem.metadataOrNull(configPath)?.isRegularFile == true) {
                             warn("Ignoring invalid config for plugin ${manifest.id}")
                         }
                     }
@@ -388,15 +398,19 @@ class PluginRegistry(
         }
 
         private fun readState(stateFile: File, json: Json): PluginStoreState {
-            if (!stateFile.isFile) return PluginStoreState()
+            val path = Path(stateFile.path)
+            if (SystemFileSystem.metadataOrNull(path)?.isRegularFile != true) return PluginStoreState()
             return runCatching {
-                json.decodeFromString(PluginStoreState.serializer(), stateFile.readText(Charsets.UTF_8))
+                val text = SystemFileSystem.source(path).buffered().use { it.readString() }
+                json.decodeFromString(PluginStoreState.serializer(), text)
             }.getOrDefault(PluginStoreState())
         }
 
         private fun writeState(stateFile: File, state: PluginStoreState, json: Json) {
-            stateFile.parentFile?.mkdirs()
-            stateFile.writeText(json.encodeToString(PluginStoreState.serializer(), state), Charsets.UTF_8)
+            val path = Path(stateFile.path)
+            path.parent?.let { SystemFileSystem.createDirectories(it) }
+            val text = json.encodeToString(PluginStoreState.serializer(), state)
+            SystemFileSystem.sink(path).buffered().use { it.writeString(text) }
         }
 
         private fun computeFingerprint(

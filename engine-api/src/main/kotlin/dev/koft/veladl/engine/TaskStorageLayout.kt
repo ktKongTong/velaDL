@@ -2,7 +2,6 @@ package dev.koft.veladl.engine
 
 import dev.koft.veladl.domain.model.TorrentFileEntry
 import java.io.File
-import java.util.Locale
 
 data class FinalizeTaskResult(
     val finalSaveDir: File,
@@ -23,7 +22,7 @@ object TaskStorageLayout {
     const val WORKING_ROOT_NAME = ".tasks"
 
     fun workingDir(downloadRoot: File, infoHash: String): File =
-        File(File(downloadRoot, WORKING_ROOT_NAME), infoHash.trim().lowercase(Locale.ROOT))
+        File(File(downloadRoot, WORKING_ROOT_NAME), infoHash.trim().lowercase())
 
     fun isWorkingDir(downloadRoot: File, dir: File): Boolean = runCatching {
         val workingRoot = File(downloadRoot, WORKING_ROOT_NAME).canonicalFile

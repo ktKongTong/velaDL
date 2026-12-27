@@ -7,6 +7,7 @@ import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.MediaSource
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -16,8 +17,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.net.URLEncoder
-import java.util.Locale
 
 private const val DEFAULT_BANGUMI_ORIGIN = "https://api.bgm.tv"
 
@@ -132,7 +131,7 @@ class BangumiApiClient(
         baseKeyword: String,
         season: Int?,
     ): MediaInfo? {
-        val encoded = URLEncoder.encode(queryKeyword, Charsets.UTF_8.name()).replace("+", "%20")
+        val encoded = queryKeyword.encodeURLParameter(spaceToPlus = false)
         val origin = currentBaseUrl()
         val auth = authHeader()
         val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
@@ -301,7 +300,7 @@ class BangumiApiClient(
         }
 
         private fun normalizeForMatch(raw: String): String =
-            raw.lowercase(Locale.ROOT).replace(KEY_STRIP_REGEX, "")
+            raw.lowercase().replace(KEY_STRIP_REGEX, "")
 
         private fun JsonObject.toMediaInfo(): MediaInfo? {
             val id = this["id"].asJsonLongOrNull() ?: return null

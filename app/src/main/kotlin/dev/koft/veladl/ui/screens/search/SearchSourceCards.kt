@@ -46,7 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.MediaSource
 import dev.koft.veladl.ui.components.PosterThumbnail
-import java.util.Locale
+import dev.koft.veladl.domain.model.formatOneDecimal
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,7 +69,7 @@ fun MediaMetadataLine(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = String.format(Locale.US, "%.1f", rating),
+                        text = formatOneDecimal(rating),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum",

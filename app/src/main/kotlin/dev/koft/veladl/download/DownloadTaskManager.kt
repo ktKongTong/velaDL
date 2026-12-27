@@ -42,7 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 data class TaskStartResult(
     val task: DownloadTask,
@@ -72,6 +73,7 @@ internal fun remainingDownloadBytes(task: DownloadTask): Long =
  * Owns deduplication, sticky task-to-engine binding, persistence, concurrency queue scheduling,
  * playback bandwidth preemption, restore, pause/resume, and race-free deletion.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class DownloadTaskManager internal constructor(
     private val taskRepository: TaskRepository,
     private val engineRegistry: EngineRegistry,
@@ -901,7 +903,7 @@ class DownloadTaskManager internal constructor(
         if (clearedPriority) {
             notifyProvidersPlaybackPriority(null, throttleBackground = false)
         }
-        val currentStreaming = activeStreamingTarget.get()
+        val currentStreaming = activeStreamingTarget.load()
         if (currentStreaming != null && currentStreaming.first == id) {
             activeStreamingTarget.compareAndSet(currentStreaming, null)
         }
@@ -933,7 +935,7 @@ class DownloadTaskManager internal constructor(
             try {
                 if (id in deletingSet) continue
                 val latest = taskRepository.getTask(id) ?: continue
-                val streamingTarget = activeStreamingTarget.get()
+                val streamingTarget = activeStreamingTarget.load()
                 val streamingIdx = if (streamingTarget != null && streamingTarget.first == id) {
                     streamingTarget.second
                 } else {
@@ -994,26 +996,26 @@ class DownloadTaskManager internal constructor(
     fun markStreamingFile(taskId: String?, fileIndex: Int?) {
         if (!taskId.isNullOrBlank() && fileIndex != null) {
             val normalized = taskId.lowercase()
-            activeStreamingTarget.set(normalized to fileIndex)
-            val cached = streamingTaskCache.get()
+            activeStreamingTarget.store(normalized to fileIndex)
+            val cached = streamingTaskCache.load()
             if (cached != null && !cached.infoHash.equals(normalized, ignoreCase = true)) {
-                streamingTaskCache.set(null)
+                streamingTaskCache.store(null)
             }
         } else {
-            activeStreamingTarget.set(null)
-            streamingTaskCache.set(null)
+            activeStreamingTarget.store(null)
+            streamingTaskCache.store(null)
         }
     }
 
     private suspend fun getTaskFast(taskId: String): DownloadTask? {
         val normalized = taskId.lowercase()
-        val cached = streamingTaskCache.get()
+        val cached = streamingTaskCache.load()
         if (cached != null && cached.infoHash.equals(normalized, ignoreCase = true)) {
             return cached
         }
         return taskRepository.getTask(normalized)?.also { fetched ->
-            if (activeStreamingTarget.get()?.first == normalized) {
-                streamingTaskCache.set(fetched)
+            if (activeStreamingTarget.load()?.first == normalized) {
+                streamingTaskCache.store(fetched)
             }
         }
     }
@@ -1123,9 +1125,9 @@ class DownloadTaskManager internal constructor(
             val existing = taskRepository.getTask(id) ?: return@withLock
             val updated = existing.copy(cloudMirrorUrl = normalized)
             taskRepository.upsertTask(updated)
-            val cached = streamingTaskCache.get()
+            val cached = streamingTaskCache.load()
             if (cached != null && cached.infoHash.equals(id, ignoreCase = true)) {
-                streamingTaskCache.set(updated)
+                streamingTaskCache.store(updated)
             }
             val engine = engineFor(updated)
             if (engine != null && engine.descriptor.supports(EngineCapability.CLOUD_MIRROR)) {
@@ -1210,9 +1212,9 @@ class DownloadTaskManager internal constructor(
                     errorMessage = if (allSelectedDone || wasCompleted) null else existing.errorMessage,
                 )
                 taskRepository.upsertTask(nextTask)
-                val cached = streamingTaskCache.get()
+                val cached = streamingTaskCache.load()
                 if (cached != null && cached.infoHash.equals(id, ignoreCase = true)) {
-                    streamingTaskCache.set(nextTask)
+                    streamingTaskCache.store(nextTask)
                 }
 
                 val engine = engineFor(nextTask)

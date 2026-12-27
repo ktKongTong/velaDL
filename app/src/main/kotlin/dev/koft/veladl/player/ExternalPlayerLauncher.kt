@@ -8,7 +8,6 @@ import androidx.core.content.FileProvider
 import dev.koft.veladl.domain.model.guessVideoMimeType
 import dev.koft.veladl.domain.model.isVideoFileName
 import java.io.File
-import java.util.Locale
 
 sealed interface PlayerLaunchResult {
     data object Launched : PlayerLaunchResult
@@ -129,7 +128,7 @@ object ExternalPlayerLauncher {
 
     private fun resolveLocalOpenMimeType(fileName: String): String {
         if (isVideoFileName(fileName)) return guessVideoMimeType(fileName)
-        return when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
             "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav" -> "audio/*"
             "pdf" -> "application/pdf"
             "srt", "ass", "ssa", "vtt", "txt" -> "text/plain"

@@ -3,7 +3,7 @@ package dev.koft.veladl.ui.screens.tasks
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.model.formatSpeed
-import java.util.Locale
+import dev.koft.veladl.domain.model.formatOneDecimal
 
 internal val ACTIVE_TASK_STATUSES: Set<TaskStatus> = setOf(
     TaskStatus.PARSING,
@@ -39,7 +39,7 @@ internal fun formatProgressPercent(progress: Float): String {
     return when {
         pct <= 0f -> "0%"
         pct >= 99.95f -> "100%"
-        else -> String.format(Locale.US, "%.1f%%", pct)
+        else -> "${formatOneDecimal(pct.toDouble())}%"
     }
 }
 

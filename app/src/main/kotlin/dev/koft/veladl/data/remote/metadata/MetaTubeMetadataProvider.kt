@@ -8,12 +8,11 @@ import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.MediaSource
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import java.net.URLEncoder
-import java.util.Locale
 
 /**
  * Self-hosted MetaTube Server (`metatube-server` v1 HTTP API) client for adult movie metadata.
@@ -57,8 +56,8 @@ class MetaTubeApiClient(
         val id = rest.substringAfter(':', missingDelimiterValue = "")
         if (provider.isBlank() || id.isBlank()) return match
 
-        val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
-        val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
+        val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
+        val encodedId = id.encodeURLParameter(spaceToPlus = false)
         val detailRaw = try {
             metadataCall {
                 api.fetchMovieDetail(
@@ -133,8 +132,8 @@ class MetaTubeApiClient(
                 else -> rawTitle
             }
 
-            val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
-            val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
+            val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
+            val encodedId = id.encodeURLParameter(spaceToPlus = false)
             val coverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
             val backdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
 
@@ -171,7 +170,7 @@ class MetaTubeApiClient(
                 }
                 .take(12)
                 .map { imgUrl ->
-                    val encodedImg = URLEncoder.encode(imgUrl, Charsets.UTF_8.name())
+                    val encodedImg = imgUrl.encodeURLParameter(spaceToPlus = true)
                     "$origin/v1/images/backdrop/$encodedProvider/$encodedId?url=$encodedImg"
                 }
             val subjectUrl = obj["homepage"].asJsonStringOrNull()?.trim()?.takeIf { it.startsWith("http") }
@@ -209,7 +208,7 @@ class MetaTubeApiClient(
             if (!trimmed.startsWith("{")) return null
             val root = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
             val data = root["data"] as? JsonArray ?: return null
-            val normQuery = queryCode.lowercase(Locale.ROOT).replace("-", "").replace("_", "")
+            val normQuery = queryCode.lowercase().replace("-", "").replace("_", "")
 
             val candidates = data.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
@@ -233,7 +232,7 @@ class MetaTubeApiClient(
                 val summary = rawSummary ?: actors.takeIf { it.isNotEmpty() }?.joinToString("、")?.let { "演员：$it" }
                 val homepage = obj["homepage"].asJsonStringOrNull()?.trim()?.takeIf { it.startsWith("http") }
 
-                val normNum = number.lowercase(Locale.ROOT).replace("-", "").replace("_", "")
+                val normNum = number.lowercase().replace("-", "").replace("_", "")
                 val exactMatch = normNum.isNotEmpty() && normNum == normQuery
                 val prefRank = PREFERRED_PROVIDERS.indexOfFirst { it.equals(provider, ignoreCase = true) }
                     .let { if (it >= 0) PREFERRED_PROVIDERS.size - it else 0 }
@@ -242,8 +241,8 @@ class MetaTubeApiClient(
                     (if (actors.isNotEmpty()) 10 else 0) +
                     prefRank
 
-                val encodedProvider = URLEncoder.encode(provider, Charsets.UTF_8.name()).replace("+", "%20")
-                val encodedId = URLEncoder.encode(id, Charsets.UTF_8.name()).replace("+", "%20")
+                val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
+                val encodedId = id.encodeURLParameter(spaceToPlus = false)
                 val proxyCoverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
                 val proxyBackdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
 
@@ -281,7 +280,7 @@ class MetaTubeMetadataProvider(
 
     override fun cacheKey(result: MagnetResult, parsed: ParsedReleaseTitle): String? {
         val code = AdultReleaseCodeExtractor.extract(result.title) ?: return null
-        return "adult:${code.lowercase(Locale.ROOT)}"
+        return "adult:${code.lowercase()}"
     }
 
     override suspend fun resolve(

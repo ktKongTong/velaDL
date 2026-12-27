@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
+import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
+import dev.koft.veladl.data.engineplugin.EnginePluginManager
+import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginProbeResult
 import dev.koft.veladl.data.remote.AppProxyConfig
@@ -71,6 +74,7 @@ class SettingsViewModel(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
     val pluginManager: PluginManager,
+    val enginePluginManager: EnginePluginManager,
     private val metaTubeClient: MetaTubeApiClient,
     private val bangumiClient: BangumiApiClient,
     private val imdbClient: dev.koft.veladl.data.remote.metadata.ImdbMetadataClient,
@@ -91,6 +95,24 @@ class SettingsViewModel(
     val manifestsById: Map<String, PluginManifest>
         get() = pluginManager.manifestsById()
     val userPluginIds: StateFlow<Set<String>> = pluginManager.userPluginIdsFlow
+    val enginePlugins: StateFlow<List<InstalledEnginePlugin>> = enginePluginManager.pluginsFlow
+    val enginePluginRestartRequired: StateFlow<Boolean> = enginePluginManager.restartRequiredFlow
+
+    suspend fun installEnginePluginFromUrl(url: String): Result<EnginePluginInstallResult> =
+        enginePluginManager.installFromUrl(url)
+
+    suspend fun installEnginePluginFromUri(uri: android.net.Uri): Result<EnginePluginInstallResult> =
+        enginePluginManager.installFromUri(appContext.contentResolver, uri)
+
+    fun removeEnginePlugin(pluginId: String) {
+        viewModelScope.launch {
+            enginePluginManager.scheduleRemoval(pluginId)
+        }
+    }
+
+    fun restartApp(activityContext: Context) {
+        enginePluginManager.restartApp(activityContext)
+    }
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
     // Default placeholder avoids synchronous ConnectivityManager Binder IPC during ViewModel construction;

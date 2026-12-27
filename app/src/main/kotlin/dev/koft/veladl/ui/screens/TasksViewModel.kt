@@ -41,7 +41,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
 import java.util.concurrent.ConcurrentHashMap
 
 enum class TaskFilter(val label: String) {
@@ -566,7 +567,7 @@ class TasksViewModel(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val bytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = ByteArrayOutputStream()
+                        val out = Buffer()
                         val buf = ByteArray(16 * 1024)
                         var total = 0
                         while (true) {
@@ -578,7 +579,7 @@ class TasksViewModel(
                             }
                             out.write(buf, 0, read)
                         }
-                        out.toByteArray()
+                        out.readByteArray()
                     } ?: error("无法读取所选文件")
                     linkResolverPipeline.resolveTorrentMetadata(
                         input = DownloadInput.LocalTorrent(uriString = uri.toString(), bytes = bytes),

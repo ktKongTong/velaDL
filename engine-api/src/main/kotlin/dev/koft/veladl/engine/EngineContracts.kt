@@ -1,15 +1,13 @@
 package dev.koft.veladl.engine
 
-import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.MediaInfo
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
+import dev.koft.veladl.domain.model.StreamingStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
-import java.util.Locale
 
 /**
  * Open, extensible identifier for a download engine backend.
@@ -28,13 +26,11 @@ value class EngineId(val value: String) {
     companion object {
         const val LIBTORRENT_VALUE: String = "libtorrent"
         const val ANACROLIX_VALUE: String = "anacrolix"
-        const val EXTERNAL_VALUE: String = "external"
 
         val LIBTORRENT: EngineId = EngineId(LIBTORRENT_VALUE)
         val ANACROLIX: EngineId = EngineId(ANACROLIX_VALUE)
-        val EXTERNAL: EngineId = EngineId(EXTERNAL_VALUE)
 
-        fun normalizeRaw(raw: String): String = raw.trim().lowercase(Locale.ROOT)
+        fun normalizeRaw(raw: String): String = raw.trim().lowercase()
     }
 }
 
@@ -75,7 +71,7 @@ enum class EngineCapability {
 
 /**
  * Static metadata describing a download engine's identity, supported protocol families, and capabilities.
- * A single engine (e.g. `external` or `aria2`) may declare multiple [ProtocolFamily] entries.
+ * A single engine (e.g. `aria2` or a dynamic plugin) may declare multiple [ProtocolFamily] entries.
  */
 data class EngineDescriptor(
     val id: EngineId,
@@ -97,7 +93,7 @@ data class EngineDescriptor(
  */
 data class EngineNetworkConfig(
     val dhtEnabled: Boolean = true,
-    val dhtBootstrapNodes: String = AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
+    val dhtBootstrapNodes: String = DEFAULT_DHT_BOOTSTRAP_NODES,
     val extraTrackers: List<String> = emptyList(),
     val maxConnections: Int = 300,
     val downloadLimitKbps: Int = 0,
@@ -111,24 +107,8 @@ data class EngineNetworkConfig(
     val cloudSeedBaseUrl: String = "",
 ) {
     companion object {
-        fun fromSettings(
-            settings: AppSettings,
-            extraTrackers: List<String> = settings.effectiveTrackers,
-        ): EngineNetworkConfig = EngineNetworkConfig(
-            dhtEnabled = settings.dhtEnabled,
-            dhtBootstrapNodes = settings.dhtBootstrapNodes,
-            extraTrackers = extraTrackers,
-            maxConnections = settings.maxConnections,
-            downloadLimitKbps = settings.downloadLimitKbps,
-            uploadLimitKbps = settings.uploadLimitKbps,
-            preferTcpSpeed = settings.preferTcpSpeed,
-            enableUtp = settings.enableUtp,
-            forceEncryption = settings.forceEncryption,
-            ipv6Mode = settings.ipv6Mode,
-            streamingStrategy = settings.streamingStrategy,
-            webSeedEnabled = settings.webSeedEnabled,
-            cloudSeedBaseUrl = settings.cloudSeedBaseUrl,
-        )
+        const val DEFAULT_DHT_BOOTSTRAP_NODES =
+            "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.silotis.us:6881"
     }
 }
 
@@ -199,7 +179,7 @@ sealed interface DownloadSpec {
  *
  * Optional intrinsic engine capabilities are expressed via separate interfaces:
  * - [RangeReadable]: random-access byte-range reading while downloading (streaming/seek)
- * - [StreamUrlProvider]: engine-hosted local playback URL (e.g. External VodPlayServer)
+ * - [StreamUrlProvider]: engine-hosted local playback URL
  * - [TaskPrioritySchedulable]: dynamic bandwidth/connection prioritization across active tasks
  * - [TorrentCapability]: BitTorrent metadata parsing, sequential flag, and web-seed mirrors
  */
@@ -270,9 +250,8 @@ interface RangeReadable {
 }
 
 /**
- * Optional capability for engines that expose a local playback URL directly (e.g. External's
- * built-in `VodPlayServer` via `getLocalUrl`) so external players can connect without an extra
- * localhost proxy hop through `LocalStreamServer`.
+ * Optional capability for engines that expose a local playback URL directly so external players
+ * can connect without an extra localhost proxy hop through `LocalStreamServer`.
  */
 interface StreamUrlProvider {
     fun localStreamUrl(task: DownloadTask, fileIndex: Int): String?

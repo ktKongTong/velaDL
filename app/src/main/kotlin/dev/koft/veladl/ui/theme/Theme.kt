@@ -55,8 +55,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.io.asOutputStream
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 enum class VelaThemePreset(
@@ -408,7 +411,9 @@ object ThemePresetStore {
         val w = (bmp.width * scale).roundToInt().coerceAtLeast(1)
         val h = (bmp.height * scale).roundToInt().coerceAtLeast(1)
         val scaled = if (w == bmp.width && h == bmp.height) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
-        FileOutputStream(dest).use { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }
+        SystemFileSystem.sink(Path(dest.path)).buffered().asOutputStream().use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        }
         if (scaled !== bmp) scaled.recycle()
     }
     fun preloadWallpaperAsync(context: Context) {
@@ -647,7 +652,7 @@ object ThemePresetStore {
                 val w = (src.width * scale).roundToInt().coerceAtLeast(1)
                 val h = (src.height * scale).roundToInt().coerceAtLeast(1)
                 val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
-                FileOutputStream(thumbFile).use { out ->
+                SystemFileSystem.sink(Path(thumbFile.path)).buffered().asOutputStream().use { out ->
                     scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
                 if (scaled !== src) scaled.recycle()
@@ -676,7 +681,7 @@ object ThemePresetStore {
             val w = (src.width * scale).roundToInt().coerceAtLeast(1)
             val h = (src.height * scale).roundToInt().coerceAtLeast(1)
             val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
-            FileOutputStream(thumbFile).use { out ->
+            SystemFileSystem.sink(Path(thumbFile.path)).buffered().asOutputStream().use { out ->
                 scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
             if (scaled !== src) scaled.recycle()

@@ -5,7 +5,7 @@ import dev.koft.veladl.domain.model.DownloadStorageMode
 /**
  * Thread-safe runtime registry for [DownloadEngine] implementations.
  *
- * A single engine (e.g. `external` or `aria2`) may support multiple [ProtocolFamily] entries.
+ * A single engine (e.g. `aria2` or a dynamic plugin) may support multiple [ProtocolFamily] entries.
  *
  * Enforces sticky task-level binding:
  * - Newly created tasks pick the current default engine for their [ProtocolFamily] (or the
@@ -15,7 +15,7 @@ import dev.koft.veladl.domain.model.DownloadStorageMode
  *   silently swapping engines.
  */
 class EngineRegistry(
-    initialDefaultTorrentEngineId: String = EngineId.EXTERNAL_VALUE,
+    initialDefaultTorrentEngineId: String = EngineId.LIBTORRENT_VALUE,
     initialDefaultHttpEngineId: String? = null,
 ) {
     private val lock = Any()
@@ -24,7 +24,7 @@ class EngineRegistry(
 
     init {
         defaultsByFamily[ProtocolFamily.TORRENT] = EngineId.normalizeRaw(initialDefaultTorrentEngineId)
-            .ifEmpty { EngineId.EXTERNAL_VALUE }
+            .ifEmpty { EngineId.LIBTORRENT_VALUE }
         initialDefaultHttpEngineId
             ?.let(EngineId::normalizeRaw)
             ?.takeIf { it.isNotEmpty() }
@@ -32,7 +32,7 @@ class EngineRegistry(
     }
 
     val defaultTorrentEngineId: String
-        get() = synchronized(lock) { defaultsByFamily[ProtocolFamily.TORRENT] ?: EngineId.EXTERNAL_VALUE }
+        get() = synchronized(lock) { defaultsByFamily[ProtocolFamily.TORRENT] ?: EngineId.LIBTORRENT_VALUE }
 
     /**
      * Registers or replaces an engine under its normalized descriptor ID.

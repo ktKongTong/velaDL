@@ -1,9 +1,10 @@
 package dev.koft.veladl.data.remote
 
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.readByteArray
 import okhttp3.Authenticator
 import okhttp3.Credentials
-import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.net.Authenticator as JvmAuthenticator
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
@@ -11,9 +12,9 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 enum class AppProxyMode(val label: String, val scheme: String) {
     DIRECT("直连", ""),
@@ -226,7 +227,7 @@ data class AppProxyConfig(
         }
 
         internal fun percentDecodeUserInfo(value: String): String {
-            val out = ByteArrayOutputStream(value.length)
+            val out = Buffer()
             var i = 0
             while (i < value.length) {
                 val ch = value[i]
@@ -234,15 +235,15 @@ data class AppProxyConfig(
                     val hi = value[i + 1].digitToIntOrNull(16)
                     val lo = value[i + 2].digitToIntOrNull(16)
                     if (hi != null && lo != null) {
-                        out.write((hi shl 4) or lo)
+                        out.writeByte(((hi shl 4) or lo).toByte())
                         i += 3
                         continue
                     }
                 }
-                out.write(ch.toString().toByteArray(Charsets.UTF_8))
+                out.write(ch.toString().encodeToByteArray())
                 i += 1
             }
-            return String(out.toByteArray(), Charsets.UTF_8)
+            return out.readByteArray().decodeToString()
         }
     }
 }
@@ -254,6 +255,7 @@ data class AppProxyConfig(
  * Uses [InetSocketAddress.createUnresolved] so DNS resolution for proxied requests is delegated
  * to the proxy server (important for SOCKS5 and blocked domains).
  */
+@OptIn(ExperimentalAtomicApi::class)
 class DynamicAppProxySelector(
     initial: AppProxyConfig = AppProxyConfig.DIRECT,
 ) : ProxySelector() {
@@ -296,7 +298,7 @@ class DynamicAppProxySelector(
     override fun select(uri: URI?): List<Proxy> {
         val proxy = cachedProxy
         if (proxy === Proxy.NO_PROXY) return NO_PROXY_LIST
-        val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
+        val host = uri?.host?.lowercase().orEmpty()
         if (isLoopbackHost(host)) return NO_PROXY_LIST
         return listOf(proxy)
     }
@@ -311,13 +313,13 @@ class DynamicAppProxySelector(
         private val socksAuthenticatorInstalled = AtomicBoolean(false)
 
         internal fun isLoopbackHost(host: String): Boolean {
-            val h = host.trim().trim('[', ']').lowercase(Locale.ROOT)
+            val h = host.trim().trim('[', ']').lowercase()
             return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0:0:0:0:0:0:0:1"
         }
 
         private fun syncSocksAuthConfig(config: AppProxyConfig) {
             if (config.isEnabled && config.mode == AppProxyMode.SOCKS5 && config.hasAuth) {
-                activeSocksConfig.set(config)
+                activeSocksConfig.store(config)
                 if (socksAuthenticatorInstalled.compareAndSet(false, true)) {
                     JvmAuthenticator.setDefault(
                         object : JvmAuthenticator() {
@@ -327,7 +329,7 @@ class DynamicAppProxySelector(
                     )
                 }
             } else {
-                activeSocksConfig.set(AppProxyConfig.DIRECT)
+                activeSocksConfig.store(AppProxyConfig.DIRECT)
             }
         }
 
@@ -335,7 +337,7 @@ class DynamicAppProxySelector(
             requestorType: JvmAuthenticator.RequestorType?,
             port: Int,
         ): PasswordAuthentication? {
-            val cfg = activeSocksConfig.get()
+            val cfg = activeSocksConfig.load()
             if (requestorType != JvmAuthenticator.RequestorType.PROXY) return null
             if (!cfg.isEnabled || cfg.mode != AppProxyMode.SOCKS5 || !cfg.hasAuth) return null
             if (port > 0 && port != cfg.port) return null

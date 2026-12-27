@@ -40,7 +40,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.net.InetAddress
 import java.net.URI
-import java.util.Locale
 
 /**
  * Sandboxed QuickJS runtime for JSON+JS declarative search plugins.
@@ -210,7 +209,7 @@ class QuickJsPluginRuntime(
             function("log") { args ->
                 val level = args.getOrNull(0)?.toString().orEmpty()
                 val msg = args.getOrNull(1)?.toString().orEmpty()
-                when (level.lowercase(Locale.ROOT)) {
+                when (level.lowercase()) {
                     "error", "e" -> Log.e("Plugin:$pluginId", msg)
                     "warn", "w" -> Log.w("Plugin:$pluginId", msg)
                     else -> Log.d("Plugin:$pluginId", msg)
@@ -232,7 +231,7 @@ class QuickJsPluginRuntime(
         val request = runCatching { json.parseToJsonElement(requestJson) as? JsonObject }.getOrNull()
             ?: throw IllegalArgumentException("无效的 fetch 请求")
         val url = request.stringField("url").trim()
-        val method = request.stringField("method").trim().ifEmpty { "GET" }.uppercase(Locale.ROOT)
+        val method = request.stringField("method").trim().ifEmpty { "GET" }.uppercase()
         val body = request.nullableStringField("body")
         val headers = (request["headers"] as? JsonObject)?.let { parseHeadersObject(it) }.orEmpty()
 
@@ -286,7 +285,7 @@ class QuickJsPluginRuntime(
     private fun buildResponsePayload(fetched: FetchedResponse): String {
         val responseHeaders = buildJsonObject {
             fetched.headers.entries().forEach { (name, values) ->
-                put(name.lowercase(Locale.ROOT), values.joinToString(", "))
+                put(name.lowercase(), values.joinToString(", "))
             }
         }
         return buildJsonObject {

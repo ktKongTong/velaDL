@@ -2,12 +2,14 @@ package dev.koft.veladl
 
 import android.app.Application
 import android.util.Log
+import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.di.appModule
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.CellularDownloadGuard
+import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,11 @@ class VelaApplication : Application() {
         ThemePresetStore.preloadWallpaperAsync(this)
 
         val koin = GlobalContext.get()
+        val engineRegistry = koin.get<EngineRegistry>()
+        val enginePluginManager = koin.get<EnginePluginManager>()
+        // Load installed dynamic engine plugins before first UI / DownloadTaskManager access.
+        enginePluginManager.initializeAndLoad(engineRegistry)
+
         val pluginManager = koin.get<PluginManager>()
         val proxySelector = koin.get<DynamicAppProxySelector>()
         val settingsRepository = koin.get<SettingsRepository>()

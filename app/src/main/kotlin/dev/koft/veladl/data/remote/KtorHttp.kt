@@ -10,8 +10,9 @@ import io.ktor.http.contentLength
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
 import okhttp3.OkHttpClient
-import java.io.ByteArrayOutputStream
 
 internal const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000L
 internal const val DEFAULT_SOCKET_TIMEOUT_MS = 20_000L
@@ -38,14 +39,14 @@ suspend fun HttpResponse.readBytesBounded(maxBytes: Int): ByteArray {
 }
 
 suspend fun ByteReadChannel.readBytesBounded(maxBytes: Int): ByteArray {
-    val out = ByteArrayOutputStream()
+    val out = Buffer()
     val buffer = ByteArray(8 * 1024)
     try {
         while (true) {
             val read = readAvailable(buffer, 0, buffer.size)
             if (read == -1) break
             if (read == 0) continue
-            if (out.size() + read > maxBytes) {
+            if (out.size + read > maxBytes) {
                 throw ResponseTooLargeException(maxBytes)
             }
             out.write(buffer, 0, read)
@@ -54,5 +55,5 @@ suspend fun ByteReadChannel.readBytesBounded(maxBytes: Int): ByteArray {
         cancel(t)
         throw t
     }
-    return out.toByteArray()
+    return out.readByteArray()
 }

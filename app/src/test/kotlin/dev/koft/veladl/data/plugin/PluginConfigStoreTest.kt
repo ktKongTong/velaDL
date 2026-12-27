@@ -1,6 +1,7 @@
 package dev.koft.veladl.data.plugin
 
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
+import kotlinx.io.files.Path
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -27,9 +28,9 @@ class PluginConfigStoreTest {
                 enabled = true,
                 config = mapOf("baseUrl" to "https://mirror.example.com"),
             )
-            PluginConfigStore.write(file, override, json)
+            PluginConfigStore.write(Path(file.path), override, json)
             assertTrue(file.isFile)
-            assertEquals(override, PluginConfigStore.read(file, json))
+            assertEquals(override, PluginConfigStore.read(Path(file.path), json))
         } finally {
             dir.deleteRecursively()
         }
@@ -39,9 +40,9 @@ class PluginConfigStoreTest {
     fun `missing or malformed config returns null`() {
         val dir = Files.createTempDirectory("plugin_config_test").toFile()
         try {
-            assertNull(PluginConfigStore.read(File(dir, "missing.json"), json))
+            assertNull(PluginConfigStore.read(Path(File(dir, "missing.json").path), json))
             val bad = File(dir, PluginConfigStore.CONFIG_FILE_NAME).apply { writeText("{not json") }
-            assertNull(PluginConfigStore.read(bad, json))
+            assertNull(PluginConfigStore.read(Path(bad.path), json))
         } finally {
             dir.deleteRecursively()
         }
@@ -56,7 +57,7 @@ class PluginConfigStoreTest {
                 enabled = false,
                 config = mapOf("baseUrl" to "https://demo.example.com"),
             )
-            PluginConfigStore.write(configFile, override, json)
+            PluginConfigStore.write(Path(configFile.path), override, json)
             val manifest = """{"id":"demo_source","name":"Demo Source","version":"1.0.0"}"""
             val pkg = PluginPackageInstaller.parse(
                 zipOf(
@@ -69,7 +70,7 @@ class PluginConfigStoreTest {
             )
             PluginPackageInstaller.installToDir(dir, pkg, json)
             assertTrue(File(dir, "main.js").isFile)
-            assertEquals(override, PluginConfigStore.read(configFile, json))
+            assertEquals(override, PluginConfigStore.read(Path(configFile.path), json))
         } finally {
             dir.deleteRecursively()
         }

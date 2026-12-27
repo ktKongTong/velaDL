@@ -1,6 +1,7 @@
 package dev.koft.veladl.data.plugin
 
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
+import kotlinx.io.files.Path
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,7 +62,7 @@ class PluginRegistryStorageTest {
 
             PluginRegistry.seedBundledPlugins(pluginsDir, stateFile, v1, json)
             val pluginDir = File(pluginsDir, "nyaa_rss")
-            PluginConfigStore.write(File(pluginDir, PluginConfigStore.CONFIG_FILE_NAME), PluginSourceOverride(enabled = false), json)
+            PluginConfigStore.write(Path(File(pluginDir, PluginConfigStore.CONFIG_FILE_NAME).path), PluginSourceOverride(enabled = false), json)
             assertTrue(pluginDir.isDirectory)
 
             PluginRegistry.removePluginFromDir(pluginsDir, stateFile, "nyaa_rss", json)
@@ -91,7 +92,7 @@ class PluginRegistryStorageTest {
                 ),
             )
             PluginRegistry.seedBundledPlugins(pluginsDir, stateFile, v1, json)
-            PluginConfigStore.write(File(pluginsDir, "nyaa_rss/config.json"), override, json)
+            PluginConfigStore.write(Path(File(pluginsDir, "nyaa_rss/config.json").path), override, json)
 
             // User installed a custom package over mikan_rss.
             File(pluginsDir, "mikan_rss/main.js").writeText("export function search(){/*user*/}")
@@ -106,7 +107,7 @@ class PluginRegistryStorageTest {
             PluginRegistry.seedBundledPlugins(pluginsDir, stateFile, v2, json)
 
             assertTrue(File(pluginsDir, "nyaa_rss/main.js").readText().contains("v2"))
-            assertEquals(override, PluginConfigStore.read(File(pluginsDir, "nyaa_rss/config.json"), json))
+            assertEquals(override, PluginConfigStore.read(Path(File(pluginsDir, "nyaa_rss/config.json").path), json))
             assertTrue(File(pluginsDir, "mikan_rss/main.js").readText().contains("user"))
         } finally {
             root.deleteRecursively()

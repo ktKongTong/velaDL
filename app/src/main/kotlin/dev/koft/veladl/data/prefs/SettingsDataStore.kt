@@ -92,7 +92,7 @@ class SettingsDataStore(
             torrentEngineId = prefs[Keys.torrentEngine]
                 ?.let(EngineId::normalizeRaw)
                 ?.takeIf { it.isNotEmpty() }
-                ?: EngineId.EXTERNAL_VALUE,
+                ?: EngineId.LIBTORRENT_VALUE,
             sequentialStreaming = prefs[Keys.sequentialStreaming] ?: false,
             streamingStrategy = prefs[Keys.streamingStrategy]
                 ?.let { raw -> runCatching { StreamingStrategy.valueOf(raw) }.getOrNull() }

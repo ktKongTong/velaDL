@@ -1,7 +1,10 @@
 package dev.koft.veladl.di
 
+import android.content.Intent
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import dev.koft.veladl.data.engineplugin.EnginePluginManager
+import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.data.local.AppDatabase
 import dev.koft.veladl.data.media.DefaultMediaMetadataResolver
 import dev.koft.veladl.data.media.MediaMetadataResolver
@@ -51,7 +54,6 @@ import dev.koft.veladl.resolver.MagnetLinkResolver
 import dev.koft.veladl.resolver.RemoteTorrentLinkResolver
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
-import dev.koft.veladl.torrent.ExternalEngineManager
 import dev.koft.veladl.torrent.TorrentEngineManager
 import dev.koft.veladl.ui.screens.SearchViewModel
 import dev.koft.veladl.ui.screens.SettingsViewModel
@@ -185,13 +187,25 @@ val appModule = module {
     single { TaskMediaScraper(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
-    single { ExternalEngineManager(androidContext(), get()) }
     // anacrolix not registered until libgojni.so packages libc++_shared.so.
     single {
         EngineRegistry().apply {
-            register(get<ExternalEngineManager>())
             register(get<TorrentEngineManager>())
         }
+    }
+    single {
+        val appContext = androidContext()
+        EnginePluginManager(
+            context = appContext,
+            httpClient = get(),
+            json = get(),
+            settingsRepository = get(),
+            onBeforeRestart = {
+                appContext.stopService(Intent(appContext, TorrentForegroundService::class.java))
+                get<LocalStreamServer>().stop()
+                get<EngineRegistry>().stopAll()
+            },
+        )
     }
     single<TorrentMetadataPort> {
         val registry: EngineRegistry = get()
@@ -238,5 +252,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

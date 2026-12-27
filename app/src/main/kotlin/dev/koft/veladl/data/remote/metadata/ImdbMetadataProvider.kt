@@ -7,12 +7,11 @@ import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.MediaSource
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import java.net.URLEncoder
-import java.util.Locale
 
 
 /**
@@ -69,7 +68,7 @@ class ImdbMetadataClient(
 
     private suspend fun fetchSuggestionJson(query: String): String {
         val bucket = resolveSuggestionBucket(query)
-        val encoded = URLEncoder.encode(query, Charsets.UTF_8.name()).replace("+", "%20")
+        val encoded = query.encodeURLParameter(spaceToPlus = false)
         val origin = normalizeScraperOrigin(suggestionBaseUrlProvider(), "https://v3.sg.media-imdb.com")
         return metadataCall {
             if (origin == "https://v3.sg.media-imdb.com") {
@@ -133,7 +132,7 @@ class ImdbMetadataClient(
         private val AMAZON_FULL_RES_REGEX = Regex("""\._V1_\.(jpg|jpeg|png|webp)$""", RegexOption.IGNORE_CASE)
 
         internal fun resolveSuggestionBucket(query: String): String {
-            val first = query.trim().lowercase(Locale.ROOT).firstOrNull() ?: return "x"
+            val first = query.trim().lowercase().firstOrNull() ?: return "x"
             return if (first in 'a'..'z' || first in '0'..'9') first.toString() else "x"
         }
 
@@ -155,7 +154,7 @@ class ImdbMetadataClient(
             val list = root["d"] as? JsonArray ?: return null
             val candidates = list.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
-                val id = obj["id"].asJsonStringOrNull()?.trim()?.lowercase(Locale.ROOT) ?: return@mapNotNull null
+                val id = obj["id"].asJsonStringOrNull()?.trim()?.lowercase() ?: return@mapNotNull null
                 if (!IMDB_ID_REGEX.matches(id)) return@mapNotNull null
                 val qid = obj["qid"].asJsonStringOrNull()?.trim()
                 if (qid == null || qid !in VALID_QIDS) return@mapNotNull null
@@ -193,7 +192,7 @@ class ImdbMetadataClient(
             if (!trimmed.startsWith("{")) return null
             val root = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
             val meta = root["meta"] as? JsonObject ?: return null
-            val id = meta["id"].asJsonStringOrNull()?.trim()?.lowercase(Locale.ROOT)
+            val id = meta["id"].asJsonStringOrNull()?.trim()?.lowercase()
                 ?.takeIf { IMDB_ID_REGEX.matches(it) }
                 ?: fallback?.imdbId
                 ?: return null
@@ -262,7 +261,7 @@ class ImdbMetadataClient(
         }
 
         private fun normalizeKey(raw: String): String =
-            raw.lowercase(Locale.ROOT).replace(KEY_STRIP_REGEX, "")
+            raw.lowercase().replace(KEY_STRIP_REGEX, "")
     }
 }
 

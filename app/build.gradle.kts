@@ -62,9 +62,6 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-        jniLibs {
-            useLegacyPackaging = true
-        }
     }
 }
 
@@ -87,6 +84,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
 
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.io.core)
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.androidx.datastore.preferences)
@@ -99,6 +97,8 @@ dependencies {
     implementation(libs.retrofit.converter.scalars)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
+
+    api(project(":engine-api"))
 
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)

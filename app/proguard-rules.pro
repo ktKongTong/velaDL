@@ -4,6 +4,20 @@
 -keep class go.** { *; }
 -dontwarn go.**
 
+# Dynamically loaded engine plugin API contracts (must not be obfuscated/shrunk)
+-keep interface dev.koft.veladl.engine.** { *; }
+-keep class dev.koft.veladl.engine.** { *; }
+-keep class dev.koft.veladl.domain.model.** { *; }
+
+# Host-shared runtime libraries used via compileOnly by dynamically loaded engine plugins
+-keep class kotlin.** { *; }
+-keep interface kotlin.** { *; }
+-keep class okhttp3.** { *; }
+-keep interface okhttp3.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keep interface kotlinx.coroutines.** { *; }
+-keep class kotlinx.serialization.json.** { *; }
+-keep interface kotlinx.serialization.json.** { *; }
 
 # kotlinx.serialization (official rules)
 -keepattributes *Annotation*, InnerClasses

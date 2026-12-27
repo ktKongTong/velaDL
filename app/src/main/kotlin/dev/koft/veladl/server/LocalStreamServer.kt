@@ -14,15 +14,18 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
-import java.io.IOException
+import io.ktor.http.decodeURLQueryComponent
+import io.ktor.http.encodeURLParameter
+import kotlinx.io.IOException
+import kotlinx.io.Sink
+import kotlinx.io.Source
+import kotlinx.io.asSink
+import kotlinx.io.asSource
+import kotlinx.io.buffered
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URLDecoder
-import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -30,8 +33,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.min
 
 data class StreamServerStatus(
@@ -52,6 +57,7 @@ data class StreamServerStatus(
  * Supports HTTP/1.1 keep-alive, concurrent player Range probes, and non-truncating buffering
  * waits via [DownloadTaskManager.readRange].
  */
+@OptIn(ExperimentalAtomicApi::class)
 class LocalStreamServer(
     private val downloadTaskManager: DownloadTaskManager,
     private val okHttpClient: OkHttpClient = OkHttpClient(),
@@ -81,7 +87,7 @@ class LocalStreamServer(
     @Synchronized
     fun ensureStarted(): StreamServerStatus {
         val current = _status.value
-        if (runningFlag.get() && serverSocket?.isClosed == false && current.port > 0) {
+        if (runningFlag.load() && serverSocket?.isClosed == false && current.port > 0) {
             return current
         }
 
@@ -96,7 +102,7 @@ class LocalStreamServer(
         sessionToken = token
         serverSocket = socket
         executor = pool
-        runningFlag.set(true)
+        runningFlag.store(true)
 
         val next = StreamServerStatus(
             running = true,
@@ -108,7 +114,7 @@ class LocalStreamServer(
         _status.value = next
 
         acceptThread = Thread {
-            while (runningFlag.get() && !socket.isClosed) {
+            while (runningFlag.load() && !socket.isClosed) {
                 val client = try {
                     socket.accept()
                 } catch (_: Throwable) {
@@ -131,7 +137,7 @@ class LocalStreamServer(
 
     fun buildStreamUrl(infoHash: String, fileIndex: Int, fileName: String): String {
         val started = ensureStarted()
-        val encodedName = URLEncoder.encode(fileName, Charsets.UTF_8.name())
+        val encodedName = fileName.encodeURLParameter(spaceToPlus = true)
             .replace("+", "%20")
         return "http://127.0.0.1:${started.port}/stream/${started.token}/$infoHash/$fileIndex/$encodedName"
     }
@@ -174,7 +180,7 @@ class LocalStreamServer(
 
     @Synchronized
     fun stop() {
-        runningFlag.set(false)
+        runningFlag.store(false)
         sessionToken = ""
         activeStreamSeq.clear()
         downloadTaskManager.markStreamingFile(null, null)
@@ -192,10 +198,10 @@ class LocalStreamServer(
         try {
             socket.use { client ->
                 client.soTimeout = SOCKET_SO_TIMEOUT_MS
-                val input = BufferedInputStream(client.getInputStream())
-                val output = BufferedOutputStream(client.getOutputStream())
+                val input = client.getInputStream().asSource().buffered()
+                val output = client.getOutputStream().asSink().buffered()
 
-                while (runningFlag.get() && !client.isClosed && !connectionAborted.get()) {
+                while (runningFlag.load() && !client.isClosed && !connectionAborted.load()) {
                     val requestLine = readHttpLine(input) ?: break
                     if (requestLine.isBlank()) continue
                     val parts = requestLine.split(" ")
@@ -245,7 +251,7 @@ class LocalStreamServer(
                     }
 
                     val fileName = if (segments.size >= 5) {
-                        runCatching { URLDecoder.decode(segments[4], Charsets.UTF_8.name()) }
+                        runCatching { segments[4].decodeURLQueryComponent(plusIsSpace = true) }
                             .getOrDefault("video.mp4")
                     } else {
                         "video.mp4"
@@ -287,17 +293,17 @@ class LocalStreamServer(
                     if (method == "GET" && !isBoundedProbe) {
                         val holder = activeStreamSeq.computeIfAbsent(streamKey) { AtomicLong(0L) }
                         seqHolder = holder
-                        mySeq = holder.incrementAndGet()
+                        mySeq = holder.incrementAndFetch()
                     } else {
                         seqHolder = null
                         mySeq = null
                     }
 
                     val isCancelled = {
-                        !runningFlag.get() ||
+                        !runningFlag.load() ||
                             client.isClosed ||
-                            connectionAborted.get() ||
-                            (seqHolder != null && mySeq != null && seqHolder.get() != mySeq)
+                            connectionAborted.load() ||
+                            (seqHolder != null && mySeq != null && seqHolder.load() != mySeq)
                     }
 
                     var remoteMirrorPair: Pair<Call, Response>? = null
@@ -369,7 +375,7 @@ class LocalStreamServer(
                             expectedLength = contentLength,
                             output = output,
                             isCancelled = isCancelled,
-                            onAbort = { connectionAborted.set(true) },
+                            onAbort = { connectionAborted.store(true) },
                         )
                     } else {
                         val firstBytes = initialBytes ?: ByteArray(0)
@@ -384,7 +390,7 @@ class LocalStreamServer(
                             end = end,
                             output = output,
                             isCancelled = isCancelled,
-                            onAbort = { connectionAborted.set(true) },
+                            onAbort = { connectionAborted.store(true) },
                         )
                     }
                     if (!completedFully || !keepAlive) {
@@ -397,7 +403,7 @@ class LocalStreamServer(
         } catch (_: Throwable) {
             // Ensure worker thread exits cleanly
         } finally {
-            connectionAborted.set(true)
+            connectionAborted.store(true)
         }
     }
 
@@ -462,7 +468,7 @@ class LocalStreamServer(
         call: Call,
         response: Response,
         expectedLength: Long,
-        output: BufferedOutputStream,
+        output: Sink,
         isCancelled: () -> Boolean,
         onAbort: () -> Unit,
     ): Boolean {
@@ -506,7 +512,7 @@ class LocalStreamServer(
         fileIndex: Int,
         startOffset: Long,
         end: Long,
-        output: BufferedOutputStream,
+        output: Sink,
         isCancelled: () -> Boolean,
         onAbort: () -> Unit,
     ): Boolean {
@@ -552,7 +558,7 @@ class LocalStreamServer(
     }
 
     private fun writeSimpleResponse(
-        output: BufferedOutputStream,
+        output: Sink,
         code: Int,
         reason: String,
         extraHeaders: String = "",
@@ -569,12 +575,12 @@ class LocalStreamServer(
         output.flush()
     }
 
-    private fun readHttpLine(input: BufferedInputStream): String? {
+    private fun readHttpLine(input: Source): String? {
         val sb = StringBuilder()
         var prev = -1
         while (true) {
-            val b = input.read()
-            if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (input.exhausted()) return if (sb.isEmpty()) null else sb.toString()
+            val b = input.readByte().toInt() and 0xFF
             if (b == '\n'.code) {
                 if (prev == '\r'.code && sb.isNotEmpty()) {
                     sb.setLength(sb.length - 1)

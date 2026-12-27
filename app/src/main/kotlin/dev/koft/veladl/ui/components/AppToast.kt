@@ -34,7 +34,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndIncrement
+import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.concurrent.atomics.updateAndFetch
 
 data class AppToastMessage(
     val id: Long,
@@ -48,6 +53,7 @@ data class AppToastMessage(
  * App-wide floating toast controller shared across screens and ViewModels.
  * Safe to call from any screen or coroutine without tying feedback lifetime to one route.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class AppToastController {
     private val nextId = AtomicLong(1L)
     private val currentFlow = MutableStateFlow<AppToastMessage?>(null)
@@ -61,7 +67,7 @@ class AppToastController {
     ) {
         if (message.isBlank()) return
         currentFlow.value = AppToastMessage(
-            id = nextId.getAndIncrement(),
+            id = nextId.fetchAndIncrement(),
             message = message,
             actionLabel = actionLabel,
             onAction = onAction,
@@ -83,17 +89,18 @@ val LocalAppToastController = staticCompositionLocalOf<AppToastController?> { nu
  * the Activity window. While any modal window is open, only the top modal window renders [AppToastHost],
  * preventing duplicate toast bars at different positions or replaying after dismiss.
  */
+@OptIn(ExperimentalAtomicApi::class)
 object AppToastWindowRegistry {
-    private val count = java.util.concurrent.atomic.AtomicInteger(0)
+    private val count = AtomicInt(0)
     private val _modalOpen = MutableStateFlow(false)
     val isModalOpen: StateFlow<Boolean> = _modalOpen
 
     fun onModalWindowAttached() {
-        _modalOpen.value = count.incrementAndGet() > 0
+        _modalOpen.value = count.incrementAndFetch() > 0
     }
 
     fun onModalWindowDetached() {
-        _modalOpen.value = count.updateAndGet { (it - 1).coerceAtLeast(0) } > 0
+        _modalOpen.value = count.updateAndFetch { (it - 1).coerceAtLeast(0) } > 0
     }
 }
 

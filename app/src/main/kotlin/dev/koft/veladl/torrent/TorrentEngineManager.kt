@@ -27,6 +27,7 @@ import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
 import dev.koft.veladl.engine.EngineDescriptor
 import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
+import dev.koft.veladl.engine.fromSettings
 import dev.koft.veladl.engine.TaskStorageLayout
 import dev.koft.veladl.engine.WebSeedHelper
 import dev.koft.veladl.engine.RangeReadable
@@ -73,20 +74,23 @@ import org.libtorrent4j.swig.alert
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.torrent_flags_t
+import io.ktor.http.decodeURLQueryComponent
+import io.ktor.http.encodeURLParameter
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.decrementAndFetch
+import kotlin.concurrent.atomics.incrementAndFetch
 import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -467,6 +471,7 @@ internal class SubpieceBlockTracker {
  * Encapsulates manual piece-deadline scheduling, sub-piece block tracking, and disk reads
  * behind [RangeReadable], [TaskPrioritySchedulable], and [TorrentCapability].
  */
+@OptIn(ExperimentalAtomicApi::class)
 class TorrentEngineManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository? = null,
@@ -532,7 +537,7 @@ class TorrentEngineManager(
     private var lastStreamBurstMs: Long = 0L
     @Volatile
     private var lastAppliedPolicySignature: String? = null
-    private val activeStreamWaiters = AtomicInteger(0)
+    private val activeStreamWaiters = AtomicInt(0)
     private val originalHandleLimits = ConcurrentHashMap<String, Pair<Int, Int>>()
     @Volatile
     private var lastSessionStateSaveMs: Long = 0L
@@ -641,7 +646,7 @@ class TorrentEngineManager(
                         if (handle.isValid) {
                             val hash = handle.infoHash().toHex().lowercase()
                             blockTracker.markBlockFinished(hash, alert.pieceIndex(), alert.blockIndex())
-                            if (activeStreamWaiters.get() > 0) {
+                            if (activeStreamWaiters.load() > 0) {
                                 notifyPieceFinished(hash)
                             }
                         }
@@ -857,7 +862,7 @@ class TorrentEngineManager(
         val existing = Regex("(?:^|[?&])tr=([^&]+)", RegexOption.IGNORE_CASE)
             .findAll(trimmed)
             .mapNotNull { match ->
-                runCatching { URLDecoder.decode(match.groupValues[1], Charsets.UTF_8.name()) }.getOrNull()
+                runCatching { match.groupValues[1].decodeURLQueryComponent(plusIsSpace = true) }.getOrNull()
             }
             .map { it.trim().lowercase() }
             .toMutableSet()
@@ -867,7 +872,7 @@ class TorrentEngineManager(
             val clean = raw.trim()
             if (clean.isEmpty()) continue
             if (existing.add(clean.lowercase())) {
-                additions += "tr=${URLEncoder.encode(clean, Charsets.UTF_8.name())}"
+                additions += "tr=${clean.encodeURLParameter(spaceToPlus = true)}"
             }
             if (additions.size >= MAX_INJECTED_TRACKERS) break
         }
@@ -1158,7 +1163,7 @@ class TorrentEngineManager(
 
     private fun isBurstYieldActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         prioritizedPlaybackHash != null &&
-            (activeStreamWaiters.get() > 0 || (nowMs - lastStreamBurstMs) < STREAMING_BURST_GRACE_MS)
+            (activeStreamWaiters.load() > 0 || (nowMs - lastStreamBurstMs) < STREAMING_BURST_GRACE_MS)
 
     @Synchronized
     private fun applyPlaybackPriorityPolicy(force: Boolean = false) {
@@ -1254,7 +1259,7 @@ class TorrentEngineManager(
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (seenInitial.get()) {
+                if (seenInitial.load()) {
                     scheduleSocketReopen()
                 }
             }
@@ -1332,7 +1337,7 @@ class TorrentEngineManager(
         prioritizedPlaybackHash = null
         lastStreamBurstMs = 0L
         lastAppliedPolicySignature = null
-        activeStreamWaiters.set(0)
+        activeStreamWaiters.store(0)
         originalHandleLimits.clear()
         blockTracker.clearAll()
         saveSessionStateSafe()
@@ -2130,7 +2135,7 @@ class TorrentEngineManager(
         val deadline = System.currentTimeMillis() + timeoutMs
         var flushedOnce = false
         lastStreamBurstMs = System.currentTimeMillis()
-        activeStreamWaiters.incrementAndGet()
+        activeStreamWaiters.incrementAndFetch()
         applyPlaybackPriorityPolicy()
         try {
             while (System.currentTimeMillis() < deadline && !isCancelled()) {
@@ -2164,7 +2169,7 @@ class TorrentEngineManager(
             }
             return false
         } finally {
-            activeStreamWaiters.decrementAndGet()
+            activeStreamWaiters.decrementAndFetch()
             lastStreamBurstMs = System.currentTimeMillis()
             applyPlaybackPriorityPolicy()
         }

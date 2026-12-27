@@ -2,7 +2,6 @@ package dev.koft.veladl.domain.media
 
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
 import dev.koft.veladl.domain.model.SubtitleLanguage
-import java.util.Locale
 
 /**
  * Lenient, pure-Kotlin parser for torrent release titles (anime fansubs, movies, TV series).
@@ -182,7 +181,7 @@ object ReleaseTitleParser {
 
         SXXEXX_REGEX.find(withoutExt)?.let { m ->
             season = m.groupValues[1].toIntOrNull()
-            val epRaw = m.groupValues[2].replace(" ", "").uppercase(Locale.ROOT).replace("E", "")
+            val epRaw = m.groupValues[2].replace(" ", "").uppercase().replace("E", "")
             episode = epRaw
             if ('-' in epRaw) isBatch = true
         }
@@ -465,7 +464,7 @@ object ReleaseTitleParser {
             .trim()
         if (cleaned.length < 2) return null
 
-        val lower = cleaned.lowercase(Locale.ROOT)
+        val lower = cleaned.lowercase()
         if (lower in NOISE_ONLY_WORDS) return null
         if (isPureTechnicalBracket(cleaned)) return null
 
@@ -484,21 +483,21 @@ object ReleaseTitleParser {
 
     fun normalizeMediaKey(cleanTitle: String): String =
         cleanTitle
-            .lowercase(Locale.ROOT)
+            .lowercase()
             .replace(NORMALIZE_KEY_STRIP_REGEX, "")
             .trim()
 
-    private fun normalizeResolution(raw: String): String = when (raw.uppercase(Locale.ROOT)) {
+    private fun normalizeResolution(raw: String): String = when (raw.uppercase()) {
         "8K", "4320P" -> "8K"
         "4K", "UHD" -> "4K"
-        else -> raw.lowercase(Locale.ROOT)
+        else -> raw.lowercase()
     }
 
-    private fun normalizeCodec(raw: String): String = when (raw.lowercase(Locale.ROOT).replace(".", "")) {
+    private fun normalizeCodec(raw: String): String = when (raw.lowercase().replace(".", "")) {
         "hevc", "x265", "h265" -> "HEVC"
         "avc", "x264", "h264" -> "AVC"
         "av1" -> "AV1"
-        else -> raw.uppercase(Locale.ROOT)
+        else -> raw.uppercase()
     }
 
     private fun extractSubtitleLanguages(text: String): Set<SubtitleLanguage> = buildSet {

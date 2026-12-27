@@ -7,13 +7,12 @@ import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.MediaSource
 import dev.koft.veladl.domain.model.ParsedReleaseTitle
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.net.URLEncoder
-import java.util.Locale
 
 /**
  * TMDB metadata client (v3 REST API).
@@ -59,7 +58,7 @@ class TmdbMetadataClient(
         val clean = keyword.trim()
         if (clean.length < 2) return null
         val origin = normalizeOrigin(baseUrl) ?: return null
-        val encoded = URLEncoder.encode(clean, Charsets.UTF_8.name()).replace("+", "%20")
+        val encoded = clean.encodeURLParameter(spaceToPlus = false)
 
         val queries = mutableListOf<String>()
         val preferTv = season != null
@@ -103,7 +102,7 @@ class TmdbMetadataClient(
             finalUrl = appendQuery(baseWithPath, "language", "zh-CN").removeDuplicateLanguage()
             authHeader = "Bearer $cleanKey"
         } else {
-            finalUrl = appendQuery(baseWithPath, "api_key", URLEncoder.encode(cleanKey, Charsets.UTF_8.name()))
+            finalUrl = appendQuery(baseWithPath, "api_key", cleanKey.encodeURLParameter(spaceToPlus = true))
             authHeader = null
         }
         return metadataCall { http.get(finalUrl, authHeader) }
@@ -168,7 +167,7 @@ class TmdbMetadataClient(
         }
 
         private fun normalizeTitle(s: String): String =
-            s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u4e00-\\u9fff]+"), "")
+            s.lowercase().replace(Regex("[^a-z0-9\\u4e00-\\u9fff]+"), "")
 
         private fun JsonObject.str(key: String): String? =
             this[key].asJsonStringOrNull()?.trim()?.takeIf { it.isNotBlank() }

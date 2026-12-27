@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Locale
+import dev.koft.veladl.domain.model.formatOneDecimal
 import dev.koft.veladl.ui.components.liquid.LiquidSwitch
 
 @Composable
@@ -250,7 +250,7 @@ internal fun SettingsToggleRow(
 internal fun formatRateLimitLabel(kbps: Int): String = when {
     kbps <= 0 -> "不限速"
     kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
-    kbps >= 1024 -> String.format(Locale.US, "%.1f MB/s", kbps / 1024f)
+    kbps >= 1024 -> "${formatOneDecimal(kbps / 1024.0)} MB/s"
     else -> "$kbps KB/s"
 }
 

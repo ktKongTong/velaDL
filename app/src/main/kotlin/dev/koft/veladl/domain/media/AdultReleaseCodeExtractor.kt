@@ -1,6 +1,5 @@
 package dev.koft.veladl.domain.media
 
-import java.util.Locale
 
 /**
  * Single source of truth for extracting adult release codes from torrent titles.
@@ -85,26 +84,26 @@ object AdultReleaseCodeExtractor {
         for (m in STD_CODE_REGEX.findAll(rawTitle)) {
             val label = m.groupValues[1]
             val digits = m.groupValues[2]
-            if (label.lowercase(Locale.ROOT) in FALSE_CODE_PREFIXES) continue
+            if (label.lowercase() in FALSE_CODE_PREFIXES) continue
             if (isYearLike(digits) &&
                 !(allowUppercaseYearBypass && label.length >= 4 && isAllUppercase(label))
             ) {
                 continue
             }
-            return "${label.uppercase(Locale.ROOT)}-$digits"
+            return "${label.uppercase()}-$digits"
         }
         for (m in SHORT_CODE_REGEX.findAll(rawTitle)) {
             val label = m.groupValues[1]
-            if (label.lowercase(Locale.ROOT) in FALSE_CODE_PREFIXES) continue
+            if (label.lowercase() in FALSE_CODE_PREFIXES) continue
             return "$label-${m.groupValues[2]}"
         }
         for (m in MIXED_CODE_REGEX.findAll(rawTitle)) {
             val label = m.groupValues[1]
             val digits = m.groupValues[2]
             if (TV_SEASON_OR_EP_PREFIX_REGEX.matches(label)) continue
-            if (label.lowercase(Locale.ROOT) in FALSE_CODE_PREFIXES) continue
+            if (label.lowercase() in FALSE_CODE_PREFIXES) continue
             if (isYearLike(digits)) continue
-            return "${label.uppercase(Locale.ROOT)}-$digits"
+            return "${label.uppercase()}-$digits"
         }
         return null
     }

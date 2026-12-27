@@ -541,13 +541,13 @@ class DownloadTaskManagerTest {
     fun streamUrlProvider_and_cloudMirrorCapability_areGatedByBoundEngine() = runTest {
         val repo = InMemoryTaskRepository()
         val hash = "5555555555555555555555555555555555555555"
-        val externalLike = object : DownloadEngine, StreamUrlProvider {
+        val streamUrlEngine = object : DownloadEngine, StreamUrlProvider {
             override val descriptor = EngineDescriptor(
-                id = EngineId("external"),
+                id = EngineId("external_engine"),
                 supportedProtocols = setOf(ProtocolFamily.TORRENT, ProtocolFamily.HTTP),
-                displayName = "External",
+                displayName = "External Engine",
                 shortLabel = "External",
-                description = "Fake External",
+                description = "Fake External Engine",
                 capabilities = setOf(EngineCapability.CONCURRENT_LIMIT),
             )
             override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
@@ -561,8 +561,8 @@ class DownloadTaskManagerTest {
             override fun localStreamUrl(task: DownloadTask, fileIndex: Int): String =
                 "http://127.0.0.1:19999/tok/${task.infoHash}/$fileIndex"
         }
-        val registry = EngineRegistry(initialDefaultTorrentEngineId = "external").apply {
-            register(externalLike)
+        val registry = EngineRegistry(initialDefaultTorrentEngineId = "external_engine").apply {
+            register(streamUrlEngine)
         }
         val manager = DownloadTaskManager(repo, registry, { tempFolder.root })
         val task = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$hash")).getOrThrow().task

@@ -20,6 +20,7 @@ import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineNetworkConfig
+import dev.koft.veladl.engine.fromSettings
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
 import dev.koft.veladl.server.LocalStreamServer
