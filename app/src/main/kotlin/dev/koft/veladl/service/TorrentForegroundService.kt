@@ -23,6 +23,7 @@ import dev.koft.veladl.engine.EngineNetworkConfig
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
 import dev.koft.veladl.server.LocalStreamServer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -79,7 +80,14 @@ class TorrentForegroundService : LifecycleService() {
                 ) {
                     launch { autoSyncInitialTrackerList(firstSub.id, firstSub.url) }
                 }
-                downloadTaskManager.restoreSavedTasks(currentSettings.sequentialStreaming)
+                // Restore saved tasks concurrently so a slow metadata fetch never delays progress sync.
+                launch {
+                    runCatching {
+                        downloadTaskManager.restoreSavedTasks(currentSettings.sequentialStreaming)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                    }
+                }
                 while (isActive) {
                     downloadTaskManager.syncTasksToDatabase()
                     val isIdle = updateNotificationFromState()

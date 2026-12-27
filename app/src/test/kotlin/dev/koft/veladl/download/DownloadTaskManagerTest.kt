@@ -16,11 +16,17 @@ import dev.koft.veladl.engine.StreamUrlProvider
 import dev.koft.veladl.engine.TaskPrioritySchedulable
 import dev.koft.veladl.engine.TorrentCapability
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -81,6 +87,7 @@ class DownloadTaskManagerTest {
         val markedPaused = mutableListOf<String>()
         val playbackPriorities = mutableListOf<Pair<String?, Boolean>>()
         val boosted = mutableListOf<Pair<String, Int>>()
+        var startHook: (suspend (DownloadTask, Boolean, Map<String, String>) -> Unit)? = null
         var refreshTransform: (DownloadTask, Int?) -> DownloadTask = { task, streamingIdx ->
             task.copy(streamingFileIndex = streamingIdx)
         }
@@ -102,6 +109,7 @@ class DownloadTaskManagerTest {
             if (requestHeaders.isNotEmpty()) {
                 startedHeaders[task.infoHash] = requestHeaders
             }
+            startHook?.invoke(task, sequential, requestHeaders)
         }
 
         override fun setWebSeedMirror(taskId: String, mirrorUrl: String?) {
@@ -836,5 +844,93 @@ class DownloadTaskManagerTest {
         assertTrue(manager.updateTaskSelectedFiles(hash, listOf(99), sequential = false).isFailure)
         assertEquals(listOf(0), repo.getTask(hash)!!.selectedFileIndices)
         assertTrue(torrent.updatedSelections.isEmpty())
+    }
+
+    @Test
+    fun syncTasksToDatabase_and_deleteTask_areNotBlockedByStalledStartOrResume() = runBlocking {
+        val stalledHash = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+        val healthyHash = "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+        val stalledEntered = CompletableDeferred<Unit>()
+        val stalledCancelled = CompletableDeferred<Unit>()
+        val torrent = FakeProvider(ProtocolFamily.TORRENT).apply {
+            startHook = { task, _, _ ->
+                if (task.infoHash == stalledHash) {
+                    stalledEntered.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        stalledCancelled.complete(Unit)
+                    }
+                }
+            }
+            refreshTransform = { task, _ ->
+                if (task.infoHash == healthyHash) {
+                    task.copy(status = TaskStatus.DOWNLOADING, downloadSpeedBytes = 3_400_000L, downloadedBytes = 1024L)
+                } else {
+                    task.copy(downloadedBytes = 256L)
+                }
+            }
+        }
+        val (manager, repo, _) = createManager(torrent = torrent)
+        repo.upsertTask(
+            DownloadTask(
+                infoHash = healthyHash,
+                title = "Healthy",
+                magnetUri = "magnet:?xt=urn:btih:$healthyHash",
+                savePath = tempFolder.root.absolutePath,
+                totalBytes = 4096L,
+                downloadedBytes = 0L,
+                downloadSpeedBytes = 0L,
+                uploadSpeedBytes = 0L,
+                peers = 0,
+                status = TaskStatus.WAITING,
+            ),
+        )
+
+        val enqueueJob = launch(Dispatchers.Default) {
+            manager.enqueueMagnet("magnet:?xt=urn:btih:$stalledHash&dn=Stalled")
+        }
+        withTimeout(2_000L) { stalledEntered.await() }
+
+        // syncTasksToDatabase must update BOTH tasks promptly even while stalledHash is inside startOrResume.
+        withTimeout(2_000L) { manager.syncTasksToDatabase() }
+        assertEquals(TaskStatus.DOWNLOADING, repo.getTask(healthyHash)?.status)
+        assertEquals(3_400_000L, repo.getTask(healthyHash)?.downloadSpeedBytes)
+        assertEquals(256L, repo.getTask(stalledHash)?.downloadedBytes)
+
+        // deleteTask must cancel the in-flight startOrResume and remove the task immediately.
+        withTimeout(2_000L) { manager.deleteTask(stalledHash, deleteLocalFiles = true) }
+        withTimeout(2_000L) { stalledCancelled.await() }
+        withTimeout(2_000L) { enqueueJob.join() }
+        assertNull(repo.getTask(stalledHash))
+        assertEquals(listOf(stalledHash to true), torrent.removed)
+    }
+
+    @Test
+    fun startOrResumeFailure_marksTaskErrorAndFreesConcurrencySlot() = runTest {
+        val failHash = "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"
+        val nextHash = "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3"
+        val torrent = FakeProvider(ProtocolFamily.TORRENT).apply {
+            startHook = { task, _, _ ->
+                if (task.infoHash == failHash) {
+                    error("外部引擎解析磁力元数据超时或失败")
+                }
+            }
+        }
+        val (manager, repo, _) = createManager(torrent = torrent)
+        manager.updateMaxConcurrentDownloads(1)
+
+        // Must NOT throw or crash the caller.
+        val res = manager.enqueueMagnet("magnet:?xt=urn:btih:$failHash&dn=Fail").getOrThrow()
+        assertFalse(res.alreadyExisted)
+        val failed = repo.getTask(failHash)!!
+        assertEquals(TaskStatus.ERROR, failed.status)
+        assertEquals("外部引擎解析磁力元数据超时或失败", failed.errorMessage)
+        assertEquals(0L, failed.downloadSpeedBytes)
+
+        // Slot must be freed so the next task starts immediately without queueing.
+        assertTrue(manager.enqueueMagnet("magnet:?xt=urn:btih:$nextHash&dn=Next").isSuccess)
+        assertTrue(manager.queuedTaskIds.value.isEmpty())
+        assertTrue(torrent.started.any { it.first == nextHash })
     }
 }

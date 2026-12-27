@@ -28,11 +28,15 @@ import dev.koft.veladl.engine.TaskPrioritySchedulable
 import dev.koft.veladl.engine.TorrentCapability
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
 import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -129,8 +133,15 @@ class DownloadTaskManager internal constructor(
 
     private val deletingSet = ConcurrentHashMap.newKeySet<String>()
     private val taskLocks = ConcurrentHashMap<String, Mutex>()
+    private val inFlightStartJobs = ConcurrentHashMap<String, Job>()
     private val activeStreamingTarget = AtomicReference<Pair<String, Int>?>(null)
     private val streamingTaskCache = AtomicReference<DownloadTask?>(null)
+
+    private data class PendingStart(
+        val task: DownloadTask,
+        val sequential: Boolean,
+        val requestHeaders: Map<String, String> = emptyMap(),
+    )
 
     private val scheduleLock = Any()
     private val dispatchedIds = LinkedHashSet<String>()
@@ -176,18 +187,92 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    private suspend fun startOrQueue(
+    private fun tryReserveStart(
         task: DownloadTask,
         sequential: Boolean,
         requestHeaders: Map<String, String> = emptyMap(),
-    ): Boolean {
-        val engine = engineFor(task) ?: return false
+    ): PendingStart? {
+        if (engineFor(task) == null) return null
         return if (tryAcquireActiveSlot(task.infoHash, sequential)) {
-            engine.startOrResume(task, sequential, requestHeaders)
-            true
+            PendingStart(task, sequential, requestHeaders)
         } else {
-            false
+            null
         }
+    }
+
+    private fun releaseDispatchedSlot(taskId: String) {
+        val id = taskId.lowercase()
+        synchronized(scheduleLock) {
+            dispatchedIds.remove(id)
+        }
+    }
+
+    /**
+     * Runs [DownloadEngine.startOrResume] **without holding** `lockFor(taskId)` so long-running
+     * engine startup (e.g. magnet metadata resolution) never stalls [syncTasksToDatabase] or
+     * [deleteTask]/[pauseTask]. The job is tracked in [inFlightStartJobs] for prompt cancellation,
+     * and non-cancellation failures transition the task to [TaskStatus.ERROR] instead of crashing.
+     */
+    private suspend fun runEngineStart(pending: PendingStart): Boolean {
+        val id = pending.task.infoHash.lowercase()
+        var started = false
+        supervisorScope {
+            val job = launch {
+                val readyTask = lockFor(id).withLock {
+                    if (id in deletingSet) return@withLock null
+                    val latest = taskRepository.getTask(id) ?: return@withLock null
+                    if (latest.status == TaskStatus.PAUSED || latest.status == TaskStatus.COMPLETED) {
+                        return@withLock null
+                    }
+                    latest
+                }
+                if (readyTask == null) {
+                    releaseDispatchedSlot(id)
+                    return@launch
+                }
+                val engine = engineFor(readyTask)
+                if (engine == null) {
+                    releaseDispatchedSlot(id)
+                    return@launch
+                }
+                try {
+                    engine.startOrResume(readyTask, pending.sequential, pending.requestHeaders)
+                    started = true
+                } catch (err: CancellationException) {
+                    releaseDispatchedSlot(id)
+                    throw err
+                } catch (err: Throwable) {
+                    releaseDispatchedSlot(id)
+                    lockFor(id).withLock {
+                        if (id !in deletingSet) {
+                            val latest = taskRepository.getTask(id)
+                            if (latest != null &&
+                                latest.status != TaskStatus.PAUSED &&
+                                latest.status != TaskStatus.COMPLETED
+                            ) {
+                                taskRepository.upsertTask(
+                                    latest.copy(
+                                        status = TaskStatus.ERROR,
+                                        downloadSpeedBytes = 0L,
+                                        uploadSpeedBytes = 0L,
+                                        peers = 0,
+                                        errorMessage = err.message?.takeIf { it.isNotBlank() }
+                                            ?: "启动下载任务失败",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            inFlightStartJobs.put(id, job)?.cancel()
+            try {
+                job.join()
+            } finally {
+                inFlightStartJobs.remove(id, job)
+            }
+        }
+        return started
     }
 
     private suspend fun promoteQueuedTasks() {
@@ -204,27 +289,25 @@ class DownloadTaskManager internal constructor(
                 }
             }
             val (nextId, nextSeq) = nextEntry ?: break
-            var started = false
-            lockFor(nextId).withLock {
-                if (nextId !in deletingSet) {
-                    val latest = taskRepository.getTask(nextId)
-                    if (latest != null &&
-                        latest.status != TaskStatus.COMPLETED &&
-                        latest.status != TaskStatus.PAUSED &&
-                        latest.status != TaskStatus.ERROR
-                    ) {
-                        val engine = engineFor(latest)
-                        if (engine != null) {
-                            engine.startOrResume(latest, nextSeq)
-                            started = true
-                        }
-                    }
+            val pending = lockFor(nextId).withLock {
+                if (nextId in deletingSet) return@withLock null
+                val latest = taskRepository.getTask(nextId) ?: return@withLock null
+                if (latest.status == TaskStatus.COMPLETED ||
+                    latest.status == TaskStatus.PAUSED ||
+                    latest.status == TaskStatus.ERROR
+                ) {
+                    return@withLock null
                 }
+                if (engineFor(latest) == null) return@withLock null
+                PendingStart(latest, nextSeq)
+            }
+            val started = if (pending != null) {
+                runEngineStart(pending)
+            } else {
+                false
             }
             if (!started) {
-                synchronized(scheduleLock) {
-                    dispatchedIds.remove(nextId)
-                }
+                releaseDispatchedSlot(nextId)
             }
         }
     }
@@ -321,7 +404,7 @@ class DownloadTaskManager internal constructor(
                 ?: extractMagnetDisplayName(cleanMagnet)
                 ?: hash
 
-            lockFor(hash).withLock {
+            val (result, pendingStart) = lockFor(hash).withLock {
                 deletingSet.remove(hash)
 
                 val existing = taskRepository.getTask(hash)
@@ -346,10 +429,12 @@ class DownloadTaskManager internal constructor(
                     } else {
                         existing
                     }
-                    if (existing.status != TaskStatus.COMPLETED) {
-                        startOrQueue(updated, sequential)
+                    val pending = if (existing.status != TaskStatus.COMPLETED) {
+                        tryReserveStart(updated, sequential)
+                    } else {
+                        null
                     }
-                    return@runCatching TaskStartResult(updated, alreadyExisted = true)
+                    return@withLock TaskStartResult(updated, alreadyExisted = true) to pending
                 }
 
                 val assignedEngineId = engineRegistry.defaultEngineIdFor(ProtocolFamily.TORRENT)
@@ -369,13 +454,18 @@ class DownloadTaskManager internal constructor(
                     mediaInfo = mediaInfo,
                 )
                 taskRepository.upsertTask(initial)
-                val finalTask = if (startOrQueue(initial, sequential)) {
+                val pending = tryReserveStart(initial, sequential)
+                val finalTask = if (pending != null) {
                     initial
                 } else {
                     initial.copy(status = TaskStatus.WAITING).also { taskRepository.upsertTask(it) }
                 }
-                TaskStartResult(finalTask, alreadyExisted = false)
+                TaskStartResult(finalTask, alreadyExisted = false) to pending
             }
+            if (pendingStart != null) {
+                runEngineStart(pendingStart)
+            }
+            result
         }
     }
 
@@ -394,7 +484,7 @@ class DownloadTaskManager internal constructor(
             }
         }
 
-        lockFor(hash).withLock {
+        val (result, pendingStart) = lockFor(hash).withLock {
             deletingSet.remove(hash)
             val existing = taskRepository.getTask(hash)
             val targetEngine = if (existing != null) {
@@ -444,10 +534,12 @@ class DownloadTaskManager internal constructor(
                     mediaInfo = existing.mediaInfo ?: mediaInfo,
                 )
                 taskRepository.upsertTask(updated)
-                if (updated.status != TaskStatus.COMPLETED) {
-                    startOrQueue(updated, sequential)
+                val pending = if (updated.status != TaskStatus.COMPLETED) {
+                    tryReserveStart(updated, sequential)
+                } else {
+                    null
                 }
-                return@withContext TaskStartResult(updated, alreadyExisted = true)
+                return@withLock TaskStartResult(updated, alreadyExisted = true) to pending
             }
 
             val updatedFiles = metadata.files.map { f -> f.copy(selected = f.index in chosenIndices) }
@@ -479,9 +571,13 @@ class DownloadTaskManager internal constructor(
                 mediaInfo = mediaInfo,
             )
             taskRepository.upsertTask(initialTask)
-            startOrQueue(initialTask, sequential)
-            TaskStartResult(initialTask, alreadyExisted = false)
+            val pending = tryReserveStart(initialTask, sequential)
+            TaskStartResult(initialTask, alreadyExisted = false) to pending
         }
+        if (pendingStart != null) {
+            runEngineStart(pendingStart)
+        }
+        result
     }
 
     private suspend fun enqueueHttp(
@@ -500,7 +596,7 @@ class DownloadTaskManager internal constructor(
             ?: httpEngine.inferFileName(url).takeIf { it.isNotBlank() }
             ?: url.substringAfterLast('/').substringBefore('?').ifBlank { "download.bin" }
 
-        return lockFor(taskId).withLock {
+        val (result, pendingStart) = lockFor(taskId).withLock {
             deletingSet.remove(taskId)
 
             val existing = taskRepository.getTask(taskId)
@@ -522,10 +618,12 @@ class DownloadTaskManager internal constructor(
                 } else {
                     existing
                 }
-                if (existing.status != TaskStatus.COMPLETED) {
-                    startOrQueue(updated, sequential, requestHeaders)
+                val pending = if (existing.status != TaskStatus.COMPLETED) {
+                    tryReserveStart(updated, sequential, requestHeaders)
+                } else {
+                    null
                 }
-                return@withLock TaskStartResult(updated, alreadyExisted = true)
+                return@withLock TaskStartResult(updated, alreadyExisted = true) to pending
             }
 
             val entry = TorrentFileEntry(
@@ -554,34 +652,43 @@ class DownloadTaskManager internal constructor(
                 mediaInfo = mediaInfo,
             )
             taskRepository.upsertTask(task)
-            startOrQueue(task, sequential, requestHeaders)
-            TaskStartResult(task, alreadyExisted = false)
+            val pending = tryReserveStart(task, sequential, requestHeaders)
+            TaskStartResult(task, alreadyExisted = false) to pending
         }
+        if (pendingStart != null) {
+            runEngineStart(pendingStart)
+        }
+        return result
     }
 
     suspend fun restoreSavedTasks(sequential: Boolean) = withContext(Dispatchers.IO) {
         val tasks = taskRepository.getAllTasks()
-        for (task in tasks) {
-            val id = task.infoHash.lowercase()
-            lockFor(id).withLock {
-                if (id in deletingSet) return@withLock
-                val current = taskRepository.getTask(id) ?: return@withLock
-                if (current.status == TaskStatus.PAUSED || current.status == TaskStatus.COMPLETED || current.status == TaskStatus.ERROR) {
-                    if (current.status == TaskStatus.PAUSED) {
-                        engineFor(current)?.markPaused(id)
+        supervisorScope {
+            for (task in tasks) {
+                val id = task.infoHash.lowercase()
+                val pending = lockFor(id).withLock {
+                    if (id in deletingSet) return@withLock null
+                    val current = taskRepository.getTask(id) ?: return@withLock null
+                    if (current.status == TaskStatus.PAUSED || current.status == TaskStatus.COMPLETED || current.status == TaskStatus.ERROR) {
+                        if (current.status == TaskStatus.PAUSED) {
+                            engineFor(current)?.markPaused(id)
+                        }
+                        return@withLock null
                     }
-                    return@withLock
+                    val normalized = if (current.status == TaskStatus.STREAMING || current.streamingFileIndex != null) {
+                        val hasPlayableFile = current.files.any { it.isVideo && it.playable }
+                        current.copy(
+                            status = if (hasPlayableFile) TaskStatus.PLAYABLE else TaskStatus.WAITING,
+                            streamingFileIndex = null,
+                        ).also { taskRepository.upsertTask(it) }
+                    } else {
+                        current
+                    }
+                    tryReserveStart(normalized, sequential)
                 }
-                val normalized = if (current.status == TaskStatus.STREAMING || current.streamingFileIndex != null) {
-                    val hasPlayableFile = current.files.any { it.isVideo && it.playable }
-                    current.copy(
-                        status = if (hasPlayableFile) TaskStatus.PLAYABLE else TaskStatus.WAITING,
-                        streamingFileIndex = null,
-                    ).also { taskRepository.upsertTask(it) }
-                } else {
-                    current
+                if (pending != null) {
+                    launch { runEngineStart(pending) }
                 }
-                startOrQueue(normalized, sequential)
             }
         }
     }
@@ -602,6 +709,7 @@ class DownloadTaskManager internal constructor(
         if (clearedPriority) {
             notifyProvidersPlaybackPriority(null, throttleBackground = false)
         }
+        inFlightStartJobs.remove(id)?.cancel()
         lockFor(id).withLock {
             val task = taskRepository.getTask(id) ?: return@withLock
             if (task.status == TaskStatus.COMPLETED) return@withLock
@@ -694,16 +802,19 @@ class DownloadTaskManager internal constructor(
 
     suspend fun resumeTask(taskId: String, sequential: Boolean) = withContext(Dispatchers.IO) {
         val id = taskId.lowercase()
-        lockFor(id).withLock {
+        val pending = lockFor(id).withLock {
             deletingSet.remove(id)
-            val task = taskRepository.getTask(id) ?: return@withLock
-            if (task.status == TaskStatus.COMPLETED) return@withLock
+            val task = taskRepository.getTask(id) ?: return@withLock null
+            if (task.status == TaskStatus.COMPLETED) return@withLock null
             val resumed = task.copy(
                 status = if (task.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
                 errorMessage = null,
             )
             taskRepository.upsertTask(resumed)
-            startOrQueue(resumed, sequential)
+            tryReserveStart(resumed, sequential)
+        }
+        if (pending != null) {
+            runEngineStart(pending)
         }
     }
 
@@ -794,6 +905,7 @@ class DownloadTaskManager internal constructor(
         if (currentStreaming != null && currentStreaming.first == id) {
             activeStreamingTarget.compareAndSet(currentStreaming, null)
         }
+        inFlightStartJobs.remove(id)?.cancel()
         lockFor(id).withLock {
             val task = taskRepository.getTask(id) ?: taskRepository.getTask(taskId)
             taskRepository.deleteTask(id)
@@ -815,18 +927,27 @@ class DownloadTaskManager internal constructor(
             if (id in deletingSet) continue
             val isQueued = synchronized(scheduleLock) { id in queuedTasks }
             if (isQueued) continue
-            lockFor(id).withLock {
-                if (id in deletingSet) return@withLock
-                val latest = taskRepository.getTask(id) ?: return@withLock
+            val mutex = lockFor(id)
+            // Never stall syncing other tasks when one task's lock is held by pause/delete/update.
+            if (!mutex.tryLock()) continue
+            try {
+                if (id in deletingSet) continue
+                val latest = taskRepository.getTask(id) ?: continue
                 val streamingTarget = activeStreamingTarget.get()
                 val streamingIdx = if (streamingTarget != null && streamingTarget.first == id) {
                     streamingTarget.second
                 } else {
                     null
                 }
-                val engine = engineFor(latest) ?: return@withLock
-                val refreshed = engine.refreshTask(latest, streamingIdx)
-                if (id in deletingSet || taskRepository.getTask(id) == null) return@withLock
+                val engine = engineFor(latest) ?: continue
+                val refreshed = try {
+                    engine.refreshTask(latest, streamingIdx)
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (id in deletingSet || taskRepository.getTask(id) == null) continue
                 if (refreshed != latest) {
                     taskRepository.upsertTask(refreshed)
                 }
@@ -849,6 +970,8 @@ class DownloadTaskManager internal constructor(
                         notifyProvidersPlaybackPriority(null, throttleBackground = false)
                     }
                 }
+            } finally {
+                mutex.unlock()
             }
         }
         val prioritySnapshot: Pair<String?, Boolean> = synchronized(scheduleLock) {
@@ -1033,6 +1156,7 @@ class DownloadTaskManager internal constructor(
     ): Result<DownloadTask> = withContext(Dispatchers.IO) {
         var shouldPromoteQueue = false
         var clearedPriority = false
+        var pendingStart: PendingStart? = null
         runCatching {
             val id = infoHash.lowercase()
             val updated = lockFor(id).withLock {
@@ -1111,7 +1235,7 @@ class DownloadTaskManager internal constructor(
                         shouldPromoteQueue = true
                     }
                     wasCompleted -> {
-                        startOrQueue(nextTask, sequential)
+                        pendingStart = tryReserveStart(nextTask, sequential)
                     }
                 }
                 nextTask
@@ -1119,6 +1243,7 @@ class DownloadTaskManager internal constructor(
             if (clearedPriority) {
                 notifyProvidersPlaybackPriority(null, throttleBackground = false)
             }
+            pendingStart?.let { runEngineStart(it) }
             if (shouldPromoteQueue) {
                 promoteQueuedTasks()
             }
@@ -1156,27 +1281,30 @@ class DownloadTaskManager internal constructor(
 
         notifyProvidersPlaybackPriority(id, throttleBackground = true)
 
-        lockFor(id).withLock {
-            val current = taskRepository.getTask(id) ?: return@withLock
-            val activeTask = when {
-                current.status == TaskStatus.COMPLETED -> current
+        val (activeTask, pendingStart) = lockFor(id).withLock {
+            val current = taskRepository.getTask(id) ?: return@withLock null to null
+            when {
+                current.status == TaskStatus.COMPLETED -> current to null
                 current.status == TaskStatus.PAUSED || current.status == TaskStatus.ERROR -> {
                     val resumed = current.copy(
                         status = if (current.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
                         errorMessage = null,
                     )
                     taskRepository.upsertTask(resumed)
-                    engineFor(resumed)?.startOrResume(resumed, sequential)
-                    resumed
+                    resumed to PendingStart(resumed, sequential)
                 }
-                needStartTarget -> {
-                    engineFor(current)?.startOrResume(current, sequential)
-                    current
-                }
-                else -> current
+                needStartTarget -> current to PendingStart(current, sequential)
+                else -> current to null
             }
-            if (activeTask.status != TaskStatus.COMPLETED) {
-                (engineFor(activeTask) as? RangeReadable)?.prepareFile(activeTask, fileIndex)
+        }
+        if (activeTask == null) return@withContext
+        if (pendingStart != null) {
+            runEngineStart(pendingStart)
+        }
+        lockFor(id).withLock {
+            val latest = taskRepository.getTask(id) ?: return@withLock
+            if (latest.status != TaskStatus.COMPLETED && latest.status != TaskStatus.PAUSED && latest.status != TaskStatus.ERROR) {
+                (engineFor(latest) as? RangeReadable)?.prepareFile(latest, fileIndex)
             }
         }
     }
