@@ -39,6 +39,7 @@ interface SettingsRepository {
         setDhtBootstrapNodes(transform(settings.first().dhtBootstrapNodes))
     }
     suspend fun addTrackerSubscription(url: String, label: String = ""): TrackerSubscription?
+    suspend fun setTrackerAutoSyncConfig(enabled: Boolean, intervalHours: Int) {}
     suspend fun removeTrackerSubscription(id: String)
     suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long)
     suspend fun saveCustomTrackers(trackers: List<String>)

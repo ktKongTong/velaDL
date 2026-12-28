@@ -160,7 +160,6 @@ internal object NetworkListenHelper {
     }
 
     fun prioritizeTrackers(
-        fallbackTrackers: List<String>,
         extraTrackers: List<String>,
     ): List<String> {
         fun protocolRank(url: String): Int = when {
@@ -178,12 +177,6 @@ internal object NetworkListenHelper {
 
         val seen = HashSet<String>()
         val result = ArrayList<String>()
-        for (raw in fallbackTrackers) {
-            val clean = raw.trim()
-            if (clean.isNotEmpty() && isSupportedTracker(clean) && seen.add(clean.lowercase())) {
-                result += clean
-            }
-        }
         extraTrackers
             .asSequence()
             .map { it.trim() }
@@ -845,10 +838,7 @@ class TorrentEngineManager(
         }
 
     private fun resolvedTrackers(): List<String> =
-        NetworkListenHelper.prioritizeTrackers(
-            fallbackTrackers = AppSettings.DEFAULT_FALLBACK_TRACKERS,
-            extraTrackers = extraTrackersConfig,
-        )
+        NetworkListenHelper.prioritizeTrackers(extraTrackers = extraTrackersConfig)
 
     private fun enrichMagnetUri(magnetUri: String, trackers: List<String>): String {
         val trimmed = magnetUri.trim()

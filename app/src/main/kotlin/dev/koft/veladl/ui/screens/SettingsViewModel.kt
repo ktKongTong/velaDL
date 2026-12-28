@@ -524,6 +524,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setTrackerAutoSyncConfig(enabled: Boolean, intervalHours: Int) {
+        viewModelScope.launch {
+            settingsRepository.setTrackerAutoSyncConfig(enabled, intervalHours)
+        }
+    }
+
     fun addManualTrackers(rawInput: String) {
         val parsed = parseTrackerLines(rawInput)
         if (parsed.isEmpty()) return

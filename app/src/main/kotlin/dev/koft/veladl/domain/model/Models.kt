@@ -70,6 +70,8 @@ data class AppSettings(
     val dhtEnabled: Boolean = true,
     val dhtBootstrapNodes: String = DEFAULT_DHT_BOOTSTRAP_NODES,
     val trackerSubscriptions: List<TrackerSubscription> = TrackerSubscription.defaultList(),
+    val trackerAutoSyncEnabled: Boolean = true,
+    val trackerAutoSyncIntervalHours: Int = DEFAULT_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
     val customTrackers: List<String> = emptyList(),
     val searchProxyUrl: String = "",
     val searchHistory: List<String> = emptyList(),
@@ -105,22 +107,11 @@ data class AppSettings(
         const val DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB = 10
         const val DEFAULT_IPV6_DHT_BOOTSTRAP_NODE = "router.silotis.us:6881"
         const val DEFAULT_DHT_BOOTSTRAP_NODES =
-            "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.silotis.us:6881"
+            "dht.transmissionbt.com:6881,router.bt.ouinet.work:6881,router.nuh.dev:6881,router.silotis.us:6881,dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881"
         const val DEFAULT_TRACKER_LIST_URL = "https://cf.trackerslist.com/best.txt"
-        val DEFAULT_FALLBACK_TRACKERS: List<String> = listOf(
-            "udp://tracker.opentrackr.org:1337/announce",
-            "http://tracker.opentrackr.org:1337/announce",
-            "udp://open.stealth.si:80/announce",
-            "udp://tracker.torrent.eu.org:451/announce",
-            "udp://exodus.desync.com:6969/announce",
-            "udp://tracker.openbittorrent.com:6969/announce",
-            "http://tracker.openbittorrent.com:80/announce",
-            "udp://open.demonii.com:1337/announce",
-            "https://tr.nyacat.pw:443/announce",
-            "https://1337.abcvg.info:443/announce",
-            "https://tracker.bt4g.com:443/announce",
-            "http://nyaa.tracker.wf:7777/announce",
-        )
+        const val DEFAULT_TRACKER_AUTO_SYNC_INTERVAL_HOURS = 24
+        const val MIN_TRACKER_AUTO_SYNC_INTERVAL_HOURS = 1
+        const val MAX_TRACKER_AUTO_SYNC_INTERVAL_HOURS = 720
     }
 }
 

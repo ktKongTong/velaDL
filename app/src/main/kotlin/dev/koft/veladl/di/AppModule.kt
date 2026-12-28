@@ -18,6 +18,7 @@ import dev.koft.veladl.data.plugin.QuickJsPluginRuntime
 import dev.koft.veladl.data.prefs.SettingsDataStore
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TorrentFileClient
+import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.data.remote.TrackerListClient
 import dev.koft.veladl.data.remote.createAppHttpClient
 import dev.koft.veladl.data.plugin.PluginIndexClient
@@ -257,6 +258,7 @@ val appModule = module {
     single { AppToastController() }
     single { AppNoticeChannel() }
     single { CellularDownloadGuard(get(), get(), get(), get(), get()) }
+    single { TrackerAutoSyncer.fromEngineRegistry(get(), get(), get()) }
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }

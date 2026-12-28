@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -82,6 +83,9 @@ internal fun TrackersDetailScreen(
     customTrackers: List<String>,
     isSyncing: Boolean,
     syncMessage: String?,
+    autoSyncEnabled: Boolean = true,
+    autoSyncIntervalHours: Int = 24,
+    onUpdateAutoSync: (enabled: Boolean, intervalHours: Int) -> Unit = { _, _ -> },
     onConsumeSyncMessage: () -> Unit,
     onSyncAll: () -> Unit,
     onSyncOne: (TrackerSubscription) -> Unit,
@@ -108,6 +112,7 @@ internal fun TrackersDetailScreen(
     }
 
     var editor by remember { mutableStateOf<TrackerEditorState?>(null) }
+    var showAutoSyncSheet by remember { mutableStateOf(false) }
     var removeSub by remember { mutableStateOf<TrackerSubscription?>(null) }
     var isMultiSelect by remember { mutableStateOf(false) }
     var showOnlyCustom by remember { mutableStateOf(false) }
@@ -165,6 +170,22 @@ internal fun TrackersDetailScreen(
         title = "Tracker",
         onBack = onBack,
         actions = { backdrop ->
+            LiquidButton(
+                backdrop = backdrop,
+                contentDescription = "自动同步",
+                onClick = { showAutoSyncSheet = true },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = if (autoSyncEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             LiquidButton(
                 backdrop = backdrop,
                 enabled = subscriptions.isNotEmpty() && !isSyncing,
@@ -504,6 +525,8 @@ internal fun TrackersDetailScreen(
                 listOf(
                     "TrackersList Best" to "https://cf.trackerslist.com/best.txt",
                     "TrackersList All" to "https://cf.trackerslist.com/all.txt",
+                    "animeTrackerList Best" to "https://raw.githubusercontent.com/DeSireFire/animeTrackerList/master/AT_best.txt",
+                    "newTrackon Stable" to "https://newtrackon.com/api/stable",
                     "ngosang Best" to "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
                     "XIU2 Best" to "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt",
                 ).forEach { (label, url) ->
@@ -519,6 +542,21 @@ internal fun TrackersDetailScreen(
                 }
             }
         }
+    }
+
+    if (showAutoSyncSheet) {
+        TrackerAutoSyncSheet(
+            initialEnabled = autoSyncEnabled,
+            initialIntervalHours = autoSyncIntervalHours,
+            onSave = { enabled, hours ->
+                onUpdateAutoSync(enabled, hours)
+                showAutoSyncSheet = false
+                toast?.show(
+                    if (enabled) "已开启自动同步（每 ${formatSyncInterval(hours)}）" else "已关闭自动同步",
+                )
+            },
+            onDismiss = { showAutoSyncSheet = false },
+        )
     }
 
     // Custom trackers editor (add or batch edit) in a bottom sheet
@@ -662,6 +700,82 @@ private fun PlainTrackerRow(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+private val TRACKER_SYNC_INTERVAL_PRESETS = listOf(
+    6 to "6 小时",
+    12 to "12 小时",
+    24 to "24 小时",
+    72 to "3 天",
+    168 to "7 天",
+)
+
+private fun formatSyncInterval(hours: Int): String =
+    TRACKER_SYNC_INTERVAL_PRESETS.firstOrNull { it.first == hours }?.second ?: "${hours} 小时"
+
+@Composable
+private fun TrackerAutoSyncSheet(
+    initialEnabled: Boolean,
+    initialIntervalHours: Int,
+    onSave: (enabled: Boolean, intervalHours: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var enabled by remember(initialEnabled) { mutableStateOf(initialEnabled) }
+    var selectedHours by remember(initialIntervalHours) { mutableStateOf(initialIntervalHours) }
+    var customHoursText by remember(initialIntervalHours) { mutableStateOf(initialIntervalHours.toString()) }
+    val parsedHours = customHoursText.trim().toIntOrNull()?.coerceIn(1, 720) ?: selectedHours
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        onLeadingClick = onDismiss,
+        title = "自动同步",
+        actions = listOf(
+            AppSheetAction(
+                icon = Icons.Rounded.Check,
+                description = "保存",
+                highlighted = true,
+                onClick = { onSave(enabled, parsedHours) },
+            ),
+        ),
+    ) {
+        PrismSection(title = "同步设置", isFirst = true) {
+            switchRow(
+                key = "auto_sync_toggle",
+                title = "自动同步订阅",
+                checked = enabled,
+                onCheckedChange = { enabled = it },
+            )
+            textFieldRow(
+                title = "间隔（小时）",
+                value = customHoursText,
+                placeholder = "24",
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                onValueChange = { raw ->
+                    val digits = raw.filter { it.isDigit() }.take(3)
+                    customHoursText = digits
+                    digits.toIntOrNull()?.takeIf { it in 1..720 }?.let { selectedHours = it }
+                },
+            )
+        }
+        PrismSection(title = "常用间隔", isFirst = false) {
+            TRACKER_SYNC_INTERVAL_PRESETS.forEach { (hours, label) ->
+                val isSelected = parsedHours == hours
+                actionRow(
+                    key = "preset_$hours",
+                    title = label,
+                    value = if (isSelected) "已选" else null,
+                    valueColor = primaryColor,
+                    showChevron = false,
+                    enabled = enabled,
+                    onClick = {
+                        selectedHours = hours
+                        customHoursText = hours.toString()
+                    },
+                )
             }
         }
     }

@@ -52,6 +52,8 @@ class SettingsDataStore(
         val dhtEnabled = booleanPreferencesKey("dht_enabled")
         val dhtBootstrapNodes = stringPreferencesKey("dht_bootstrap_nodes")
         val trackerSubscriptionsJson = stringPreferencesKey("tracker_subscriptions_json")
+        val trackerAutoSyncEnabled = booleanPreferencesKey("tracker_auto_sync_enabled")
+        val trackerAutoSyncIntervalHours = intPreferencesKey("tracker_auto_sync_interval_hours")
         val customTrackersJson = stringPreferencesKey("custom_trackers_json")
         val searchProxyUrl = stringPreferencesKey("search_proxy_url")
         val metaTubeBaseUrl = stringPreferencesKey("metatube_base_url")
@@ -143,6 +145,13 @@ class SettingsDataStore(
             dhtEnabled = prefs[Keys.dhtEnabled] ?: true,
             dhtBootstrapNodes = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
             trackerSubscriptions = trackerSubscriptions,
+            trackerAutoSyncEnabled = prefs[Keys.trackerAutoSyncEnabled] ?: true,
+            trackerAutoSyncIntervalHours = (prefs[Keys.trackerAutoSyncIntervalHours]
+                ?: AppSettings.DEFAULT_TRACKER_AUTO_SYNC_INTERVAL_HOURS)
+                .coerceIn(
+                    AppSettings.MIN_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
+                    AppSettings.MAX_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
+                ),
             customTrackers = customTrackers,
             searchProxyUrl = prefs[Keys.searchProxyUrl] ?: "",
             searchHistory = history,
@@ -446,6 +455,17 @@ class SettingsDataStore(
             }
         }
         return result
+    }
+
+    suspend fun setTrackerAutoSyncConfig(enabled: Boolean, intervalHours: Int) {
+        val clamped = intervalHours.coerceIn(
+            AppSettings.MIN_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
+            AppSettings.MAX_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
+        )
+        context.velaDataStore.edit { prefs ->
+            prefs[Keys.trackerAutoSyncEnabled] = enabled
+            prefs[Keys.trackerAutoSyncIntervalHours] = clamped
+        }
     }
 
     suspend fun removeTrackerSubscription(id: String) {

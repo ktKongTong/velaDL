@@ -93,6 +93,9 @@ class SettingsRepositoryImpl(
     override suspend fun addTrackerSubscription(url: String, label: String): TrackerSubscription? =
         dataStore.addTrackerSubscription(url, label)
 
+    override suspend fun setTrackerAutoSyncConfig(enabled: Boolean, intervalHours: Int) =
+        dataStore.setTrackerAutoSyncConfig(enabled, intervalHours)
+
     override suspend fun removeTrackerSubscription(id: String) =
         dataStore.removeTrackerSubscription(id)
 

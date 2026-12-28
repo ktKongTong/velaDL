@@ -581,10 +581,7 @@ class AnacrolixEngineManager(
     }
 
     private fun resolvedTrackers(): List<String> =
-        NetworkListenHelper.prioritizeTrackers(
-            fallbackTrackers = AppSettings.DEFAULT_FALLBACK_TRACKERS,
-            extraTrackers = extraTrackersConfig,
-        )
+        NetworkListenHelper.prioritizeTrackers(extraTrackers = extraTrackersConfig)
 
     private fun resolveOrCreateListenPort(): Int {
         val existing = cachedListenPort

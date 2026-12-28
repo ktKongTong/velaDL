@@ -82,26 +82,29 @@ class NetworkListenHelperTest {
     }
 
     @Test
-    fun `prioritizeTrackers puts reliable fallback first, drops wss, and ranks udp before http`() {
+    fun `prioritizeTrackers drops wss and blocked hosts, deduplicates, and ranks udp before http and https`() {
         val customSortedAlphabetically = listOf(
             "http://004430.xyz:80/announce",
             "http://retracker01-msk-virt.corbina.net:80/announce",
             "https://1337.abcvg.info:443/announce",
             "udp://custom.tracker:6969/announce",
+            "UDP://custom.tracker:6969/announce",
             "wss://tracker.openwebtorrent.com:443/announce",
         )
         val result = NetworkListenHelper.prioritizeTrackers(
-            fallbackTrackers = AppSettings.DEFAULT_FALLBACK_TRACKERS,
             extraTrackers = customSortedAlphabetically,
         )
 
-        assertEquals(AppSettings.DEFAULT_FALLBACK_TRACKERS.first(), result.first())
+        assertEquals(
+            listOf(
+                "udp://custom.tracker:6969/announce",
+                "http://004430.xyz:80/announce",
+                "https://1337.abcvg.info:443/announce",
+            ),
+            result,
+        )
         assertFalse(result.any { it.startsWith("wss://") })
         assertFalse(result.any { it.contains("retracker01-msk-virt.corbina.net") })
-
-        val udpCustomIdx = result.indexOf("udp://custom.tracker:6969/announce")
-        val httpCustomIdx = result.indexOf("http://004430.xyz:80/announce")
-        assertTrue(udpCustomIdx in 0 until httpCustomIdx)
     }
 
     @Test

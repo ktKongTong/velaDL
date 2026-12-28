@@ -5,6 +5,7 @@ import android.util.Log
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
+import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.di.appModule
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -61,6 +62,7 @@ class VelaApplication : Application() {
                 Log.w("VelaApplication", "Background update check failed: ${e.message}")
             }
         }
+        koin.get<TrackerAutoSyncer>().start(appScope)
         appScope.launch {
             runCatching {
                 pluginManager.ensureInitialized(this@VelaApplication)
