@@ -65,3 +65,92 @@ jobs:
 
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  publish-r2:
+    runs-on: ubuntu-latest
+    env:
+      BASE_URL: https://veladl.koft.dev/plugins
+      CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Cloudflare R2 secrets
+        id: check
+        run: |
+          if [ -n "${CF_API_TOKEN}" ] && [ -n "${CF_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / R2_BUCKET secrets not configured — skipping R2 search.json publish."
+          fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.check.outputs.enabled == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.enabled == 'true'
+
+      - name: Install plugin workspace dependencies
+        if: steps.check.outputs.enabled == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate plugin index for R2
+        if: steps.check.outputs.enabled == 'true'
+        run: ./gradlew :app:generatePluginIndex -Pvela.pluginSiteBaseUrl="${BASE_URL}"
+
+      - name: Upload packages, icons, and search.json to Cloudflare R2
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/plugin-site"
+          API_BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects"
+
+          for f in "${OUT}/packages/"*.zip; do
+            name="$(basename "$f")"
+            echo "Uploading plugins/packages/${name}..."
+            curl -fsS --retry 3 -X PUT \
+              -H "Authorization: Bearer ${CF_API_TOKEN}" \
+              -H "Content-Type: application/zip" \
+              --data-binary "@${f}" \
+              "${API_BASE}/plugins/packages/${name}" > /dev/null
+          done
+
+          for f in "${OUT}/icons/"*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            ext="${name##*.}"
+            ctype="image/png"
+            case "$ext" in
+              webp) ctype="image/webp" ;;
+              jpg|jpeg) ctype="image/jpeg" ;;
+            esac
+            echo "Uploading plugins/icons/${name}..."
+            curl -fsS --retry 3 -X PUT \
+              -H "Authorization: Bearer ${CF_API_TOKEN}" \
+              -H "Content-Type: ${ctype}" \
+              --data-binary "@${f}" \
+              "${API_BASE}/plugins/icons/${name}" > /dev/null
+          done
+
+          echo "Uploading plugins/search.json..."
+          curl -fsS --retry 3 -X PUT \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            --data-binary "@${OUT}/plugins-index.json" \
+            "${API_BASE}/plugins/search.json" > /dev/null
+
+          echo "Published plugin index to ${BASE_URL}/search.json"
