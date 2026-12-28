@@ -208,6 +208,11 @@ class BangumiApiClient(
             return obj.toMediaInfo()
         }
 
+        private data class ScoredCandidate(
+            val info: MediaInfo,
+            val aliases: List<String> = emptyList(),
+        )
+
         fun parseSearchResponse(
             json: Json,
             raw: String,
@@ -218,7 +223,11 @@ class BangumiApiClient(
             if (!trimmed.startsWith("{")) return null
             val root = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
             val data = root["data"] as? JsonArray ?: return null
-            val candidates = data.mapNotNull { (it as? JsonObject)?.toMediaInfo() }
+            val candidates = data.mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                val info = obj.toMediaInfo() ?: return@mapNotNull null
+                ScoredCandidate(info = info, aliases = obj.extractAliases())
+            }
             return pickBestMatch(candidates, keyword, season)
         }
 
@@ -232,12 +241,15 @@ class BangumiApiClient(
             if (!trimmed.startsWith("{")) return null
             val root = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
             val list = root["list"] as? JsonArray ?: return null
-            val candidates = list.mapNotNull { (it as? JsonObject)?.toLegacyMediaInfo() }
+            val candidates = list.mapNotNull { elem ->
+                val info = (elem as? JsonObject)?.toLegacyMediaInfo() ?: return@mapNotNull null
+                ScoredCandidate(info = info)
+            }
             return pickBestMatch(candidates, keyword, season)
         }
 
         private fun pickBestMatch(
-            candidates: List<MediaInfo>,
+            candidates: List<ScoredCandidate>,
             keyword: String,
             season: Int?,
         ): MediaInfo? {
@@ -247,19 +259,23 @@ class BangumiApiClient(
 
             val scored = candidates.mapNotNull { candidate ->
                 val score = computeMatchScore(normQuery, candidate, season)
-                if (score > 0) candidate to score else null
+                if (score > 0) candidate.info to score else null
             }
             return scored.maxByOrNull { it.second }?.first
         }
 
         private fun computeMatchScore(
             normQuery: String,
-            candidate: MediaInfo,
+            candidate: ScoredCandidate,
             season: Int?,
         ): Int {
-            val titles = listOfNotNull(candidate.title, candidate.originalTitle)
-                .map(::normalizeForMatch)
+            val titles = buildList {
+                add(candidate.info.title)
+                candidate.info.originalTitle?.let(::add)
+                addAll(candidate.aliases)
+            }.map(::normalizeForMatch)
                 .filter { it.isNotEmpty() }
+                .distinct()
             if (titles.isEmpty()) return 0
 
             val baseScore = when {
@@ -292,9 +308,9 @@ class BangumiApiClient(
             }
             if (baseScore <= 0) return 0
 
-            val candidateSeason = detectCandidateSeason(candidate)
-            val isSpinoff = CANDIDATE_SPINOFF_REGEX.containsMatchIn(candidate.title) ||
-                candidate.originalTitle?.let { CANDIDATE_SPINOFF_REGEX.containsMatchIn(it) } == true
+            val candidateSeason = detectCandidateSeason(candidate.info)
+            val isSpinoff = CANDIDATE_SPINOFF_REGEX.containsMatchIn(candidate.info.title) ||
+                candidate.info.originalTitle?.let { CANDIDATE_SPINOFF_REGEX.containsMatchIn(it) } == true
 
             val seasonAdjustment = when {
                 season != null && season >= 2 -> if (candidateSeason == season) 30 else -60
@@ -310,6 +326,25 @@ class BangumiApiClient(
 
         private fun normalizeForMatch(raw: String): String =
             raw.lowercase().replace(KEY_STRIP_REGEX, "")
+
+        private fun JsonObject.extractAliases(): List<String> {
+            val infobox = this["infobox"] as? JsonArray ?: return emptyList()
+            val aliases = mutableListOf<String>()
+            for (entry in infobox) {
+                val obj = entry as? JsonObject ?: continue
+                if (obj["key"].asJsonStringOrNull()?.trim() != "别名") continue
+                when (val rawVal = obj["value"]) {
+                    is JsonPrimitive -> rawVal.content.trim().takeIf { it.isNotEmpty() }?.let(aliases::add)
+                    is JsonArray -> for (item in rawVal) {
+                        val v = (item as? JsonObject)?.get("v").asJsonStringOrNull()?.trim()
+                            ?: item.asJsonStringOrNull()?.trim()
+                        if (!v.isNullOrEmpty()) aliases.add(v)
+                    }
+                    else -> Unit
+                }
+            }
+            return aliases
+        }
 
         private fun JsonObject.toMediaInfo(): MediaInfo? {
             val id = this["id"].asJsonLongOrNull() ?: return null

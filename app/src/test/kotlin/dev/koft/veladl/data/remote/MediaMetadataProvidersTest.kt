@@ -142,6 +142,42 @@ class MediaMetadataProvidersTest {
     }
 
     @Test
+    fun bangumiV0SearchParsing_matchesEnglishAndRomajiInfoboxAliases() {
+        val searchJson = """
+            {
+              "data": [
+                {
+                  "id": 622288,
+                  "name": "FX戦士くるみちゃん",
+                  "name_cn": "FX战士久留美",
+                  "date": "2026-10-01",
+                  "rating": { "score": 7.8 },
+                  "images": { "common": "https://lain.bgm.tv/r/400/pic/cover/l/d3/99/622288_nmbC3.jpg" },
+                  "infobox": [
+                    {
+                      "key": "别名",
+                      "value": [
+                        { "v": "FX Fighter Kurumi-chan" },
+                        { "v": "FX Senshi Kurumi-chan" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val matched = BangumiApiClient.parseSearchResponse(json, searchJson, "FX Fighter Kurumi chan", season = 1)
+        assertEquals("bgm:622288", matched?.mediaId)
+        assertEquals("FX战士久留美", matched?.title)
+        assertEquals(2026, matched?.year)
+        assertEquals(7.8, matched?.rating ?: 0.0, 0.01)
+
+        val matchedRomaji = BangumiApiClient.parseSearchResponse(json, searchJson, "FX Senshi Kurumi-chan", season = 1)
+        assertEquals("bgm:622288", matchedRomaji?.mediaId)
+    }
+
+    @Test
     fun mikanOriginNormalization_keepsCustomMirrorHostAndScheme() {
         assertEquals(
             "https://mikanime.tv",

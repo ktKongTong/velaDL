@@ -1,6 +1,7 @@
 package dev.koft.veladl.ui.screens.settings
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +43,68 @@ import dev.koft.veladl.ui.components.LocalAppToastController
 import dev.koft.veladl.ui.components.PrismSection
 import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.components.PrismText
+
+internal data class BangumiMirrorPreset(
+    val label: String,
+    val subtitle: String,
+    val url: String,
+    val isThirdParty: Boolean = false,
+)
+
+internal const val DEFAULT_BANGUMI_BASE_URL = "https://api.bgm.tv"
+
+internal val BANGUMI_MIRROR_PRESETS = listOf(
+    BangumiMirrorPreset(
+        label = "官方主站",
+        subtitle = "https://api.bgm.tv · 推荐搭配代理",
+        url = "https://api.bgm.tv",
+        isThirdParty = false,
+    ),
+    BangumiMirrorPreset(
+        label = "agm.lat 镜像",
+        subtitle = "https://api.agm.lat · 第三方公益",
+        url = "https://api.agm.lat",
+        isThirdParty = true,
+    ),
+    BangumiMirrorPreset(
+        label = "chii.sarl 镜像",
+        subtitle = "https://api.chii.sarl · 第三方公益",
+        url = "https://api.chii.sarl",
+        isThirdParty = true,
+    ),
+    BangumiMirrorPreset(
+        label = "AniBT 镜像",
+        subtitle = "https://bgmapi.anibt.net · 第三方公益",
+        url = "https://bgmapi.anibt.net",
+        isThirdParty = true,
+    ),
+)
+
+private fun normalizeBangumiUrlForMatch(rawUrl: String): String {
+    val trimmed = rawUrl.trim().trimEnd('/')
+    if (trimmed.isBlank()) return DEFAULT_BANGUMI_BASE_URL
+    return if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+}
+
+internal fun findBangumiMirrorPreset(rawUrl: String): BangumiMirrorPreset? {
+    val normalized = normalizeBangumiUrlForMatch(rawUrl)
+    return BANGUMI_MIRROR_PRESETS.firstOrNull {
+        it.url.equals(normalized, ignoreCase = true)
+    }
+}
+
+internal fun bangumiMirrorDisplayLabel(rawUrl: String): String {
+    if (rawUrl.trim().isBlank()) return "官方主站"
+    return findBangumiMirrorPreset(rawUrl)?.label ?: "自定义"
+}
+
+private enum class ScraperSheetSubPage { Form, BangumiMirrors }
 
 @Composable
 private fun ProviderLogo(@DrawableRes resId: Int, contentDescription: String) {
@@ -79,7 +144,7 @@ internal fun ScraperSectionCard(
         SettingsValueRow(
             title = "Bangumi",
             leading = { ProviderLogo(logoResFor(ScraperProviderKey.BANGUMI), "Bangumi") },
-            value = "默认",
+            value = bangumiMirrorDisplayLabel(settings.bangumiBaseUrl),
             onClick = { onEditProvider(ScraperProviderKey.BANGUMI) },
         )
 
@@ -180,96 +245,216 @@ internal fun ScraperProviderSheet(
     var baseUrl by remember(provider) { mutableStateOf(initialBaseUrl) }
     var token by remember(provider) { mutableStateOf(initialToken) }
     var probing by remember { mutableStateOf(false) }
+    var subPage by remember(provider) { mutableStateOf(ScraperSheetSubPage.Form) }
+    var useCustomBangumiUrl by remember(provider) {
+        mutableStateOf(
+            provider == ScraperProviderKey.BANGUMI && findBangumiMirrorPreset(initialBaseUrl) == null,
+        )
+    }
+
+    val isBangumi = provider == ScraperProviderKey.BANGUMI
+    val selectedBangumiPreset = if (isBangumi && !useCustomBangumiUrl) {
+        findBangumiMirrorPreset(baseUrl)
+    } else {
+        null
+    }
+    val handleBack: () -> Unit = {
+        if (subPage == ScraperSheetSubPage.BangumiMirrors) {
+            subPage = ScraperSheetSubPage.Form
+        } else {
+            onDismiss()
+        }
+    }
 
     AppBottomSheet(
-        onDismissRequest = onDismiss,
-        onLeadingClick = onDismiss,
-        title = title,
-        actions = listOf(
-            AppSheetAction(
-                icon = Icons.Rounded.NetworkCheck,
-                description = "测试连接",
-                enabled = !probing && (provider == ScraperProviderKey.BANGUMI || provider == ScraperProviderKey.IMDB ||
-                    (provider == ScraperProviderKey.METATUBE && baseUrl.isNotBlank()) ||
-                    (provider == ScraperProviderKey.TMDB && token.isNotBlank())),
-                isLoading = probing,
-                onClick = {
-                    if (probing) return@AppSheetAction
-                    if (provider == ScraperProviderKey.METATUBE && baseUrl.trim().isBlank()) {
-                        toast?.show("请先填写 Metatube 服务地址")
-                        return@AppSheetAction
-                    }
-                    if (provider == ScraperProviderKey.TMDB && token.trim().isBlank()) {
-                        toast?.show("请先填写 TMDB API Key")
-                        return@AppSheetAction
-                    }
-                    scope.launch {
-                        probing = true
-                        onProbe(baseUrl.trim(), token.trim())
-                            .onSuccess { msg -> toast?.show(msg) }
-                            .onFailure { err ->
-                                toast?.show("连接失败：${err.message?.takeIf { it.isNotBlank() } ?: "请检查地址与网络"}")
-                            }
-                        probing = false
-                    }
-                },
-            ),
-            AppSheetAction(
-                icon = Icons.Rounded.Check,
-                description = "保存",
-                onClick = {
-                    onSave(baseUrl.trim(), token.trim())
-                },
-            ),
-        ),
+        onDismissRequest = handleBack,
+        onLeadingClick = handleBack,
+        title = if (subPage == ScraperSheetSubPage.BangumiMirrors) "选择镜像" else title,
+        pageKey = subPage.name,
+        leadingIcon = if (subPage == ScraperSheetSubPage.BangumiMirrors) {
+            Icons.AutoMirrored.Rounded.ArrowBack
+        } else {
+            Icons.Rounded.Close
+        },
+        leadingDescription = if (subPage == ScraperSheetSubPage.BangumiMirrors) "返回" else "关闭",
+        actions = if (subPage == ScraperSheetSubPage.Form) {
+            listOf(
+                AppSheetAction(
+                    icon = Icons.Rounded.NetworkCheck,
+                    description = "测试连接",
+                    enabled = !probing && (provider == ScraperProviderKey.BANGUMI || provider == ScraperProviderKey.IMDB ||
+                        (provider == ScraperProviderKey.METATUBE && baseUrl.isNotBlank()) ||
+                        (provider == ScraperProviderKey.TMDB && token.isNotBlank())),
+                    isLoading = probing,
+                    onClick = {
+                        if (probing) return@AppSheetAction
+                        if (provider == ScraperProviderKey.METATUBE && baseUrl.trim().isBlank()) {
+                            toast?.show("请先填写 Metatube 服务地址")
+                            return@AppSheetAction
+                        }
+                        if (isBangumi && useCustomBangumiUrl && baseUrl.trim().isBlank()) {
+                            toast?.show("请先填写自定义接口地址")
+                            return@AppSheetAction
+                        }
+                        if (provider == ScraperProviderKey.TMDB && token.trim().isBlank()) {
+                            toast?.show("请先填写 TMDB API Key")
+                            return@AppSheetAction
+                        }
+                        scope.launch {
+                            probing = true
+                            onProbe(baseUrl.trim(), token.trim())
+                                .onSuccess { msg -> toast?.show(msg) }
+                                .onFailure { err ->
+                                    toast?.show("连接失败：${err.message?.takeIf { it.isNotBlank() } ?: "请检查地址与网络"}")
+                                }
+                            probing = false
+                        }
+                    },
+                ),
+                AppSheetAction(
+                    icon = Icons.Rounded.Check,
+                    description = "保存",
+                    onClick = {
+                        if (isBangumi && useCustomBangumiUrl && baseUrl.trim().isBlank()) {
+                            toast?.show("请先填写自定义接口地址")
+                            return@AppSheetAction
+                        }
+                        onSave(baseUrl.trim(), token.trim())
+                    },
+                ),
+            )
+        } else {
+            emptyList()
+        },
     ) {
-        PrismSection(
-            title = "常规",
-            isFirst = true,
-        ) {
-            textFieldRow(
-                title = baseUrlLabel,
-                value = baseUrl,
-                placeholder = baseUrlPlaceholder,
-                isUrl = true,
-                onValueChange = { baseUrl = it },
-            )
-
-            if (hasTokenField) {
-                textFieldRow(
-                    title = tokenLabel,
-                    value = token,
-                    placeholder = tokenPlaceholder,
-                    isSecret = true,
-                    onValueChange = { token = it },
-                )
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .padding(horizontal = PrismSpacing.pageMargin)
-                .padding(top = PrismSpacing.footerTopGap)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+        when (subPage) {
+            ScraperSheetSubPage.Form -> {
+                val bangumiFooter = if (isBangumi) {
+                    when {
+                        selectedBangumiPreset?.isThirdParty == true ->
+                            "当前为第三方公益镜像；刮削无需 Token，请勿在第三方镜像填写个人 Access Token。"
+                        useCustomBangumiUrl ->
+                            "支持填写自建反代或兼容 Bangumi API 的镜像地址；请勿在不可信镜像填写个人 Access Token。"
+                        else ->
+                            "官方接口在国内通常需要代理访问；直连可切换至国内常用镜像节点。"
+                    }
+                } else {
+                    null
+                }
+                PrismSection(
+                    title = "常规",
+                    isFirst = true,
+                    footer = bangumiFooter,
+                    modifier = Modifier.animateContentSize(),
                 ) {
-                    runCatching { uriHandler.openUri(docUrl) }
-                        .onFailure { toast?.show("无法打开文档链接") }
-                },
-        ) {
-            Text(
-                text = docLinkLabel,
-                style = PrismText.footnote,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(13.dp),
-            )
+                    if (isBangumi) {
+                        actionRow(
+                            title = "镜像节点",
+                            value = if (useCustomBangumiUrl) {
+                                "自定义"
+                            } else {
+                                selectedBangumiPreset?.label ?: "自定义"
+                            },
+                            showChevron = true,
+                            onClick = { subPage = ScraperSheetSubPage.BangumiMirrors },
+                        )
+                        if (useCustomBangumiUrl) {
+                            textFieldRow(
+                                title = "自定义地址",
+                                value = baseUrl,
+                                placeholder = baseUrlPlaceholder,
+                                isUrl = true,
+                                showClearButton = true,
+                                onValueChange = { baseUrl = it },
+                            )
+                        }
+                    } else {
+                        textFieldRow(
+                            title = baseUrlLabel,
+                            value = baseUrl,
+                            placeholder = baseUrlPlaceholder,
+                            isUrl = true,
+                            onValueChange = { baseUrl = it },
+                        )
+                    }
+
+                    if (hasTokenField) {
+                        textFieldRow(
+                            title = tokenLabel,
+                            value = token,
+                            placeholder = tokenPlaceholder,
+                            isSecret = true,
+                            onValueChange = { token = it },
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(horizontal = PrismSpacing.pageMargin)
+                        .padding(top = PrismSpacing.footerTopGap)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            runCatching { uriHandler.openUri(docUrl) }
+                                .onFailure { toast?.show("无法打开文档链接") }
+                        },
+                ) {
+                    Text(
+                        text = docLinkLabel,
+                        style = PrismText.footnote,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+
+            ScraperSheetSubPage.BangumiMirrors -> {
+                val primaryColor = MaterialTheme.colorScheme.primary
+                PrismSection(
+                    title = "常用节点",
+                    isFirst = true,
+                    footer = "第三方公益镜像仅建议用于公开元数据刮削，请勿填写个人 Access Token。",
+                ) {
+                    BANGUMI_MIRROR_PRESETS.forEach { preset ->
+                        val selected = !useCustomBangumiUrl &&
+                            normalizeBangumiUrlForMatch(baseUrl).equals(preset.url, ignoreCase = true)
+                        actionRow(
+                            title = preset.label,
+                            subtitle = preset.subtitle,
+                            value = if (selected) "✓" else "",
+                            valueColor = primaryColor,
+                            showChevron = false,
+                            onClick = {
+                                baseUrl = preset.url
+                                useCustomBangumiUrl = false
+                                subPage = ScraperSheetSubPage.Form
+                            },
+                        )
+                    }
+                    actionRow(
+                        title = "自定义…",
+                        subtitle = "填写自建反代或其他镜像地址",
+                        value = if (useCustomBangumiUrl) "✓" else "",
+                        valueColor = primaryColor,
+                        showChevron = false,
+                        onClick = {
+                            if (!useCustomBangumiUrl && findBangumiMirrorPreset(baseUrl) != null) {
+                                baseUrl = ""
+                            }
+                            useCustomBangumiUrl = true
+                            subPage = ScraperSheetSubPage.Form
+                        },
+                    )
+                }
+            }
         }
     }
 }
