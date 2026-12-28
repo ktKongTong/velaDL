@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -99,7 +101,9 @@ import dev.koft.veladl.ui.screens.SettingsViewModel
 import dev.koft.veladl.ui.screens.TasksScreen
 import dev.koft.veladl.ui.screens.TasksViewModel
 import dev.koft.veladl.ui.theme.ThemePresetStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import org.koin.androidx.compose.koinViewModel
 import dev.koft.veladl.ui.components.liquid.LiquidBottomTab
 import dev.koft.veladl.ui.components.liquid.LiquidBottomTabs
@@ -137,12 +141,41 @@ fun VelaAppShell(
         pageCount = { VelaDestination.entries.size },
     )
     val coroutineScope = rememberCoroutineScope()
-    val selectedTab = VelaDestination.entries[pagerState.currentPage]
+    var pendingTabIndex by remember { mutableStateOf<Int?>(null) }
+    var tabSwitchJob by remember { mutableStateOf<Job?>(null) }
+    val pagerAlpha = remember { Animatable(1f) }
+    val pagerShift = remember { Animatable(0f) }
+    val selectedTabIndex = pendingTabIndex ?: pagerState.currentPage
+    val tabSlideSpec = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 600f) }
+    val tabFadeOutSpec = remember { tween<Float>(durationMillis = 75, easing = FastOutLinearInEasing) }
+    val tabFadeInSpec = remember { tween<Float>(durationMillis = 165, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)) }
     val selectTab: (VelaDestination) -> Unit = { destination ->
-        if (pagerState.currentPage != destination.ordinal) {
-            coroutineScope.launch {
-                pagerState.animateScrollToPage(destination.ordinal)
+        val target = destination.ordinal
+        val current = pagerState.currentPage
+        if (current != target || pendingTabIndex != null) {
+            tabSwitchJob?.cancel()
+            pendingTabIndex = target
+            val direction = if (target > current) 1f else -1f
+            val job = coroutineScope.launch {
+                try {
+                    if (abs(target - current) > 1) {
+                        pagerAlpha.animateTo(0f, tabFadeOutSpec)
+                        pagerState.scrollToPage(target)
+                        pagerShift.snapTo(direction * 1f)
+                        launch { pagerAlpha.animateTo(1f, tabFadeInSpec) }
+                        pagerShift.animateTo(0f, tabFadeInSpec)
+                    } else {
+                        launch { pagerAlpha.snapTo(1f) }
+                        launch { pagerShift.snapTo(0f) }
+                        pagerState.animateScrollToPage(target, animationSpec = tabSlideSpec)
+                    }
+                } finally {
+                    if (pendingTabIndex == target) {
+                        pendingTabIndex = null
+                    }
+                }
             }
+            tabSwitchJob = job
         }
     }
 
@@ -278,13 +311,14 @@ fun VelaAppShell(
             }
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 0,
+                beyondViewportPageCount = 2,
                 userScrollEnabled = !isDetailInTree,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val rootCover = stackDepth.value.coerceIn(0f, 1f)
-                        translationX = -size.width * 0.3f * rootCover
+                        alpha = pagerAlpha.value
+                        translationX = -size.width * 0.3f * rootCover + pagerShift.value * 24.dp.toPx()
                     },
             ) { page ->
                 when (VelaDestination.entries[page]) {
@@ -462,7 +496,7 @@ fun VelaAppShell(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             LiquidBottomTabs(
-                selectedTabIndex = selectedTab.ordinal,
+                selectedTabIndex = selectedTabIndex,
                 onTabSelected = { index -> selectTab(VelaDestination.entries[index]) },
                 backdrop = dockBackdrop,
                 tabsCount = VelaDestination.entries.size,
