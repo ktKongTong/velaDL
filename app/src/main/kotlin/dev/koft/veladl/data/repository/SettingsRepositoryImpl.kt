@@ -108,6 +108,9 @@ class SettingsRepositoryImpl(
     override suspend fun setAutoCheckUpdate(enabled: Boolean) =
         dataStore.setAutoCheckUpdate(enabled)
 
+    override suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) =
+        dataStore.setUpdateChannel(channel)
+
     override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) =
         dataStore.saveUpdateCheckCache(checkedAtMs, etag, cachedReleaseJson)
 

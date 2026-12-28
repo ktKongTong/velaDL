@@ -2,6 +2,7 @@ package dev.koft.veladl.data.update
 
 import android.os.Build
 import dev.koft.veladl.BuildConfig
+import dev.koft.veladl.domain.model.UpdateChannel
 import dev.koft.veladl.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,13 +30,13 @@ data class AppReleaseInfo(
     val apkSizeBytes: Long? = null,
     val apkSha256: String? = null,
     val publishedAt: String? = null,
+    val isPrerelease: Boolean = false,
 ) {
     val preferredDownloadUrl: String
         get() = apkDownloadUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: htmlUrl
 }
 
 sealed interface UpdateCheckResult {
-    data object RepoNotConfigured : UpdateCheckResult
     data object UpToDate : UpdateCheckResult
     data class UpdateAvailable(val release: AppReleaseInfo) : UpdateCheckResult
     data class Failed(val message: String) : UpdateCheckResult
@@ -65,36 +66,19 @@ internal data class GithubReleaseDto(
     val assets: List<GithubReleaseAssetDto> = emptyList(),
 )
 
-private val REPO_SLUG_REGEX = Regex("""^[^/\s]+/[^/\s]+$""")
-private val PLACEHOLDER_OWNERS = setOf(
-    "owner",
-    "your-org",
-    "your-username",
-    "example",
-    "todo",
-    "placeholder",
-)
-
-internal fun isConfiguredGithubRepo(repo: String): Boolean {
-    val trimmed = repo.trim()
-    if (!REPO_SLUG_REGEX.matches(trimmed)) return false
-    val owner = trimmed.substringBefore('/').lowercase()
-    return owner !in PLACEHOLDER_OWNERS
-}
-
 private data class ParsedSemVer(
     val major: Int,
     val minor: Int,
     val patch: Int,
     val preRelease: List<String>,
+    val buildNumber: Int = 0,
 )
 
 private fun parseSemVer(raw: String): ParsedSemVer? {
-    val stripped = raw.trim()
-        .removePrefix("v")
-        .removePrefix("V")
-        .substringBefore('+')
-    if (stripped.isEmpty()) return null
+    val trimmed = raw.trim().removePrefix("v").removePrefix("V")
+    if (trimmed.isEmpty()) return null
+    val buildPart = trimmed.substringAfter('+', missingDelimiterValue = "")
+    val stripped = trimmed.substringBefore('+')
     val core = stripped.substringBefore('-')
     val prePart = stripped.substringAfter('-', missingDelimiterValue = "")
     val coreSegments = core.split('.')
@@ -109,11 +93,13 @@ private fun parseSemVer(raw: String): ParsedSemVer? {
             if (list.any { it.isEmpty() }) return null
         }
     }
+    val buildNum = buildPart.toIntOrNull()?.takeIf { it >= 0 } ?: 0
     return ParsedSemVer(
         major = numbers.getOrElse(0) { 0 },
         minor = numbers.getOrElse(1) { 0 },
         patch = numbers.getOrElse(2) { 0 },
         preRelease = preIdentifiers,
+        buildNumber = buildNum,
     )
 }
 
@@ -126,7 +112,7 @@ internal fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean 
 
     val remotePre = remote.preRelease
     val currentPre = current.preRelease
-    if (remotePre.isEmpty() && currentPre.isEmpty()) return false
+    if (remotePre.isEmpty() && currentPre.isEmpty()) return remote.buildNumber > current.buildNumber
     if (remotePre.isEmpty()) return true
     if (currentPre.isEmpty()) return false
 
@@ -144,7 +130,8 @@ internal fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean 
             else -> r > c
         }
     }
-    return remotePre.size > currentPre.size
+    if (remotePre.size != currentPre.size) return remotePre.size > currentPre.size
+    return remote.buildNumber > current.buildNumber
 }
 
 internal fun selectPreferredApkAsset(
@@ -178,11 +165,15 @@ class AppUpdateChecker(
     private val settingsRepository: SettingsRepository,
     private val repo: String = BuildConfig.GITHUB_UPDATE_REPO,
     private val apiBaseUrl: String = "https://api.github.com",
+    private val webBaseUrl: String = "https://github.com",
     private val currentVersionName: String = BuildConfig.VERSION_NAME,
+    private val currentReleaseTag: String = BuildConfig.RELEASE_TAG,
     private val supportedAbisProvider: () -> List<String> = { Build.SUPPORTED_ABIS.toList() },
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val autoCheckCooldownMs: Long = DEFAULT_AUTO_CHECK_COOLDOWN_MS,
 ) {
+    private val installedBaseline: String
+        get() = currentReleaseTag.trim().ifEmpty { currentVersionName }
     private val _isChecking = MutableStateFlow(false)
     val isChecking: StateFlow<Boolean> = _isChecking.asStateFlow()
 
@@ -193,11 +184,11 @@ class AppUpdateChecker(
     val pendingAutoPrompt: StateFlow<AppReleaseInfo?> = _pendingAutoPrompt.asStateFlow()
 
     suspend fun checkManually(): UpdateCheckResult {
-        if (!isConfiguredGithubRepo(repo)) return UpdateCheckResult.RepoNotConfigured
         if (!_isChecking.compareAndSet(false, true)) return UpdateCheckResult.UpToDate
         return try {
             val settings = settingsRepository.settings.first()
             fetchLatestRelease(
+                channel = settings.updateChannel,
                 savedEtag = settings.lastUpdateEtag,
                 savedReleaseJson = settings.cachedLatestReleaseJson,
                 ignoredTag = null,
@@ -209,7 +200,6 @@ class AppUpdateChecker(
     }
 
     suspend fun checkAutomaticallyIfDue(): UpdateCheckResult? {
-        if (!isConfiguredGithubRepo(repo)) return null
         val settings = settingsRepository.settings.first()
         if (!settings.autoCheckUpdate) return null
         val now = clockMs()
@@ -219,6 +209,7 @@ class AppUpdateChecker(
         if (!_isChecking.compareAndSet(false, true)) return null
         return try {
             fetchLatestRelease(
+                channel = settings.updateChannel,
                 savedEtag = settings.lastUpdateEtag,
                 savedReleaseJson = settings.cachedLatestReleaseJson,
                 ignoredTag = settings.ignoredUpdateTag.takeIf { it.isNotBlank() },
@@ -227,6 +218,11 @@ class AppUpdateChecker(
         } finally {
             _isChecking.value = false
         }
+    }
+
+    fun onChannelChanged() {
+        _availableUpdate.value = null
+        _pendingAutoPrompt.value = null
     }
 
     fun dismissAutoPrompt() {
@@ -245,12 +241,18 @@ class AppUpdateChecker(
     }
 
     private suspend fun fetchLatestRelease(
+        channel: UpdateChannel,
         savedEtag: String,
         savedReleaseJson: String,
         ignoredTag: String?,
         emitAutoPrompt: Boolean,
     ): UpdateCheckResult {
-        val requestUrl = "${apiBaseUrl.trimEnd('/')}/repos/${repo.trim()}/releases/latest"
+        val base = apiBaseUrl.trimEnd('/')
+        val slug = repo.trim()
+        val requestUrl = when (channel) {
+            UpdateChannel.STABLE -> "$base/repos/$slug/releases/latest"
+            UpdateChannel.NIGHTLY -> "$base/repos/$slug/releases?per_page=15"
+        }
         val request = Request.Builder()
             .url(requestUrl)
             .header("Accept", "application/vnd.github+json")
@@ -282,6 +284,7 @@ class AppUpdateChecker(
                             }
                             applyReleaseCandidate(
                                 candidate = cached,
+                                channel = channel,
                                 ignoredTag = ignoredTag,
                                 emitAutoPrompt = emitAutoPrompt,
                             )
@@ -289,12 +292,27 @@ class AppUpdateChecker(
 
                         200 -> {
                             val body = response.body.string()
-                            val dto = runCatching {
-                                json.decodeFromString(GithubReleaseDto.serializer(), body)
-                            }.getOrNull() ?: return@withContext UpdateCheckResult.Failed("发布信息解析失败")
+                            val dto = when (channel) {
+                                UpdateChannel.STABLE -> {
+                                    val parsed = runCatching {
+                                        json.decodeFromString(GithubReleaseDto.serializer(), body)
+                                    }.getOrElse {
+                                        return@withContext UpdateCheckResult.Failed("发布信息解析失败")
+                                    }
+                                    parsed.takeUnless { it.draft || it.prerelease || it.tagName.isBlank() }
+                                }
+                                UpdateChannel.NIGHTLY -> {
+                                    val parsedList = runCatching {
+                                        json.decodeFromString<List<GithubReleaseDto>>(body)
+                                    }.getOrElse {
+                                        return@withContext UpdateCheckResult.Failed("发布信息解析失败")
+                                    }
+                                    selectNightlyCandidate(parsedList)
+                                }
+                            }
 
                             val responseEtag = response.header("ETag").orEmpty().ifBlank { savedEtag }
-                            if (dto.draft || dto.prerelease || dto.tagName.isBlank()) {
+                            if (dto == null || dto.tagName.isBlank()) {
                                 settingsRepository.saveUpdateCheckCache(
                                     checkedAtMs = now,
                                     etag = responseEtag,
@@ -305,19 +323,30 @@ class AppUpdateChecker(
                             }
 
                             val asset = selectPreferredApkAsset(dto.assets, supportedAbisProvider())
+                            if (asset == null) {
+                                // Skip bare tags whose APK asset is still being built/uploaded by CI.
+                                settingsRepository.saveUpdateCheckCache(
+                                    checkedAtMs = now,
+                                    etag = responseEtag,
+                                    cachedReleaseJson = "",
+                                )
+                                _availableUpdate.value = null
+                                return@withContext UpdateCheckResult.UpToDate
+                            }
                             val assetSha256 = extractAssetSha256(asset)
-                                ?: fetchSha256FromChecksumsAsset(dto.assets, asset?.name)
+                                ?: fetchSha256FromChecksumsAsset(dto.assets, asset.name)
                             val release = AppReleaseInfo(
                                 tagName = dto.tagName.trim(),
                                 versionName = dto.tagName.trim().removePrefix("v").removePrefix("V"),
                                 title = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: dto.tagName.trim(),
                                 releaseNotes = dto.body.orEmpty().trim(),
                                 htmlUrl = dto.htmlUrl.trim(),
-                                apkDownloadUrl = asset?.browserDownloadUrl?.trim()?.takeIf { it.isNotEmpty() },
-                                apkFileName = asset?.name?.trim()?.takeIf { it.isNotEmpty() },
-                                apkSizeBytes = asset?.size?.takeIf { it > 0L },
+                                apkDownloadUrl = asset.browserDownloadUrl.trim().takeIf { it.isNotEmpty() },
+                                apkFileName = asset.name.trim().takeIf { it.isNotEmpty() },
+                                apkSizeBytes = asset.size.takeIf { it > 0L },
                                 apkSha256 = assetSha256,
                                 publishedAt = dto.publishedAt?.trim()?.takeIf { it.isNotEmpty() },
+                                isPrerelease = dto.prerelease,
                             )
                             val encoded = json.encodeToString(AppReleaseInfo.serializer(), release)
                             settingsRepository.saveUpdateCheckCache(
@@ -327,37 +356,142 @@ class AppUpdateChecker(
                             )
                             applyReleaseCandidate(
                                 candidate = release,
+                                channel = channel,
                                 ignoredTag = ignoredTag,
                                 emitAutoPrompt = emitAutoPrompt,
                             )
                         }
 
                         404 -> UpdateCheckResult.Failed("暂未找到发布版本")
-                        403 -> if (response.header("X-RateLimit-Remaining") == "0") {
-                            UpdateCheckResult.Failed("GitHub API 请求频率受限，请稍后再试")
-                        } else {
-                            UpdateCheckResult.Failed("HTTP 403")
+                        403 -> {
+                            val fallback = fetchFallbackRelease(channel, now, ignoredTag, emitAutoPrompt)
+                            if (fallback != null) {
+                                fallback
+                            } else if (response.header("X-RateLimit-Remaining") == "0") {
+                                UpdateCheckResult.Failed("GitHub API 请求频率受限，请稍后再试")
+                            } else {
+                                UpdateCheckResult.Failed("HTTP 403")
+                            }
                         }
 
-                        else -> UpdateCheckResult.Failed("HTTP ${response.code}")
+                        else -> fetchFallbackRelease(channel, now, ignoredTag, emitAutoPrompt)
+                            ?: UpdateCheckResult.Failed("HTTP ${response.code}")
                     }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            UpdateCheckResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "网络请求失败")
+            fetchFallbackRelease(channel, clockMs(), ignoredTag, emitAutoPrompt)
+                ?: UpdateCheckResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "网络请求失败")
         } catch (e: Exception) {
             UpdateCheckResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "检查更新失败")
         }
     }
 
+    /**
+     * Quota-free web fallbacks modeled after FlClash:
+     * - Stable: follow-redirects disabled on `github.com/<repo>/releases/latest` -> parse `Location` header.
+     * - Nightly: parse `github.com/<repo>/releases.atom` feed (does not count against API rate limit).
+     */
+    private suspend fun fetchFallbackRelease(
+        channel: UpdateChannel,
+        nowMs: Long,
+        ignoredTag: String?,
+        emitAutoPrompt: Boolean,
+    ): UpdateCheckResult? = withContext(Dispatchers.IO) {
+        val webBase = webBaseUrl.trimEnd('/')
+        val slug = repo.trim()
+        runCatching {
+            val tag = when (channel) {
+                UpdateChannel.STABLE -> {
+                    val noRedirectClient = okHttpClient.newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .build()
+                    val req = Request.Builder()
+                        .url("$webBase/$slug/releases/latest")
+                        .header("User-Agent", "velaDL/$currentVersionName")
+                        .get()
+                        .build()
+                    noRedirectClient.newCall(req).execute().use { resp ->
+                        if (resp.code !in 300..399) return@runCatching null
+                        extractTagFromReleaseUrl(resp.header("Location").orEmpty())
+                    }
+                }
+                UpdateChannel.NIGHTLY -> {
+                    val req = Request.Builder()
+                        .url("$webBase/$slug/releases.atom")
+                        .header("User-Agent", "velaDL/$currentVersionName")
+                        .get()
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching null
+                        parseTagsFromReleasesAtom(resp.body.string()).firstOrNull()
+                    }
+                }
+            }?.takeIf { it.isNotBlank() } ?: return@runCatching null
+
+            val release = AppReleaseInfo(
+                tagName = tag,
+                versionName = tag.removePrefix("v").removePrefix("V"),
+                title = tag,
+                releaseNotes = "",
+                htmlUrl = "$webBase/$slug/releases/tag/$tag",
+                isPrerelease = channel == UpdateChannel.NIGHTLY && parseSemVer(tag)?.preRelease?.isNotEmpty() != false,
+            )
+            val encoded = json.encodeToString(AppReleaseInfo.serializer(), release)
+            settingsRepository.saveUpdateCheckCache(
+                checkedAtMs = nowMs,
+                etag = "",
+                cachedReleaseJson = encoded,
+            )
+            applyReleaseCandidate(
+                candidate = release,
+                channel = channel,
+                ignoredTag = ignoredTag,
+                emitAutoPrompt = emitAutoPrompt,
+            )
+        }.getOrNull()
+    }
+
+    private fun selectNightlyCandidate(releases: List<GithubReleaseDto>): GithubReleaseDto? {
+        val valid = releases.filter {
+            !it.draft && it.tagName.isNotBlank() && selectPreferredApkAsset(it.assets, supportedAbisProvider()) != null
+        }
+        if (valid.isEmpty()) return null
+        val latestPrerelease = valid.firstOrNull { it.prerelease }
+        val latestAny = valid.first()
+        // Prefer the newest release overall when a stable release supersedes the latest prerelease.
+        return when {
+            latestPrerelease == null -> latestAny
+            latestAny === latestPrerelease -> latestPrerelease
+            isNewerVersion(latestAny.tagName, latestPrerelease.tagName) -> latestAny
+            else -> latestPrerelease
+        }
+    }
+
     private fun applyReleaseCandidate(
         candidate: AppReleaseInfo?,
+        channel: UpdateChannel,
         ignoredTag: String?,
         emitAutoPrompt: Boolean,
     ): UpdateCheckResult {
-        if (candidate == null || !isNewerVersion(candidate.tagName, currentVersionName)) {
+        if (candidate == null) {
+            _availableUpdate.value = null
+            return UpdateCheckResult.UpToDate
+        }
+        val baseline = installedBaseline
+        val isNewer = when {
+            isNewerVersion(candidate.tagName, baseline) -> true
+            channel == UpdateChannel.NIGHTLY && candidate.isPrerelease && parseSemVer(candidate.tagName) == null -> {
+                val normalizedCurrent = baseline.removePrefix("v").removePrefix("V")
+                val normalizedCandidate = candidate.tagName.trim().removePrefix("v").removePrefix("V")
+                !normalizedCandidate.equals(normalizedCurrent, ignoreCase = true)
+            }
+            else -> false
+        }
+        if (!isNewer) {
             _availableUpdate.value = null
             return UpdateCheckResult.UpToDate
         }
@@ -372,8 +506,8 @@ class AppUpdateChecker(
         return UpdateCheckResult.UpdateAvailable(candidate)
     }
 
-    private fun extractAssetSha256(asset: GithubReleaseAssetDto?): String? {
-        val raw = asset?.digest?.trim().orEmpty()
+    private fun extractAssetSha256(asset: GithubReleaseAssetDto): String? {
+        val raw = asset.digest?.trim().orEmpty()
         if (!raw.startsWith("sha256:", ignoreCase = true)) return null
         val hex = raw.substringAfter(':').trim().lowercase()
         return hex.takeIf { SHA256_HEX_REGEX.matches(it) }
@@ -381,9 +515,9 @@ class AppUpdateChecker(
 
     private fun fetchSha256FromChecksumsAsset(
         assets: List<GithubReleaseAssetDto>,
-        apkName: String?,
+        apkName: String,
     ): String? {
-        if (apkName.isNullOrBlank()) return null
+        if (apkName.isBlank()) return null
         val checksumsAsset = assets.firstOrNull {
             val n = it.name.trim().lowercase()
             n == "sha256sums.txt" || n == "sha256sums"
@@ -406,6 +540,25 @@ class AppUpdateChecker(
     companion object {
         const val DEFAULT_AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
         private val SHA256_HEX_REGEX = Regex("""^[0-9a-f]{64}$""")
+        private val ATOM_TAG_REGEX = Regex("""<id>[^<]*/releases/tag/([^<]+)</id>|/releases/tag/([^"'\s<>]+)""")
+
+        internal fun extractTagFromReleaseUrl(location: String): String? {
+            val clean = location.trim().substringBefore('?').substringBefore('#')
+            val marker = "/releases/tag/"
+            val idx = clean.indexOf(marker)
+            if (idx < 0) return null
+            return clean.substring(idx + marker.length).trim('/').takeIf { it.isNotEmpty() }
+        }
+
+        internal fun parseTagsFromReleasesAtom(xml: String): List<String> =
+            ATOM_TAG_REGEX.findAll(xml)
+                .mapNotNull { m ->
+                    (m.groupValues[1].ifBlank { m.groupValues[2] })
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                }
+                .distinct()
+                .toList()
 
         internal fun parseSha256Sums(content: String, targetFileName: String): String? {
             val wanted = targetFileName.trim()

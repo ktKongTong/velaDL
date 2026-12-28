@@ -46,6 +46,7 @@ interface SettingsRepository {
         saveCustomTrackers(transform(settings.first().customTrackers))
     }
     suspend fun setAutoCheckUpdate(enabled: Boolean)
+    suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel)
     suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String)
     suspend fun setIgnoredUpdateTag(tag: String)
 }

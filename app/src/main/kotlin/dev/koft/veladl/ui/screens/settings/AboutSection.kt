@@ -24,10 +24,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AltRoute
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,11 +43,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.colorResource
@@ -57,6 +68,7 @@ import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.R
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.AppUpdateInstallState
+import dev.koft.veladl.domain.model.UpdateChannel
 import dev.koft.veladl.domain.model.formatBytes
 import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppDetailScaffold
@@ -65,7 +77,9 @@ import dev.koft.veladl.ui.components.PrismCorner
 import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.components.PrismSurfaceLevel
 import dev.koft.veladl.ui.components.PrismText
+import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
 import dev.koft.veladl.ui.components.liquid.LiquidSwitch
+import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.components.prismSurfaceColor
 
 @Composable
@@ -92,18 +106,33 @@ internal fun OtherSectionCard(
 @Composable
 internal fun AboutDetailScreen(
     autoCheckUpdate: Boolean,
+    updateChannel: UpdateChannel,
     isCheckingUpdate: Boolean,
     availableUpdate: AppReleaseInfo?,
     onToggleAutoCheckUpdate: (Boolean) -> Unit,
+    onSelectUpdateChannel: (UpdateChannel) -> Unit,
     onCheckForUpdate: () -> Unit,
     onOpenAvailableUpdate: (AppReleaseInfo) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val toast = LocalAppToastController.current
+    val liquidMenu = LocalLiquidMenuController.current
+    var channelAnchor by remember { mutableStateOf(Rect.Zero) }
+    val installedVersionLabel = remember {
+        BuildConfig.RELEASE_TAG.trim().ifEmpty { "v${BuildConfig.VERSION_NAME}" }
+    }
     val versionCopyText = remember {
-        "velaDL v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · " +
+        "velaDL $installedVersionLabel (${BuildConfig.VERSION_CODE}) · " +
             "${BuildConfig.BUILD_TYPE} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+    }
+    val repoUrl = "https://github.com/${BuildConfig.GITHUB_UPDATE_REPO}"
+    val issuesUrl = "$repoUrl/issues"
+
+    fun openExternalUrl(url: String) {
+        runCatching { uriHandler.openUri(url) }
+            .onFailure { toast?.show("无法打开浏览器") }
     }
 
     fun copyText(label: String, text: String, toastMessage: String) {
@@ -182,7 +211,7 @@ internal fun AboutDetailScreen(
                                 },
                         ) {
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
+                                text = installedVersionLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -308,6 +337,79 @@ internal fun AboutDetailScreen(
                             )
                         }
 
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 68.dp, end = 16.dp)
+                                .height(0.5.dp)
+                                .background(dividerColor),
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { channelAnchor = it.boundsInRoot() }
+                                .clickable {
+                                    if (channelAnchor != Rect.Zero) {
+                                        liquidMenu?.show(
+                                            anchorBoundsInRoot = channelAnchor,
+                                            alignEnd = true,
+                                            items = UpdateChannel.entries.map { channel ->
+                                                LiquidMenuItem(
+                                                    label = channel.label,
+                                                    selected = channel == updateChannel,
+                                                    onClick = { onSelectUpdateChannel(channel) },
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(iconBgColor),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AltRoute,
+                                    contentDescription = null,
+                                    tint = onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            Text(
+                                text = "更新渠道",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = onSurface,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = updateChannel.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.UnfoldMore,
+                                    contentDescription = null,
+                                    tint = onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
                         if (availableUpdate != null) {
                             Box(
                                 modifier = Modifier
@@ -348,7 +450,11 @@ internal fun AboutDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "点击查看更新说明并前往下载",
+                                        text = if (availableUpdate.isPrerelease) {
+                                            "点击查看 Nightly 更新说明并前往下载"
+                                        } else {
+                                            "点击查看更新说明并前往下载"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = onSurfaceVariant,
                                         maxLines = 1,
@@ -360,6 +466,88 @@ internal fun AboutDetailScreen(
                                     contentDescription = null,
                                     tint = onSurfaceVariant.copy(alpha = 0.72f),
                                     modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "more_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = "更多",
+                        style = PrismText.header,
+                        color = onSurfaceVariant,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PrismSpacing.pageMargin)
+                            .clip(RoundedCornerShape(PrismCorner.listGroup))
+                            .background(cardColor),
+                    ) {
+                        val links = listOf(
+                            Triple("项目", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}", repoUrl to Icons.Rounded.Code),
+                            Triple("问题反馈", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}/issues", issuesUrl to Icons.Rounded.BugReport),
+                        )
+                        links.forEachIndexed { index, (title, subtitle, urlAndIcon) ->
+                            val (url, icon) = urlAndIcon
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 68.dp, end = 16.dp)
+                                        .height(0.5.dp)
+                                        .background(dividerColor),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { openExternalUrl(url) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(iconBgColor),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    tint = onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -422,6 +610,22 @@ internal fun AppUpdateSheet(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
+                }
+                release.isPrerelease.let { isPre ->
+                    if (isPre) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiaryContainer),
+                        ) {
+                            Text(
+                                text = "Nightly",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
                 release.apkSizeBytes?.takeIf { it > 0L }?.let { bytes ->
                     Box(

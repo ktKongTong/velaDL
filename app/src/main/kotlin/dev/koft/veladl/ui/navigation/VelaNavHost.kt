@@ -452,14 +452,14 @@ fun VelaAppShell(
 
                                     "about" -> AboutDetailScreen(
                                         autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
+                                        updateChannel = sourcesUiState.settings.updateChannel,
                                         isCheckingUpdate = isCheckingUpdate,
                                         availableUpdate = availableUpdate,
                                         onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
+                                        onSelectUpdateChannel = settingsViewModel::setUpdateChannel,
                                         onCheckForUpdate = {
                                             settingsViewModel.checkForUpdateManually { result ->
                                                 when (result) {
-                                                    UpdateCheckResult.RepoNotConfigured ->
-                                                        appToastController.show("暂未配置 GitHub 发布仓库")
                                                     UpdateCheckResult.UpToDate ->
                                                         appToastController.show("当前已是最新版本")
                                                     is UpdateCheckResult.UpdateAvailable ->

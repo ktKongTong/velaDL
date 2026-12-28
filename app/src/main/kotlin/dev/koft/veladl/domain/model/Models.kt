@@ -11,6 +11,11 @@ import kotlin.math.roundToLong
  * overlaid with the user's persisted [dev.koft.veladl.domain.plugin.PluginSourceOverride].
  * [id] is always identical to the owning plugin's `manifest.id`.
  */
+enum class UpdateChannel(val label: String) {
+    STABLE("稳定版"),
+    NIGHTLY("Nightly"),
+}
+
 @Serializable
 data class SearchSource(
     val id: String,
@@ -77,6 +82,7 @@ data class AppSettings(
     val tmdbBaseUrl: String = "https://api.themoviedb.org/3",
     val tmdbApiKey: String = "",
     val autoCheckUpdate: Boolean = true,
+    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val lastUpdateCheckAtMs: Long = 0L,
     val lastUpdateEtag: String = "",
     val cachedLatestReleaseJson: String = "",

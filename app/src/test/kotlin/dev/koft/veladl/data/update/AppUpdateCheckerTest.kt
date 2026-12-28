@@ -47,6 +47,7 @@ class AppUpdateCheckerTest {
         repo: String = "acme/vela",
         settingsRepository: FakeSettingsRepository = FakeSettingsRepository(),
         currentVersionName: String = "0.1.0",
+        currentReleaseTag: String = "",
         supportedAbis: List<String> = listOf("arm64-v8a"),
         clockMs: () -> Long = { 1_000_000L },
         cooldownMs: Long = 12L * 60L * 60L * 1000L,
@@ -56,21 +57,13 @@ class AppUpdateCheckerTest {
         settingsRepository = settingsRepository,
         repo = repo,
         apiBaseUrl = server.url("/").toString(),
+        webBaseUrl = server.url("/").toString(),
         currentVersionName = currentVersionName,
+        currentReleaseTag = currentReleaseTag,
         supportedAbisProvider = { supportedAbis },
         clockMs = clockMs,
         autoCheckCooldownMs = cooldownMs,
     )
-
-    @Test
-    fun placeholderRepo_returnsRepoNotConfiguredAndSkipsAutoCheck() = runBlocking {
-        val repo = FakeSettingsRepository()
-        val updateChecker = checker(repo = "owner/veladl", settingsRepository = repo)
-
-        assertEquals(UpdateCheckResult.RepoNotConfigured, updateChecker.checkManually())
-        assertNull(updateChecker.checkAutomaticallyIfDue())
-        assertEquals(0, server.requestCount)
-    }
 
     @Test
     fun semVerComparison_handlesPrefixPatchAndPrereleaseOrder() {
@@ -79,6 +72,8 @@ class AppUpdateCheckerTest {
         assertFalse(isNewerVersion("v0.1.0-beta.1", "0.1.0"))
         assertTrue(isNewerVersion("v1.0.0", "0.9.9"))
         assertTrue(isNewerVersion("v0.1.0-rc.2", "0.1.0-rc.1"))
+        assertTrue(isNewerVersion("v0.2.0-nightly.1+2", "0.2.0-nightly.1+1"))
+        assertFalse(isNewerVersion("v0.2.0-nightly.1+9", "0.2.0-nightly.2"))
         assertFalse(isNewerVersion("not-a-version", "0.1.0"))
     }
 
@@ -169,7 +164,13 @@ class AppUpdateCheckerTest {
               "html_url": "https://github.com/acme/vela/releases/tag/v0.3.0",
               "draft": false,
               "prerelease": false,
-              "assets": []
+              "assets": [
+                {
+                  "name": "vela-v0.3.0-arm64-v8a.apk",
+                  "browser_download_url": "https://github.com/acme/vela/releases/download/v0.3.0/vela-v0.3.0-arm64-v8a.apk",
+                  "size": 1024
+                }
+              ]
             }
         """.trimIndent()
         settingsRepo.saveUpdateCheckCache(
@@ -192,7 +193,7 @@ class AppUpdateCheckerTest {
     }
 
     @Test
-    fun checkManually_handlesRateLimit403AndNotFound404Gracefully() = runBlocking {
+    fun checkManually_handlesRateLimit403WithLocationFallbackAndNotFound404() = runBlocking {
         val updateChecker = checker()
 
         server.enqueue(
@@ -202,6 +203,25 @@ class AppUpdateCheckerTest {
                 .body("{}")
                 .build(),
         )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(302)
+                .addHeader("Location", "https://github.com/acme/vela/releases/tag/v0.4.0")
+                .build(),
+        )
+        val fallbackResult = updateChecker.checkManually()
+        assertTrue(fallbackResult is UpdateCheckResult.UpdateAvailable)
+        assertEquals("v0.4.0", (fallbackResult as UpdateCheckResult.UpdateAvailable).release.tagName)
+        assertNull(fallbackResult.release.apkDownloadUrl)
+
+        server.enqueue(
+            MockResponse.Builder()
+                .code(403)
+                .addHeader("X-RateLimit-Remaining", "0")
+                .body("{}")
+                .build(),
+        )
+        server.enqueue(MockResponse.Builder().code(500).build())
         val rateLimited = updateChecker.checkManually()
         assertTrue(rateLimited is UpdateCheckResult.Failed)
         assertTrue((rateLimited as UpdateCheckResult.Failed).message.contains("受限"))
@@ -210,6 +230,146 @@ class AppUpdateCheckerTest {
         val notFound = updateChecker.checkManually()
         assertTrue(notFound is UpdateCheckResult.Failed)
         assertTrue((notFound as UpdateCheckResult.Failed).message.contains("暂未找到"))
+    }
+
+    @Test
+    fun nightlyChannel_queriesReleasesListAndPicksPrerelease() = runBlocking {
+        val settingsRepo = FakeSettingsRepository(
+            AppSettings(updateChannel = dev.koft.veladl.domain.model.UpdateChannel.NIGHTLY),
+        )
+        val updateChecker = checker(settingsRepository = settingsRepo, currentVersionName = "0.1.0")
+
+        val listJson = """
+            [
+              {
+                "tag_name": "v0.2.0-nightly.1",
+                "name": "Nightly 1",
+                "body": "Nightly notes",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.2.0-nightly.1",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "velaDL-v0.2.0-nightly.1-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/v0.2.0-nightly.1/velaDL-v0.2.0-nightly.1-arm64-v8a.apk",
+                    "size": 11111111
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.1.0",
+                "name": "Stable 0.1.0",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.1.0",
+                "draft": false,
+                "prerelease": false,
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
+
+        val result = updateChecker.checkManually()
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        val rel = (result as UpdateCheckResult.UpdateAvailable).release
+        assertEquals("v0.2.0-nightly.1", rel.tagName)
+        assertTrue(rel.isPrerelease)
+        val req = server.takeRequest()
+        assertEquals("/repos/acme/vela/releases", req.url.encodedPath)
+        assertEquals("per_page=15", req.url.encodedQuery)
+    }
+
+    @Test
+    fun nightlyChannel_acceptsRollingNonSemVerTagAndRespectsIgnoredTag() = runBlocking {
+        val settingsRepo = FakeSettingsRepository(
+            AppSettings(
+                updateChannel = dev.koft.veladl.domain.model.UpdateChannel.NIGHTLY,
+                autoCheckUpdate = true,
+            ),
+        )
+        val updateChecker = checker(settingsRepository = settingsRepo, currentVersionName = "0.1.0")
+
+        val listJson = """
+            [
+              {
+                "tag_name": "nightly-20261228",
+                "name": "Nightly 2026-12-28",
+                "html_url": "https://github.com/acme/vela/releases/tag/nightly-20261228",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "velaDL-nightly-20261228-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/nightly-20261228/velaDL-nightly-20261228-arm64-v8a.apk",
+                    "size": 2048
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
+        val first = updateChecker.checkManually()
+        assertTrue(first is UpdateCheckResult.UpdateAvailable)
+        assertEquals("nightly-20261228", (first as UpdateCheckResult.UpdateAvailable).release.tagName)
+
+        settingsRepo.setIgnoredUpdateTag("nightly-20261228")
+        settingsRepo.saveUpdateCheckCache(checkedAtMs = 0L, etag = "", cachedReleaseJson = "")
+        server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
+        assertEquals(UpdateCheckResult.UpToDate, updateChecker.checkAutomaticallyIfDue())
+    }
+
+    @Test
+    fun nightlyChannel_skipsIncompleteReleaseAndFallsBackToAtomFeedOn403() = runBlocking {
+        val settingsRepo = FakeSettingsRepository(
+            AppSettings(updateChannel = dev.koft.veladl.domain.model.UpdateChannel.NIGHTLY),
+        )
+        val updateChecker = checker(
+            settingsRepository = settingsRepo,
+            currentVersionName = "0.1.0",
+            currentReleaseTag = "v0.2.0-nightly.1",
+        )
+
+        val listJson = """
+            [
+              {
+                "tag_name": "v0.2.0-nightly.2",
+                "name": "Still building",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.2.0-nightly.2",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+              },
+              {
+                "tag_name": "v0.2.0-nightly.1",
+                "name": "Ready",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.2.0-nightly.1",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "velaDL-v0.2.0-nightly.1-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/v0.2.0-nightly.1/velaDL-v0.2.0-nightly.1-arm64-v8a.apk",
+                    "size": 1024
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
+        assertEquals(UpdateCheckResult.UpToDate, updateChecker.checkManually())
+
+        val atomXml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/123/v0.2.0-nightly.3</id>
+                <link rel="alternate" type="text/html" href="https://github.com/acme/vela/releases/tag/v0.2.0-nightly.3"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(403).addHeader("X-RateLimit-Remaining", "0").body("{}").build())
+        server.enqueue(MockResponse.Builder().code(200).body(atomXml).build())
+        val fallback = updateChecker.checkManually()
+        assertTrue(fallback is UpdateCheckResult.UpdateAvailable)
+        assertEquals("v0.2.0-nightly.3", (fallback as UpdateCheckResult.UpdateAvailable).release.tagName)
     }
 
     private class FakeSettingsRepository(
@@ -249,6 +409,17 @@ class AppUpdateCheckerTest {
 
         override suspend fun setAutoCheckUpdate(enabled: Boolean) {
             state.update { it.copy(autoCheckUpdate = enabled) }
+        }
+
+        override suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) {
+            state.update {
+                it.copy(
+                    updateChannel = channel,
+                    lastUpdateCheckAtMs = 0L,
+                    lastUpdateEtag = "",
+                    cachedLatestReleaseJson = "",
+                )
+            }
         }
 
         override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) {

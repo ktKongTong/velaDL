@@ -114,6 +114,7 @@ class CellularDownloadGuardTest {
         override suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) = Unit
         override suspend fun saveCustomTrackers(trackers: List<String>) = Unit
         override suspend fun setAutoCheckUpdate(enabled: Boolean) = Unit
+        override suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) = Unit
         override suspend fun saveUpdateCheckCache(checkedAtMs: Long, etag: String, cachedReleaseJson: String) = Unit
         override suspend fun setIgnoredUpdateTag(tag: String) = Unit
     }

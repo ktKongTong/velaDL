@@ -177,6 +177,11 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setAutoCheckUpdate(enabled) }
     }
 
+    fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) {
+        appUpdateChecker.onChannelChanged()
+        viewModelScope.launch { settingsRepository.setUpdateChannel(channel) }
+    }
+
     fun checkForUpdateManually(onResult: (UpdateCheckResult) -> Unit) {
         viewModelScope.launch {
             val result = appUpdateChecker.checkManually()

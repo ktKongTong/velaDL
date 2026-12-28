@@ -62,6 +62,7 @@ class SettingsDataStore(
         val tmdbBaseUrl = stringPreferencesKey("tmdb_base_url")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
         val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
+        val updateChannel = stringPreferencesKey("update_channel")
         val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
         val lastUpdateEtag = stringPreferencesKey("last_update_etag")
         val cachedLatestReleaseJson = stringPreferencesKey("cached_latest_release_json")
@@ -125,6 +126,9 @@ class SettingsDataStore(
             tmdbBaseUrl = prefs[Keys.tmdbBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.themoviedb.org/3",
             tmdbApiKey = prefs[Keys.tmdbApiKey] ?: "",
             autoCheckUpdate = prefs[Keys.autoCheckUpdate] ?: true,
+            updateChannel = prefs[Keys.updateChannel]
+                ?.let { raw -> runCatching { dev.koft.veladl.domain.model.UpdateChannel.valueOf(raw) }.getOrNull() }
+                ?: dev.koft.veladl.domain.model.UpdateChannel.STABLE,
             lastUpdateCheckAtMs = prefs[Keys.lastUpdateCheckAt] ?: 0L,
             lastUpdateEtag = prefs[Keys.lastUpdateEtag] ?: "",
             cachedLatestReleaseJson = prefs[Keys.cachedLatestReleaseJson] ?: "",
@@ -284,6 +288,15 @@ class SettingsDataStore(
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) {
         context.velaDataStore.edit { it[Keys.autoCheckUpdate] = enabled }
+    }
+
+    suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) {
+        context.velaDataStore.edit { prefs ->
+            prefs[Keys.updateChannel] = channel.name
+            prefs[Keys.lastUpdateCheckAt] = 0L
+            prefs[Keys.lastUpdateEtag] = ""
+            prefs[Keys.cachedLatestReleaseJson] = ""
+        }
     }
 
     suspend fun saveUpdateCheckCache(
