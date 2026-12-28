@@ -30,6 +30,7 @@ data class PluginIndexEntry(
     val iconUrl: String = "",
     val docsUrl: String = "",
     val docsLabel: String = "",
+    val apiVersion: Int? = null,
 )
 
 /**
@@ -41,23 +42,8 @@ class PluginIndexClient(
     private val json: Json,
     private val pluginRegistry: PluginRegistry,
 ) {
-    suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmed = indexUrl.trim()
-            require(
-                trimmed.startsWith("https://", ignoreCase = true) ||
-                    trimmed.startsWith("http://", ignoreCase = true),
-            ) {
-                "请输入 http:// 或 https:// 索引地址"
-            }
-            val response = withTimeout(REQUEST_TIMEOUT_MS) { httpClient.get(trimmed) }
-            require(response.status.value in 200..299) {
-                "获取插件索引失败（HTTP ${response.status.value}）"
-            }
-            val text = response.readBytesBounded(MAX_INDEX_BYTES).decodeToString()
-            json.decodeFromString(PluginIndexDocument.serializer(), text)
-        }
-    }
+    suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> =
+        fetchIndexDocument(httpClient, json, indexUrl)
 
     suspend fun installFromEntry(entry: PluginIndexEntry): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
@@ -81,6 +67,9 @@ class PluginIndexClient(
                 }
             }
             val pkg = PluginPackageInstaller.parse(bytes, json)
+            require(pkg.manifest.id == entry.id) {
+                "插件包 ID 与索引不一致（期望 ${entry.id}，实际 ${pkg.manifest.id}）"
+            }
             pluginRegistry.installPackage(pkg)
             pkg.manifest.name
         }
@@ -90,21 +79,65 @@ class PluginIndexClient(
         private const val REQUEST_TIMEOUT_MS = 20_000L
         private const val MAX_INDEX_BYTES = 2 * 1024 * 1024
 
+        suspend fun fetchIndexDocument(
+            httpClient: HttpClient,
+            json: Json,
+            indexUrl: String,
+        ): Result<PluginIndexDocument> = withContext(Dispatchers.IO) {
+            runCatching {
+                val trimmed = indexUrl.trim()
+                require(
+                    trimmed.startsWith("https://", ignoreCase = true) ||
+                        trimmed.startsWith("http://", ignoreCase = true),
+                ) {
+                    "请输入 http:// 或 https:// 索引地址"
+                }
+                val response = withTimeout(REQUEST_TIMEOUT_MS) { httpClient.get(trimmed) }
+                require(response.status.value in 200..299) {
+                    "获取插件索引失败（HTTP ${response.status.value}）"
+                }
+                val text = response.readBytesBounded(MAX_INDEX_BYTES).decodeToString()
+                json.decodeFromString(PluginIndexDocument.serializer(), text)
+            }
+        }
+
         internal fun sha256Hex(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }
 
-        /** Simple numeric dot-version comparator (returns > 0 if [remote] is newer than [local]). */
-        fun isNewerPluginVersion(remote: String, local: String): Boolean {
-            val r = remote.trim().removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-            val l = local.trim().removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-            val len = maxOf(r.size, l.size)
-            for (i in 0 until len) {
-                val rv = r.getOrElse(i) { 0 }
-                val lv = l.getOrElse(i) { 0 }
-                if (rv != lv) return rv > lv
+        /**
+         * Compares two semver-like plugin versions.
+         * Returns `> 0` if [remote] is newer than [local], `0` if equal, `< 0` if older.
+         * Pre-release versions (e.g. `1.0.0-beta.1`) sort before the final release (`1.0.0`).
+         */
+        fun comparePluginVersions(remote: String, local: String): Int {
+            fun parse(raw: String): Pair<List<Int>, String?> {
+                val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+                val dashIdx = cleaned.indexOf('-')
+                val core = if (dashIdx >= 0) cleaned.substring(0, dashIdx) else cleaned
+                val pre = if (dashIdx >= 0) cleaned.substring(dashIdx + 1).ifBlank { null } else null
+                val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
+                return nums to pre
             }
-            return false
+
+            val (rNums, rPre) = parse(remote)
+            val (lNums, lPre) = parse(local)
+            val len = maxOf(rNums.size, lNums.size)
+            for (i in 0 until len) {
+                val rv = rNums.getOrElse(i) { 0 }
+                val lv = lNums.getOrElse(i) { 0 }
+                if (rv != lv) return rv.compareTo(lv)
+            }
+            return when {
+                rPre == null && lPre == null -> 0
+                rPre == null -> 1
+                lPre == null -> -1
+                else -> rPre.compareTo(lPre)
+            }
         }
+
+        /** Returns `true` if [remote] is strictly newer than [local]. */
+        fun isNewerPluginVersion(remote: String, local: String): Boolean =
+            comparePluginVersions(remote, local) > 0
     }
 }

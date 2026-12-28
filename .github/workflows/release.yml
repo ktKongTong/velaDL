@@ -81,7 +81,8 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease \
             -Pvela.githubRepo=ktKongTong/velaDL \
-            -Pvela.pluginIndexUrl=https://ktkongtong.github.io/velaDL/plugins-index.json \
+            -Pvela.pluginIndexUrl=https://veladl.koft.dev/plugins/search.json \
+            -Pvela.enginePluginIndexUrl=https://veladl.koft.dev/plugins/dlengine.json \
             -Pvela.versionName="${{ steps.version.outputs.name }}" \
             -Pvela.versionCode="${{ steps.version.outputs.code }}"
 

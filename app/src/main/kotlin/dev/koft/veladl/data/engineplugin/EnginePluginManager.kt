@@ -7,6 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import dalvik.system.DexClassLoader
+import dev.koft.veladl.data.plugin.PluginIndexClient
+import dev.koft.veladl.data.plugin.PluginIndexDocument
+import dev.koft.veladl.data.plugin.PluginIndexEntry
+import dev.koft.veladl.data.remote.readBytesBounded
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.EngineRegistry
@@ -15,7 +19,6 @@ import dev.koft.veladl.engine.plugin.EngineHostContext
 import dev.koft.veladl.engine.plugin.EnginePluginEntry
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -203,6 +206,39 @@ class EnginePluginManager(
         }
     }
 
+    suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> =
+        PluginIndexClient.fetchIndexDocument(httpClient, json, indexUrl)
+
+    suspend fun installFromIndexEntry(entry: PluginIndexEntry): Result<EnginePluginInstallResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val remoteApi = entry.apiVersion
+                require(remoteApi == null || remoteApi == ENGINE_PLUGIN_API_VERSION) {
+                    "API 版本不兼容（插件 v$remoteApi，宿主 v$ENGINE_PLUGIN_API_VERSION）"
+                }
+                val url = entry.downloadUrl.trim()
+                require(
+                    url.startsWith("https://", ignoreCase = true) ||
+                        url.startsWith("http://", ignoreCase = true),
+                ) {
+                    "无效的插件下载地址"
+                }
+                val response = withTimeout(INSTALL_TIMEOUT_MS) { httpClient.get(url) }
+                require(response.status.value in 200..299) {
+                    "下载插件失败（HTTP ${response.status.value}）"
+                }
+                val bytes = response.readBytesBounded(MAX_PACKAGE_BYTES)
+                val expectedSha = entry.sha256.trim().lowercase()
+                if (expectedSha.isNotEmpty()) {
+                    val actualSha = PluginIndexClient.sha256Hex(bytes)
+                    require(actualSha.equals(expectedSha, ignoreCase = true)) {
+                        "插件校验失败（SHA-256 不匹配）"
+                    }
+                }
+                installFromBytes(bytes, expectedId = entry.id)
+            }
+        }
+
     suspend fun installFromUrl(url: String): Result<EnginePluginInstallResult> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmed = url.trim()
@@ -214,13 +250,15 @@ class EnginePluginManager(
             }
             val response = withTimeout(INSTALL_TIMEOUT_MS) { httpClient.get(trimmed) }
             require(response.status.value in 200..299) { "下载失败（HTTP ${response.status.value}）" }
-            val bytes = response.bodyAsBytes()
-            require(bytes.size <= MAX_PACKAGE_BYTES) { "引擎插件包超过 64MB 限制" }
+            val bytes = response.readBytesBounded(MAX_PACKAGE_BYTES)
             installFromBytes(bytes)
         }
     }
 
-    internal suspend fun installFromBytes(bytes: ByteArray): EnginePluginInstallResult = withContext(Dispatchers.IO) {
+    internal suspend fun installFromBytes(
+        bytes: ByteArray,
+        expectedId: String? = null,
+    ): EnginePluginInstallResult = withContext(Dispatchers.IO) {
         require(bytes.isNotEmpty()) { "引擎插件包为空" }
         require(bytes.size <= MAX_PACKAGE_BYTES) { "引擎插件包超过 64MB 限制" }
         require(bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
@@ -252,6 +290,11 @@ class EnginePluginManager(
             manifestBytes.toString(Charsets.UTF_8),
         )
         require(PLUGIN_ID_REGEX.matches(manifest.id)) { "无效的插件 ID: ${manifest.id}" }
+        if (expectedId != null) {
+            require(manifest.id == expectedId) {
+                "插件包 ID 与索引不一致（期望 $expectedId，实际 ${manifest.id}）"
+            }
+        }
         require(VERSION_REGEX.matches(manifest.version)) { "无效的版本号: ${manifest.version}" }
         require(manifest.apiVersion == ENGINE_PLUGIN_API_VERSION) {
             "API 版本不兼容（插件 v${manifest.apiVersion}，宿主 v$ENGINE_PLUGIN_API_VERSION）"

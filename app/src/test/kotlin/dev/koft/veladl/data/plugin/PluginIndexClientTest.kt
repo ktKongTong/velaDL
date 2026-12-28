@@ -7,11 +7,15 @@ import org.junit.Test
 
 class PluginIndexClientTest {
     @Test
-    fun isNewerPluginVersion_comparesDotSegments() {
+    fun isNewerPluginVersion_comparesDotSegmentsAndPrereleases() {
         assertTrue(PluginIndexClient.isNewerPluginVersion("1.1.0", "1.0.9"))
         assertTrue(PluginIndexClient.isNewerPluginVersion("v2.0", "1.9.9"))
+        assertTrue(PluginIndexClient.isNewerPluginVersion("1.0.0", "1.0.0-beta.1"))
+        assertFalse(PluginIndexClient.isNewerPluginVersion("1.0.0-beta.1", "1.0.0"))
         assertFalse(PluginIndexClient.isNewerPluginVersion("1.0.0", "1.0.0"))
         assertFalse(PluginIndexClient.isNewerPluginVersion("0.9.9", "1.0.0"))
+        assertTrue(PluginIndexClient.comparePluginVersions("0.9.0", "1.0.0") < 0)
+        assertEquals(0, PluginIndexClient.comparePluginVersions("1.0.0+build.1", "1.0.0"))
     }
 
     @Test

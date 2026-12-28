@@ -35,9 +35,14 @@ android {
         buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
 
         val pluginIndexUrl = providers.gradleProperty("vela.pluginIndexUrl")
-            .orElse("https://ktkongtong.github.io/velaDL/plugins-index.json")
+            .orElse("https://veladl.koft.dev/plugins/search.json")
             .get()
         buildConfigField("String", "PLUGIN_INDEX_URL", "\"$pluginIndexUrl\"")
+
+        val enginePluginIndexUrl = providers.gradleProperty("vela.enginePluginIndexUrl")
+            .orElse("https://veladl.koft.dev/plugins/dlengine.json")
+            .get()
+        buildConfigField("String", "ENGINE_PLUGIN_INDEX_URL", "\"$enginePluginIndexUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
