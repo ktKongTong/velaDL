@@ -53,7 +53,6 @@ import dev.koft.veladl.ui.screens.settings.OtherSectionCard
 import dev.koft.veladl.ui.screens.settings.CustomBackgroundDialog
 import dev.koft.veladl.ui.screens.settings.ThemeColorSheet
 import dev.koft.veladl.ui.screens.settings.DhtBootstrapSheet
-import dev.koft.veladl.ui.screens.settings.EnginePluginsSheet
 import dev.koft.veladl.ui.screens.settings.DownloadSectionCard
 import dev.koft.veladl.ui.screens.settings.GeneralSectionCard
 import dev.koft.veladl.ui.screens.settings.ScraperSectionCard
@@ -84,6 +83,7 @@ import dev.koft.veladl.ui.components.LocalAppToastController
 fun SettingsScreen(
     contentPadding: PaddingValues,
     onOpenSources: () -> Unit = {},
+    onOpenEnginePlugins: () -> Unit = {},
     onOpenTrackers: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
@@ -150,7 +150,6 @@ fun SettingsScreen(
     var showDhtBootstrapSheet by remember { mutableStateOf(false) }
     val enginePlugins by viewModel.enginePlugins.collectAsStateWithLifecycle()
     val enginePluginRestartRequired by viewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
-    var showEnginePluginsSheet by remember { mutableStateOf(false) }
     var showSearchProxySheet by remember { mutableStateOf(false) }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
@@ -250,7 +249,7 @@ fun SettingsScreen(
                             },
                         )
                     },
-                    onOpenEnginePlugins = { showEnginePluginsSheet = true },
+                    onOpenEnginePlugins = onOpenEnginePlugins,
                     onEditStorageLocation = { anchor ->
                         liquidMenu?.show(
                             anchorBoundsInRoot = anchor,
@@ -451,17 +450,6 @@ fun SettingsScreen(
                 viewModel.updateDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             },
             onDismiss = { showDhtBootstrapSheet = false },
-        )
-    }
-    if (showEnginePluginsSheet) {
-        EnginePluginsSheet(
-            plugins = enginePlugins,
-            restartRequired = enginePluginRestartRequired,
-            onInstallFromUrl = viewModel::installEnginePluginFromUrl,
-            onInstallFromUri = viewModel::installEnginePluginFromUri,
-            onRemove = viewModel::removeEnginePlugin,
-            onRestartApp = { viewModel.restartApp(context) },
-            onDismiss = { showEnginePluginsSheet = false },
         )
     }
     if (showSearchProxySheet) {

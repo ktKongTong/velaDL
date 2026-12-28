@@ -91,6 +91,8 @@ import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.UpdateCheckResult
 import dev.koft.veladl.ui.screens.settings.AboutDetailScreen
 import dev.koft.veladl.ui.screens.settings.AppUpdateSheet
+import dev.koft.veladl.ui.screens.settings.EnginePluginsDetailScreen
+import dev.koft.veladl.ui.screens.settings.PluginStoreDetailScreen
 import dev.koft.veladl.ui.screens.settings.SourcesDetailScreen
 import dev.koft.veladl.ui.screens.settings.TrackersDetailScreen
 import dev.koft.veladl.ui.screens.SettingsViewModel
@@ -149,21 +151,25 @@ fun VelaAppShell(
     val tasksViewModel: TasksViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
     val detailStack = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val renderedStack = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     val isDetailPushed = detailStack.isNotEmpty()
-    var isDetailInTree by remember { mutableStateOf(false) }
-    var shownDetailRoute by remember { mutableStateOf<String?>(null) }
-    val pushProgress = remember { Animatable(0f) }
+    val isDetailInTree = renderedStack.isNotEmpty()
+    val stackDepth = remember { Animatable(0f) }
     val pushSpec = spring<Float>(dampingRatio = 1f, stiffness = 380f, visibilityThreshold = 0.0005f)
 
-    LaunchedEffect(isDetailPushed) {
-        if (isDetailPushed) {
-            isDetailInTree = true
-            shownDetailRoute = detailStack.last()
-            pushProgress.animateTo(1f, pushSpec)
-        } else if (isDetailInTree) {
-            pushProgress.animateTo(0f, pushSpec)
-            isDetailInTree = false
-            shownDetailRoute = null
+    val stackSnapshot = detailStack.toList()
+    LaunchedEffect(stackSnapshot) {
+        val targetSize = stackSnapshot.size
+        if (targetSize >= renderedStack.size) {
+            // Pushing one or more pages: update tree immediately so incoming layers slide in smoothly.
+            renderedStack.clear()
+            renderedStack.addAll(stackSnapshot)
+            stackDepth.animateTo(targetSize.toFloat(), pushSpec)
+        } else {
+            // Popping: animate top layers out before removing them from the composition tree.
+            stackDepth.animateTo(targetSize.toFloat(), pushSpec)
+            renderedStack.clear()
+            renderedStack.addAll(stackSnapshot)
         }
     }
 
@@ -277,7 +283,8 @@ fun VelaAppShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = -size.width * 0.3f * pushProgress.value
+                        val rootCover = stackDepth.value.coerceIn(0f, 1f)
+                        translationX = -size.width * 0.3f * rootCover
                     },
             ) { page ->
                 when (VelaDestination.entries[page]) {
@@ -300,6 +307,7 @@ fun VelaAppShell(
                     VelaDestination.Settings -> SettingsScreen(
                         contentPadding = screenPadding,
                         onOpenSources = { detailStack.add("sources") },
+                        onOpenEnginePlugins = { detailStack.add("engine_plugins") },
                         onOpenTrackers = { detailStack.add("trackers") },
                         onOpenAbout = { detailStack.add("about") },
                         viewModel = settingsViewModel,
@@ -307,85 +315,133 @@ fun VelaAppShell(
                 }
             }
 
-                // Prism CardPageRoute: underlying page dims by 10% as the new card slides in from the right
+                // Prism CardPageRoute stack: every pushed layer slides in from the right while
+                // the layer underneath shifts -30% with a 10% dim scrim (preserving scroll state).
                 if (isDetailInTree) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = pushProgress.value }
-                            .background(Color.Black.copy(alpha = 0.1f)),
-                    )
+                    val sourcesUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+                    val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
+                    BackHandler(enabled = isDetailPushed, onBack = popTopDetail)
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = size.width * (1f - pushProgress.value)
-                            },
-                    ) {
-                        val sourcesUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
-                        val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
-                        BackHandler(enabled = isDetailInTree, onBack = popTopDetail)
-                        when (shownDetailRoute) {
-                            "trackers" -> TrackersDetailScreen(
-                                subscriptions = sourcesUiState.settings.trackerSubscriptions,
-                                customTrackers = sourcesUiState.settings.customTrackers,
-                                isSyncing = sourcesUiState.isSyncingTrackerList,
-                                syncMessage = sourcesUiState.trackerSyncMessage,
-                                onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
-                                onSyncAll = settingsViewModel::syncAllSubscriptions,
-                                onSyncOne = settingsViewModel::syncSingleSubscription,
-                                onAddSubscription = settingsViewModel::addTrackerSubscription,
-                                onRemoveSubscription = settingsViewModel::removeSubscriptionAndApply,
-                                onAddCustomTrackers = settingsViewModel::addManualTrackers,
-                                onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
-                                onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
-                                onBack = popTopDetail,
+                    renderedStack.forEachIndexed { index, route ->
+                        androidx.compose.runtime.key(index, route) {
+                            val enterProgress = (stackDepth.value - index.toFloat()).coerceIn(0f, 1f)
+                            val coverProgress = (stackDepth.value - (index + 1).toFloat()).coerceIn(0f, 1f)
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = enterProgress }
+                                    .background(Color.Black.copy(alpha = 0.1f)),
                             )
 
-                            "sources" -> {
-                                val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
-                                SourcesDetailScreen(
-                                    sources = sourcesUiState.settings.sources,
-                                    loadedPlugins = loadedPlugins,
-                                    manifestsById = settingsViewModel.manifestsById,
-                                    userPluginIds = userPluginIds,
-                                    onToggleSource = settingsViewModel::toggleSource,
-                                    onProbeMirror = settingsViewModel::probeMirror,
-                                    onSaveConfig = settingsViewModel::updateSourceConfig,
-                                    onRemovePlugin = settingsViewModel::removePlugin,
-                                    onInstallFromUri = settingsViewModel::installPluginFromUri,
-                                    onInstallFromUrl = settingsViewModel::installPluginFromUrl,
-                                    onFetchPluginIndex = settingsViewModel::fetchPluginIndex,
-                                    onInstallPluginFromIndex = settingsViewModel::installPluginFromIndex,
-                                    onBack = popTopDetail,
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val enterOffset = size.width * (1f - enterProgress)
+                                        val coverOffset = -size.width * 0.3f * coverProgress
+                                        translationX = enterOffset + coverOffset
+                                    },
+                            ) {
+                                when (route) {
+                                    "trackers" -> TrackersDetailScreen(
+                                        subscriptions = sourcesUiState.settings.trackerSubscriptions,
+                                        customTrackers = sourcesUiState.settings.customTrackers,
+                                        isSyncing = sourcesUiState.isSyncingTrackerList,
+                                        syncMessage = sourcesUiState.trackerSyncMessage,
+                                        onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
+                                        onSyncAll = settingsViewModel::syncAllSubscriptions,
+                                        onSyncOne = settingsViewModel::syncSingleSubscription,
+                                        onAddSubscription = settingsViewModel::addTrackerSubscription,
+                                        onRemoveSubscription = settingsViewModel::removeSubscriptionAndApply,
+                                        onAddCustomTrackers = settingsViewModel::addManualTrackers,
+                                        onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
+                                        onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
+                                        onBack = popTopDetail,
+                                    )
 
-                            "about" -> AboutDetailScreen(
-                                autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
-                                isCheckingUpdate = isCheckingUpdate,
-                                availableUpdate = availableUpdate,
-                                onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
-                                onCheckForUpdate = {
-                                    settingsViewModel.checkForUpdateManually { result ->
-                                        when (result) {
-                                            UpdateCheckResult.RepoNotConfigured ->
-                                                appToastController.show("暂未配置 GitHub 发布仓库")
-                                            UpdateCheckResult.UpToDate ->
-                                                appToastController.show("当前已是最新版本")
-                                            is UpdateCheckResult.UpdateAvailable ->
-                                                manualUpdateSheetRelease = result.release
-                                            is UpdateCheckResult.Failed ->
-                                                appToastController.show("检查更新失败：${result.message}")
+                                    "sources" -> {
+                                        val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
+                                        val manifestsById = remember(loadedPlugins) {
+                                            loadedPlugins.associate { it.id to it.manifest }
                                         }
+                                        SourcesDetailScreen(
+                                            sources = sourcesUiState.settings.sources,
+                                            loadedPlugins = loadedPlugins,
+                                            manifestsById = manifestsById,
+                                            userPluginIds = userPluginIds,
+                                            onToggleSource = settingsViewModel::toggleSource,
+                                            onProbeMirror = settingsViewModel::probeMirror,
+                                            onSaveConfig = settingsViewModel::updateSourceConfig,
+                                            onRemovePlugin = settingsViewModel::removePlugin,
+                                            onInstallFromUri = settingsViewModel::installPluginFromUri,
+                                            onInstallFromUrl = settingsViewModel::installPluginFromUrl,
+                                            onOpenPluginStore = {
+                                                if (detailStack.lastOrNull() != "plugin_store") {
+                                                    detailStack.add("plugin_store")
+                                                }
+                                            },
+                                            onBack = popTopDetail,
+                                        )
                                     }
-                                },
-                                onOpenAvailableUpdate = { release ->
-                                    manualUpdateSheetRelease = release
-                                },
-                                onBack = popTopDetail,
-                            )
+
+                                    "plugin_store" -> {
+                                        val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
+                                        val manifestsById = remember(loadedPlugins) {
+                                            loadedPlugins.associate { it.id to it.manifest }
+                                        }
+                                        PluginStoreDetailScreen(
+                                            loadedPlugins = loadedPlugins,
+                                            manifestsById = manifestsById,
+                                            onFetchIndex = settingsViewModel::fetchPluginIndex,
+                                            onInstallEntry = settingsViewModel::installPluginFromIndex,
+                                            onRemovePlugin = settingsViewModel::removePlugin,
+                                            onBack = popTopDetail,
+                                        )
+                                    }
+
+                                    "engine_plugins" -> {
+                                        val enginePlugins by settingsViewModel.enginePlugins.collectAsStateWithLifecycle()
+                                        val engineRestartRequired by settingsViewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
+                                        EnginePluginsDetailScreen(
+                                            plugins = enginePlugins,
+                                            restartRequired = engineRestartRequired,
+                                            onFetchIndex = settingsViewModel::fetchEnginePluginIndex,
+                                            onInstallFromIndex = settingsViewModel::installEnginePluginFromIndex,
+                                            onInstallFromUrl = settingsViewModel::installEnginePluginFromUrl,
+                                            onInstallFromUri = settingsViewModel::installEnginePluginFromUri,
+                                            onRemove = settingsViewModel::removeEnginePlugin,
+                                            onRestartApp = { settingsViewModel.restartApp(context) },
+                                            onBack = popTopDetail,
+                                        )
+                                    }
+
+                                    "about" -> AboutDetailScreen(
+                                        autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
+                                        isCheckingUpdate = isCheckingUpdate,
+                                        availableUpdate = availableUpdate,
+                                        onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
+                                        onCheckForUpdate = {
+                                            settingsViewModel.checkForUpdateManually { result ->
+                                                when (result) {
+                                                    UpdateCheckResult.RepoNotConfigured ->
+                                                        appToastController.show("暂未配置 GitHub 发布仓库")
+                                                    UpdateCheckResult.UpToDate ->
+                                                        appToastController.show("当前已是最新版本")
+                                                    is UpdateCheckResult.UpdateAvailable ->
+                                                        manualUpdateSheetRelease = result.release
+                                                    is UpdateCheckResult.Failed ->
+                                                        appToastController.show("检查更新失败：${result.message}")
+                                                }
+                                            }
+                                        },
+                                        onOpenAvailableUpdate = { release ->
+                                            manualUpdateSheetRelease = release
+                                        },
+                                        onBack = popTopDetail,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

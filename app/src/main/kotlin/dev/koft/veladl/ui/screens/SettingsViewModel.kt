@@ -112,6 +112,12 @@ class SettingsViewModel(
     val enginePlugins: StateFlow<List<InstalledEnginePlugin>> = enginePluginManager.pluginsFlow
     val enginePluginRestartRequired: StateFlow<Boolean> = enginePluginManager.restartRequiredFlow
 
+    suspend fun fetchEnginePluginIndex(indexUrl: String): Result<PluginIndexDocument> =
+        enginePluginManager.fetchIndex(indexUrl)
+
+    suspend fun installEnginePluginFromIndex(entry: PluginIndexEntry): Result<EnginePluginInstallResult> =
+        enginePluginManager.installFromIndexEntry(entry)
+
     suspend fun installEnginePluginFromUrl(url: String): Result<EnginePluginInstallResult> =
         enginePluginManager.installFromUrl(url)
 
