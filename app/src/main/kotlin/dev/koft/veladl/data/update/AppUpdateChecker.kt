@@ -460,14 +460,12 @@ class AppUpdateChecker(
             !it.draft && it.tagName.isNotBlank() && selectPreferredApkAsset(it.assets, supportedAbisProvider()) != null
         }
         if (valid.isEmpty()) return null
-        val latestPrerelease = valid.firstOrNull { it.prerelease }
-        val latestAny = valid.first()
-        // Prefer the newest release overall when a stable release supersedes the latest prerelease.
-        return when {
-            latestPrerelease == null -> latestAny
-            latestAny === latestPrerelease -> latestPrerelease
-            isNewerVersion(latestAny.tagName, latestPrerelease.tagName) -> latestAny
-            else -> latestPrerelease
+        // Pick the highest SemVer release regardless of publish order (falling back to list order for non-SemVer tags).
+        return valid.reduce { best, candidate ->
+            when {
+                isNewerVersion(candidate.tagName, best.tagName) -> candidate
+                else -> best
+            }
         }
     }
 

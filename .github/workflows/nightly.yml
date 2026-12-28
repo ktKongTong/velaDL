@@ -19,14 +19,25 @@ jobs:
       - name: Compute nightly version and check changes
         id: meta
         run: |
-          BASE_VER=$(git tag --list 'v*' --sort=-v:refname | head -n 1 | sed 's/^v//')
+          LAST_STABLE_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          BASE_VER="${LAST_STABLE_TAG#v}"
           BASE_VER="${BASE_VER:-0.1.0}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
+          MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
+          NEXT_PATCH=$(( PATCH + 1 ))
+          NEXT_VER="${MAJOR}.${MINOR}.${NEXT_PATCH}"
           DATE_STAMP=$(date -u +%Y%m%d)
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          TAG="v${BASE_VER}-nightly.${DATE_STAMP}"
-          CODE=$(date -u +%y%m%d%H)
+          TAG="v${NEXT_VER}-nightly.${DATE_STAMP}"
+          if [ -n "$LAST_STABLE_TAG" ]; then
+            COMMITS_SINCE=$(git rev-list --count "${LAST_STABLE_TAG}..HEAD")
+          else
+            COMMITS_SINCE=$(git rev-list --count HEAD)
+          fi
+          SLOT=$(( COMMITS_SINCE < 1 ? 1 : (COMMITS_SINCE > 7999 ? 7999 : COMMITS_SINCE) ))
+          CODE=$(( MAJOR * 100000000 + MINOR * 1000000 + NEXT_PATCH * 10000 + SLOT ))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "name=${BASE_VER}-nightly.${DATE_STAMP}" >> "$GITHUB_OUTPUT"
+          echo "name=${NEXT_VER}-nightly.${DATE_STAMP}" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
 

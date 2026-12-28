@@ -31,11 +31,32 @@ jobs:
           CORE="${VER%%-*}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
           MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
-          CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          if [[ "$VER" == *-* ]]; then
+            PRE="${VER#*-}"
+            PRE_LOWER=$(echo "$PRE" | tr '[:upper:]' '[:lower:]')
+            RAW_NUM=$(echo "$PRE_LOWER" | grep -oE '[0-9]+' | tail -n 1 || true)
+            PRE_NUM=$(( 10#${RAW_NUM:-0} % 499 ))
+            case "$PRE_LOWER" in
+              rc*)      SLOT=$(( 9000 + PRE_NUM )) ;;
+              beta*)    SLOT=$(( 8500 + PRE_NUM )) ;;
+              alpha*)   SLOT=$(( 8000 + PRE_NUM )) ;;
+              nightly*) SLOT=$(( (PRE_NUM % 7999) + 1 )) ;;
+              *)        SLOT=8000 ;;
+            esac
+            IS_PRERELEASE="true"
+            MAKE_LATEST="false"
+          else
+            SLOT=9999
+            IS_PRERELEASE="false"
+            MAKE_LATEST="true"
+          fi
+          CODE=$(( MAJOR * 100000000 + MINOR * 1000000 + PATCH * 10000 + SLOT ))
           if [ "$CODE" -lt 1 ]; then CODE=1; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$VER" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "make_latest=$MAKE_LATEST" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@v4
 
@@ -135,6 +156,8 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: velaDL ${{ steps.version.outputs.tag }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          make_latest: ${{ steps.version.outputs.make_latest }}
           generate_release_notes: true
           files: |
             release-assets/*.apk

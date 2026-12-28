@@ -74,6 +74,11 @@ class AppUpdateCheckerTest {
         assertTrue(isNewerVersion("v0.1.0-rc.2", "0.1.0-rc.1"))
         assertTrue(isNewerVersion("v0.2.0-nightly.1+2", "0.2.0-nightly.1+1"))
         assertFalse(isNewerVersion("v0.2.0-nightly.1+9", "0.2.0-nightly.2"))
+        assertTrue(isNewerVersion("v0.1.5-nightly.20261228", "v0.1.4"))
+        assertTrue(isNewerVersion("v0.1.5-nightly.20261229", "v0.1.5-nightly.20261228"))
+        assertTrue(isNewerVersion("v0.1.5-rc.1", "v0.1.5-nightly.20261229"))
+        assertTrue(isNewerVersion("v0.1.5", "v0.1.5-nightly.20261229"))
+        assertFalse(isNewerVersion("v0.1.4-nightly.20261228", "v0.1.4"))
         assertFalse(isNewerVersion("not-a-version", "0.1.0"))
     }
 
@@ -315,6 +320,69 @@ class AppUpdateCheckerTest {
         settingsRepo.saveUpdateCheckCache(checkedAtMs = 0L, etag = "", cachedReleaseJson = "")
         server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
         assertEquals(UpdateCheckResult.UpToDate, updateChecker.checkAutomaticallyIfDue())
+    }
+
+    @Test
+    fun nightlyChannel_picksHighestSemVerEvenIfOlderPrereleasePublishedLater() = runBlocking {
+        val settingsRepo = FakeSettingsRepository(
+            AppSettings(updateChannel = dev.koft.veladl.domain.model.UpdateChannel.NIGHTLY),
+        )
+        val updateChecker = checker(
+            settingsRepository = settingsRepo,
+            currentVersionName = "0.1.4",
+            currentReleaseTag = "v0.1.4",
+        )
+
+        val listJson = """
+            [
+              {
+                "tag_name": "v0.1.5-nightly.20261228",
+                "name": "Older prerelease republished later",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.1.5-nightly.20261228",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "velaDL-v0.1.5-nightly.20261228-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/v0.1.5-nightly.20261228/velaDL-v0.1.5-nightly.20261228-arm64-v8a.apk",
+                    "size": 1024
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.1.5",
+                "name": "Stable 0.1.5",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.1.5",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "velaDL-v0.1.5-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/v0.1.5/velaDL-v0.1.5-arm64-v8a.apk",
+                    "size": 2048
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.1.6-nightly.20261229",
+                "name": "Newer nightly",
+                "html_url": "https://github.com/acme/vela/releases/tag/v0.1.6-nightly.20261229",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "velaDL-v0.1.6-nightly.20261229-arm64-v8a.apk",
+                    "browser_download_url": "https://github.com/acme/vela/releases/download/v0.1.6-nightly.20261229/velaDL-v0.1.6-nightly.20261229-arm64-v8a.apk",
+                    "size": 3072
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(200).body(listJson).build())
+        val result = updateChecker.checkManually()
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        assertEquals("v0.1.6-nightly.20261229", (result as UpdateCheckResult.UpdateAvailable).release.tagName)
     }
 
     @Test
