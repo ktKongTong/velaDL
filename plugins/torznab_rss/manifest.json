@@ -1,10 +1,11 @@
 {
   "id": "torznab_rss",
   "name": "Torznab",
-  "version": "1.0.0",
-  "description": "兼容 Jackett / Prowlarr 的通用 Torznab RSS 接口",
+  "version": "1.1.0",
+  "description": "兼容 Jackett / Prowlarr 的通用 Torznab RSS 接口（支持多实例与单实例搜索）",
   "icon": "icon.png",
   "defaultEnabled": false,
+  "multiInstance": true,
   "configSchema": [
     {
       "key": "baseUrl",

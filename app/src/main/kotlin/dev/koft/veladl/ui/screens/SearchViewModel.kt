@@ -130,7 +130,7 @@ class SearchViewModel(
     private var pluginDetailJob: Job? = null
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
     private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
-    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("knaben")
+    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("therarbg")
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
@@ -215,17 +215,18 @@ class SearchViewModel(
         pluginDetailFlow,
         settingsRepository.settings,
     ) { queryMeta, mediaState, interactive, pluginDetail, settings: AppSettings ->
-        val enabledSources = settings.sources.filter { it.enabled }
+        val expandedSources = pluginManager.expandSearchSources(settings.sources)
+        val enabledSources = expandedSources.filter { it.enabled }
         val effectiveSearchSourceId = enabledSources
             .firstOrNull { it.id == interactive.selectedSearchSourceId }?.id
-            ?: enabledSources.firstOrNull { it.id == "knaben" }?.id
+            ?: enabledSources.firstOrNull { it.id == "therarbg" }?.id
             ?: enabledSources.firstOrNull()?.id
         SearchUiState(
             isSearching = queryMeta.isSearching,
             isRefreshing = queryMeta.isRefreshing,
             hasSearched = queryMeta.hasSearched,
             lastQuery = queryMeta.lastQuery,
-            sources = settings.sources,
+            sources = expandedSources,
             results = queryMeta.results,
             resolvedMedia = mediaState.resolvedMedia,
             pluginFilterState = mediaState.pluginFilter,
@@ -299,20 +300,48 @@ class SearchViewModel(
         }
     }
 
+    private fun activeManifestFilters() =
+        uiState.value.sources
+            .firstOrNull { it.id == uiState.value.selectedSearchSourceId }
+            ?.let { pluginManager.resolveForSource(it)?.manifest?.filters }
+            .orEmpty()
+
+    private fun refreshIfRemoteFilterChanged(before: PluginFilterState, after: PluginFilterState) {
+        val specs = activeManifestFilters()
+        if (specs.none { it.scope == "remote" }) return
+        if (before.toRemoteFiltersMap(specs) == after.toRemoteFiltersMap(specs)) return
+        val query = lastQueryFlow.value.trim()
+        if (hasSearchedFlow.value && query.isNotEmpty() && !isDirectLink(query)) {
+            runSearch(query = query, fromPullToRefresh = false)
+        }
+    }
+
     fun setPluginSingleFilter(fieldId: String, value: String?) {
-        pluginFilterFlow.update { it.withSingle(fieldId, value) }
+        val before = pluginFilterFlow.value
+        val after = before.withSingle(fieldId, value)
+        pluginFilterFlow.value = after
+        refreshIfRemoteFilterChanged(before, after)
     }
 
     fun togglePluginMultiFilter(fieldId: String, value: String) {
-        pluginFilterFlow.update { it.toggleMulti(fieldId, value) }
+        val before = pluginFilterFlow.value
+        val after = before.toggleMulti(fieldId, value)
+        pluginFilterFlow.value = after
+        refreshIfRemoteFilterChanged(before, after)
     }
 
     fun togglePluginSwitchFilter(fieldId: String) {
-        pluginFilterFlow.update { it.toggleSwitch(fieldId) }
+        val before = pluginFilterFlow.value
+        val after = before.toggleSwitch(fieldId)
+        pluginFilterFlow.value = after
+        refreshIfRemoteFilterChanged(before, after)
     }
 
     fun clearPluginFilters() {
-        pluginFilterFlow.value = PluginFilterState()
+        val before = pluginFilterFlow.value
+        val after = PluginFilterState()
+        pluginFilterFlow.value = after
+        refreshIfRemoteFilterChanged(before, after)
     }
 
     fun loadPluginDetail(result: MagnetResult, forceRefresh: Boolean = false) {
@@ -505,10 +534,11 @@ class SearchViewModel(
             hasSearchedFlow.value = true
             // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
             pluginManager.ensureInitialized(appContext)
-            val enabledSources = settingsRepository.settings.first().sources.filter { it.enabled }
+            val enabledSources = pluginManager.expandSearchSources(settingsRepository.settings.first().sources)
+                .filter { it.enabled }
             val requestedSourceId = selectedSearchSourceIdFlow.value
             val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }
-                ?: enabledSources.firstOrNull { it.id == "knaben" }
+                ?: enabledSources.firstOrNull { it.id == "therarbg" }
                 ?: enabledSources.firstOrNull()
             if (targetSource == null) {
                 isSearchingFlow.value = false
@@ -527,7 +557,15 @@ class SearchViewModel(
             }?.baseUrl
             addedIdsFlow.value = emptySet()
             settingsRepository.addSearchHistory(query)
-            val outcome = searchRepository.searchPage(query, targetSources, cursors = emptyMap())
+            val remoteFilters = pluginManager.resolveForSource(targetSource)?.manifest
+                ?.let { pluginFilterFlow.value.toRemoteFiltersMap(it.filters) }
+                .orEmpty()
+            val outcome = searchRepository.searchPage(
+                query = query,
+                sources = targetSources,
+                cursors = emptyMap(),
+                filters = remoteFilters,
+            )
             outcome.onSuccess {
                 val parsed = it.results.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
                 val immediateMedia = LinkedHashMap<String, MediaInfo>()
@@ -585,7 +623,16 @@ class SearchViewModel(
         loadMoreJob?.cancel()
         paginationFlow.value = PaginationState(isLoadingMore = true, hasMore = true, error = null)
         loadMoreJob = viewModelScope.launch {
-            val outcome = searchRepository.searchPage(query, targetSources, cursors)
+            val remoteFilters = targetSources.firstOrNull()
+                ?.let { pluginManager.resolveForSource(it)?.manifest }
+                ?.let { pluginFilterFlow.value.toRemoteFiltersMap(it.filters) }
+                .orEmpty()
+            val outcome = searchRepository.searchPage(
+                query = query,
+                sources = targetSources,
+                cursors = cursors,
+                filters = remoteFilters,
+            )
             outcome.onSuccess { page ->
                 val existing = resultsFlow.value
                 val existingKeys = existing.mapTo(HashSet(existing.size * 2)) {

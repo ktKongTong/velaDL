@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
 
 class SearchRepositoryImpl(
     private val pluginManager: PluginManager,
@@ -22,6 +23,8 @@ class SearchRepositoryImpl(
         query: String,
         sources: List<SearchSource>,
         cursors: Map<String, String>,
+        filters: Map<String, JsonElement>,
+        sortId: String,
     ): Result<SearchOutcome> = runCatching {
         coroutineScope {
             val isInitialPage = cursors.isEmpty()
@@ -47,6 +50,8 @@ class SearchRepositoryImpl(
                                     source = source,
                                     query = query,
                                     cursor = requestedCursor,
+                                    filters = filters,
+                                    sortId = sortId,
                                 )
                             }
                             val manifestStrategy = if (plugin.manifest.mediaEnrich.enabled &&

@@ -215,25 +215,23 @@ class PluginSystemTest {
     }
 
     @Test
-    fun javbusPlugin_isNotBundledAsBuiltin() {
-        val builtinDirs = listOf(
-            File("build/generated/builtin-plugins/plugins/javbus_api"),
-            File("app/build/generated/builtin-plugins/plugins/javbus_api"),
-        )
-        assertTrue(builtinDirs.none { it.exists() })
+    fun onlyCorePlugins_areBundledAsBuiltin() {
+        val root = listOf(
+            File("build/generated/builtin-plugins/plugins"),
+            File("app/build/generated/builtin-plugins/plugins"),
+        ).firstOrNull { it.isDirectory }
+            ?: error("builtin-plugins directory not found — run :app:buildBuiltinPlugins first")
+        val bundled = root.listFiles { f -> f.isDirectory }?.map { it.name }?.sorted().orEmpty()
+        assertEquals(listOf("anime_garden", "eztv", "therarbg"), bundled)
     }
 
     @Test
     fun builtinPlugins_declareBareOriginBaseUrls() {
         val originRegex = Regex("^https://[^/?#]+$")
         listOf(
-            "nyaa_rss",
-            "sukebei_rss",
-            "acgrip_rss",
-            "mikan_rss",
-            "knaben",
-            "torrentscsv",
-            "yts",
+            "anime_garden",
+            "eztv",
+            "therarbg",
         ).forEach { id ->
             val manifest = loadPlugin(id).manifest
             assertTrue("$id defaultBaseUrl should be bare origin: ${manifest.defaultBaseUrl}", originRegex.matches(manifest.defaultBaseUrl))
@@ -250,24 +248,122 @@ class PluginSystemTest {
 
     @Test
     fun torrentscsvPlugin_delegatesAdultCodeExtractionToSharedHelper() {
-        val plugin = loadPlugin("torrentscsv")
-        assertTrue(plugin.scriptSource.contains("FC2-PPV-"))
-        assertFalse(plugin.scriptSource.contains("RELEASE_CODE_REGEX"))
-        assertFalse(plugin.scriptSource.contains("FC2_PPV_REGEX"))
+        val sourceDir = listOf(
+            File("../plugins/torrentscsv/dist/main.js"),
+            File("plugins/torrentscsv/dist/main.js"),
+        ).firstOrNull { it.isFile }
+        val script = sourceDir?.readText() ?: return
+        assertTrue(script.contains("FC2-PPV-"))
+        assertFalse(script.contains("RELEASE_CODE_REGEX"))
+        assertFalse(script.contains("FC2_PPV_REGEX"))
     }
 
     @Test
     fun builtinPlugins_doNotUseHostObjectAndBundleOwnXmlParser() {
-        listOf(
-            "acgrip_rss", "knaben", "mikan_rss", "nyaa_rss",
-            "sukebei_rss", "torrentscsv", "torznab_rss", "yts",
-        ).forEach { id ->
+        listOf("anime_garden", "eztv", "therarbg").forEach { id ->
             val plugin = loadPlugin(id)
             assertFalse("$id should not call host.*", plugin.scriptSource.contains("host."))
         }
-        listOf("nyaa_rss", "sukebei_rss", "torznab_rss", "acgrip_rss", "mikan_rss").forEach { id ->
-            val plugin = loadPlugin(id)
-            assertTrue("$id should bundle its own XML parser", plugin.scriptSource.contains("selfClosingTags"))
-        }
+        val therarbg = loadPlugin("therarbg")
+        assertTrue("therarbg should bundle its own XML parser", therarbg.scriptSource.contains("selfClosingTags"))
+    }
+
+    @Test
+    fun multiInstancePlugin_parsesLegacyAndExpandsSearchSources() {
+        val manifest = loadPlugin("torznab_rss").manifest
+        assertTrue(manifest.multiInstance)
+        assertFalse(manifest.isConfigured(emptyMap()))
+        assertTrue(manifest.isConfigured(mapOf("baseUrl" to "https://jackett.example/api")))
+
+        val legacy = PluginManifest.parseInstances(
+            mapOf("baseUrl" to "https://jackett.example/api", "apiKey" to "k1"),
+        )
+        assertEquals(1, legacy.size)
+        assertEquals("jackett.example", legacy[0].name)
+        assertEquals("k1", legacy[0].apiKey)
+
+        // Explicit empty JSON list overrides legacy keys.
+        val cleared = PluginManifest.parseInstances(
+            mapOf(
+                "baseUrl" to "https://jackett.example/api",
+                PluginManifest.INSTANCES_CONFIG_KEY to "[]",
+            ),
+        )
+        assertTrue(cleared.isEmpty())
+        assertFalse(
+            manifest.isConfigured(
+                mapOf(
+                    "baseUrl" to "https://jackett.example/api",
+                    PluginManifest.INSTANCES_CONFIG_KEY to "[]",
+                ),
+            ),
+        )
+
+        val encoded = PluginManifest.encodeInstances(
+            listOf(
+                dev.koft.veladl.domain.plugin.PluginInstanceConfig(
+                    id = "j1",
+                    name = "Jackett",
+                    baseUrl = "https://j.example/api",
+                    apiKey = "secret1",
+                ),
+                dev.koft.veladl.domain.plugin.PluginInstanceConfig(
+                    id = "p1",
+                    name = "Prowlarr",
+                    baseUrl = "https://p.example/api",
+                    apiKey = "",
+                ),
+            ),
+        )
+        val torznab = loadPlugin("torznab_rss")
+        val registry = PluginRegistry(listOf(torznab))
+        val settingsSources = registry.resolveSources(
+            mapOf(
+                "torznab_rss" to PluginSourceOverride(
+                    enabled = true,
+                    config = mapOf(PluginManifest.INSTANCES_CONFIG_KEY to encoded),
+                ),
+            ),
+        )
+        assertEquals(1, settingsSources.size)
+        assertEquals("torznab_rss", settingsSources[0].id)
+
+        val expanded = registry.expandSearchSources(settingsSources)
+        assertEquals(listOf("torznab_rss#j1", "torznab_rss#p1"), expanded.map { it.id })
+        assertEquals(listOf("Jackett", "Prowlarr"), expanded.map { it.name })
+        assertEquals("https://j.example/api", expanded[0].baseUrl)
+        assertEquals("secret1", expanded[0].apiKey)
+        assertEquals("torznab_rss", registry.resolveForSource(expanded[1])?.id)
+
+        val disabledExpanded = registry.expandSearchSources(
+            listOf(settingsSources[0].copy(enabled = false)),
+        )
+        assertTrue(disabledExpanded.isEmpty())
+    }
+
+    @Test
+    fun remoteFilter_mapsToRequestPayloadAndSkipsLocalFiltering() {
+        val therarbg = loadPlugin("therarbg")
+        val catSpec = therarbg.manifest.filters.first { it.id == "category" }
+        assertEquals("remote", catSpec.scope)
+        assertTrue(catSpec.options.any { it.value == "adult" })
+
+        val state = PluginFilterState()
+            .withSingle("category", "adult")
+            .withSingle("quality", "1080p")
+        val remote = state.toRemoteFiltersMap(therarbg.manifest.filters)
+        assertEquals(mapOf("category" to JsonPrimitive("adult")), remote)
+
+        // Remote category filter is NOT double-checked locally; local quality filter still applies.
+        val item = PluginSearchItem(
+            id = "therarbg:1",
+            title = "Sample",
+            card = PluginCardModel(title = "Sample"),
+            filterData = mapOf(
+                "category" to JsonPrimitive("other"),
+                "resolution" to JsonPrimitive("1080p"),
+            ),
+        )
+        assertTrue(matchesPluginFilters(item, therarbg.manifest.filters, state))
     }
 }

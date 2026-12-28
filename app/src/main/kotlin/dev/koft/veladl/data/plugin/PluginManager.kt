@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 data class PluginInstallResult(
     val id: String,
@@ -53,6 +54,9 @@ class PluginManager(
     fun get(pluginId: String?): LoadedPlugin? = registry.get(pluginId)
 
     fun resolveForSource(source: SearchSource): LoadedPlugin? = registry.resolveForSource(source)
+
+    fun expandSearchSources(sources: List<SearchSource>): List<SearchSource> =
+        registry.expandSearchSources(sources)
 
     fun manifestsById(): Map<String, PluginManifest> =
         registry.all().associate { it.id to it.manifest }
@@ -109,7 +113,16 @@ class PluginManager(
         source: SearchSource,
         query: String,
         cursor: String?,
-    ): PluginSearchPage = runtime.search(plugin, source, query, cursor)
+        filters: Map<String, JsonElement> = emptyMap(),
+        sortId: String = "default",
+    ): PluginSearchPage = runtime.search(
+        plugin = plugin,
+        source = source,
+        query = query,
+        cursor = cursor,
+        filters = filters,
+        sortId = sortId,
+    )
 
     suspend fun loadDetail(
         plugin: LoadedPlugin,

@@ -1,6 +1,7 @@
 package dev.koft.veladl.domain.plugin
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -19,6 +20,7 @@ data class PluginManifest(
     val docsUrl: String? = null,
     val docsLabel: String? = null,
     val defaultEnabled: Boolean = true,
+    val multiInstance: Boolean = false,
     val configSchema: List<PluginConfigFieldSpec> = emptyList(),
     val capabilities: PluginCapabilities = PluginCapabilities(),
     val allowedHosts: List<String> = emptyList(),
@@ -53,12 +55,73 @@ data class PluginManifest(
                 url.startsWith("http://", ignoreCase = true)
         }
 
-    /** True when every required field has a non-blank value in [config]. */
+    /** True when every required field has a non-blank value (or at least one instance exists for multi-instance plugins). */
     fun isConfigured(config: Map<String, String>): Boolean =
-        configSchema
-            .filter { it.required }
-            .all { config[it.key]?.isNotBlank() == true }
+        if (multiInstance) {
+            parseInstances(config).isNotEmpty()
+        } else {
+            configSchema
+                .filter { it.required }
+                .all { config[it.key]?.isNotBlank() == true }
+        }
+
+    companion object {
+        const val INSTANCES_CONFIG_KEY = "instances"
+        const val INSTANCE_ID_SEPARATOR = "#"
+
+        private val instancesJson = Json { ignoreUnknownKeys = true }
+
+        fun basePluginId(sourceId: String): String =
+            sourceId.substringBefore(INSTANCE_ID_SEPARATOR)
+
+        fun parseInstances(config: Map<String, String>): List<PluginInstanceConfig> {
+            val raw = config[INSTANCES_CONFIG_KEY]
+            if (raw != null) {
+                val parsed = runCatching {
+                    instancesJson.decodeFromString<List<PluginInstanceConfig>>(raw)
+                }.getOrDefault(emptyList())
+                return parsed.mapNotNull { inst ->
+                    val cleanUrl = inst.baseUrl.trim()
+                    if (cleanUrl.isEmpty()) return@mapNotNull null
+                    inst.copy(
+                        id = inst.id.trim().ifEmpty { "inst_${cleanUrl.hashCode().toUInt()}" },
+                        name = inst.name.trim().ifEmpty { hostLabelFromUrl(cleanUrl) },
+                        baseUrl = cleanUrl,
+                        apiKey = inst.apiKey.trim(),
+                    )
+                }
+            }
+            val legacyUrl = config["baseUrl"]?.trim().orEmpty()
+            if (legacyUrl.isEmpty()) return emptyList()
+            return listOf(
+                PluginInstanceConfig(
+                    id = "default",
+                    name = hostLabelFromUrl(legacyUrl),
+                    baseUrl = legacyUrl,
+                    apiKey = config["apiKey"]?.trim().orEmpty(),
+                ),
+            )
+        }
+
+        fun encodeInstances(instances: List<PluginInstanceConfig>): String =
+            instancesJson.encodeToString(instances)
+
+        private fun hostLabelFromUrl(url: String): String =
+            url.removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore('/')
+                .substringBefore('?')
+                .ifBlank { url }
+    }
 }
+
+@Serializable
+data class PluginInstanceConfig(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String = "",
+)
 
 @Serializable
 data class PluginConfigFieldSpec(
@@ -327,6 +390,29 @@ data class PluginFilterState(
                 toggleValues + fieldId
             },
         )
+
+    fun toRemoteFiltersMap(specs: List<PluginFilterFieldSpec>): Map<String, JsonElement> = buildMap {
+        for (spec in specs) {
+            if (spec.scope != "remote") continue
+            when (spec.type) {
+                "segmented_single", "drill_in_single" -> {
+                    val value = singleValues[spec.id]?.takeIf { it.isNotBlank() } ?: continue
+                    put(spec.field, JsonPrimitive(value))
+                }
+                "segmented_multi" -> {
+                    val values = multiValues[spec.id]?.filter { it.isNotBlank() }.orEmpty()
+                    if (values.isNotEmpty()) {
+                        put(spec.field, JsonArray(values.sorted().map(::JsonPrimitive)))
+                    }
+                }
+                "switch" -> {
+                    if (spec.id in toggleValues) {
+                        put(spec.field, JsonPrimitive(true))
+                    }
+                }
+            }
+        }
+    }
 }
 
 data class PluginDynamicOption(

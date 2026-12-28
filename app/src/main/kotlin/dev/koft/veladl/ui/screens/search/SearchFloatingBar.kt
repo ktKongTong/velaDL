@@ -114,7 +114,7 @@ internal fun SearchFloatingBar(
     var filterAnchor by remember { mutableStateOf<Rect?>(null) }
 
     val activeLoadedPlugin = remember(activeSearchSource, loadedPlugins) {
-        activeSearchSource?.let { pluginManager.get(it.id) }
+        activeSearchSource?.let { pluginManager.resolveForSource(it) }
     }
     val hasPluginFilters = activePluginManifest?.filters?.isNotEmpty() == true
     val activeFilterCount = if (hasPluginFilters) pluginFilterState.activeCount else 0
@@ -146,7 +146,7 @@ internal fun SearchFloatingBar(
                                     anchorBoundsInRoot = anchor,
                                     alignEnd = false,
                                     items = enabledSources.map { source ->
-                                        val loadedPlugin = pluginManager.get(source.id)
+                                        val loadedPlugin = pluginManager.resolveForSource(source)
                                         LiquidMenuItem(
                                             label = source.name,
                                             icon = if (loadedPlugin?.iconFile != null) {
@@ -473,7 +473,7 @@ internal fun SearchFloatingBar(
 
 internal fun searchSourceIcon(source: SearchSource?, manager: PluginManager? = null): ImageVector {
     if (source == null) return Icons.Rounded.TravelExplore
-    val manifest = manager?.get(source.id)?.manifest
+    val manifest = manager?.resolveForSource(source)?.manifest
     return if (manifest != null) {
         pluginIconVector(manifest.icon)
     } else {

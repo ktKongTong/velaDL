@@ -161,10 +161,40 @@ class PluginRegistry(
     fun get(pluginId: String?): LoadedPlugin? =
         pluginId?.takeIf { it.isNotBlank() }?.let { id -> _pluginsFlow.value.firstOrNull { it.id == id } }
 
-    fun resolveForSource(source: SearchSource): LoadedPlugin? = get(source.id)
+    fun resolveForSource(source: SearchSource): LoadedPlugin? =
+        get(PluginManifest.basePluginId(source.id))
 
     fun resolveSources(overrides: Map<String, PluginSourceOverride>): List<SearchSource> =
         _pluginsFlow.value.map { plugin -> plugin.toSearchSource(overrides[plugin.id]) }
+
+    /**
+     * Expands enabled multi-instance plugins (e.g. Torznab) into one selectable [SearchSource]
+     * per configured instance so users can target a single instance during search.
+     */
+    fun expandSearchSources(sources: List<SearchSource>): List<SearchSource> = buildList {
+        for (source in sources) {
+            val plugin = resolveForSource(source)
+            if (plugin != null && plugin.manifest.multiInstance) {
+                if (!source.enabled) continue
+                val instances = PluginManifest.parseInstances(source.config)
+                instances.forEach { inst ->
+                    add(
+                        SearchSource(
+                            id = "${plugin.id}${PluginManifest.INSTANCE_ID_SEPARATOR}${inst.id}",
+                            name = inst.name.trim().ifEmpty { plugin.manifest.name },
+                            enabled = true,
+                            config = buildMap {
+                                put("baseUrl", inst.baseUrl)
+                                if (inst.apiKey.isNotEmpty()) put("apiKey", inst.apiKey)
+                            },
+                        ),
+                    )
+                }
+            } else {
+                add(source)
+            }
+        }
+    }
 
     override fun headersFor(url: String): Map<String, String> {
         if (url.isBlank()) return emptyMap()

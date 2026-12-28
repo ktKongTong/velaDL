@@ -55,9 +55,11 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginConfigFieldSpec
+import dev.koft.veladl.domain.plugin.PluginInstanceConfig
 import dev.koft.veladl.domain.plugin.PluginManifest
 import dev.koft.veladl.ui.screens.SourceProbeState
 import dev.koft.veladl.ui.screens.isValidHttpUrl
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import dev.koft.veladl.ui.components.liquid.LiquidButton
@@ -155,9 +157,15 @@ internal fun SourcesDetailScreen(
                         val manifest = manifestsById[source.id]
                         val loadedPlugin = loadedPlugins.firstOrNull { it.id == source.id }
                         val needsConfig = manifest?.isConfigured(source.config) == false
-                        val statusNote = source.config["baseUrl"]?.trim()?.removePrefix("https://")
-                            ?.removePrefix("http://")?.removeSuffix("/")
-                        val subtitleText = if (needsConfig) "待配置接口地址" else statusNote
+                        val subtitleText = if (manifest?.multiInstance == true) {
+                            val count = PluginManifest.parseInstances(source.config).size
+                            if (count == 0) "待配置实例" else "已配置 $count 个实例"
+                        } else if (needsConfig) {
+                            "待配置接口地址"
+                        } else {
+                            source.config["baseUrl"]?.trim()?.removePrefix("https://")
+                                ?.removePrefix("http://")?.removeSuffix("/")
+                        }
                         var rowBounds = Rect.Zero
                         actionRow(
                             title = source.name,
@@ -245,16 +253,31 @@ internal fun SourcesDetailScreen(
         val src = sources.firstOrNull { it.id == id }
         val manifest = manifestsById[id]
         if (src != null && manifest != null) {
-            SourceConfigFormSheet(
-                source = src,
-                manifest = manifest,
-                onProbeMirror = onProbeMirror,
-                onSave = { cfg ->
-                    onSaveConfig(src.id, cfg)
-                    editingSourceId = null
-                },
-                onDismiss = { editingSourceId = null },
-            )
+            if (manifest.multiInstance) {
+                MultiInstanceConfigSheet(
+                    source = src,
+                    manifest = manifest,
+                    onProbeMirror = onProbeMirror,
+                    onSaveInstances = { instances ->
+                        onSaveConfig(
+                            src.id,
+                            mapOf(PluginManifest.INSTANCES_CONFIG_KEY to PluginManifest.encodeInstances(instances)),
+                        )
+                    },
+                    onDismiss = { editingSourceId = null },
+                )
+            } else {
+                SourceConfigFormSheet(
+                    source = src,
+                    manifest = manifest,
+                    onProbeMirror = onProbeMirror,
+                    onSave = { cfg ->
+                        onSaveConfig(src.id, cfg)
+                        editingSourceId = null
+                    },
+                    onDismiss = { editingSourceId = null },
+                )
+            }
         } else {
             editingSourceId = null
         }
@@ -391,6 +414,239 @@ private fun AddPluginSheet(
                 Text("正在下载并校验…", maxLines = 1, softWrap = false)
             } else {
                 Text("安装插件", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+private sealed interface MultiInstanceSubPage {
+    data object List : MultiInstanceSubPage
+    data class Edit(val instance: PluginInstanceConfig?) : MultiInstanceSubPage
+}
+
+@Composable
+private fun MultiInstanceConfigSheet(
+    source: SearchSource,
+    manifest: PluginManifest,
+    onProbeMirror: suspend (SearchSource) -> SourceProbeState,
+    onSaveInstances: (List<PluginInstanceConfig>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val toast = LocalAppToastController.current
+    var instances by remember(source.id, source.config) {
+        mutableStateOf(PluginManifest.parseInstances(source.config))
+    }
+    var subPage by remember { mutableStateOf<MultiInstanceSubPage>(MultiInstanceSubPage.List) }
+    var draftName by remember { mutableStateOf("") }
+    var draftUrl by remember { mutableStateOf("") }
+    var draftApiKey by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var showFormError by remember { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
+
+    fun openEditor(target: PluginInstanceConfig?) {
+        editingId = target?.id
+        draftName = target?.name.orEmpty()
+        draftUrl = target?.baseUrl.orEmpty()
+        draftApiKey = target?.apiKey.orEmpty()
+        showFormError = false
+        probing = false
+        subPage = MultiInstanceSubPage.Edit(target)
+    }
+
+    val urlValid = isValidHttpUrl(draftUrl.trim())
+    val handleBack: () -> Unit = {
+        if (subPage is MultiInstanceSubPage.Edit) {
+            subPage = MultiInstanceSubPage.List
+        } else {
+            onDismiss()
+        }
+    }
+
+    val barActions = when (subPage) {
+        MultiInstanceSubPage.List -> listOf(
+            AppSheetAction(
+                icon = Icons.Rounded.Add,
+                description = "添加实例",
+                onClick = { openEditor(null) },
+            ),
+        )
+        is MultiInstanceSubPage.Edit -> listOf(
+            AppSheetAction(
+                icon = Icons.Rounded.NetworkCheck,
+                description = "测试连接",
+                isLoading = probing,
+                enabled = !probing,
+                onClick = {
+                    if (!urlValid) {
+                        showFormError = true
+                    } else {
+                        val trimmedUrl = draftUrl.trim()
+                        val trimmedKey = draftApiKey.trim()
+                        val probeSource = SearchSource(
+                            id = "${source.id}${PluginManifest.INSTANCE_ID_SEPARATOR}${editingId ?: "probe"}",
+                            name = draftName.trim().ifEmpty { manifest.name },
+                            enabled = true,
+                            config = buildMap {
+                                put("baseUrl", trimmedUrl)
+                                if (trimmedKey.isNotEmpty()) put("apiKey", trimmedKey)
+                            },
+                        )
+                        scope.launch(Dispatchers.IO) {
+                            probing = true
+                            val result = onProbeMirror(probeSource)
+                            probing = false
+                            when (result) {
+                                is SourceProbeState.Ok -> toast?.show(
+                                    message = if (result.hitCount > 0) "连接正常 · ${result.latencyMs}ms（${result.hitCount} 条）" else "连接成功 · ${result.latencyMs}ms",
+                                    autoDismissMs = 3_000L,
+                                )
+                                is SourceProbeState.Failed -> toast?.show(
+                                    message = "测速失败：${result.message}",
+                                    autoDismissMs = 4_000L,
+                                )
+                            }
+                        }
+                    }
+                },
+            ),
+            AppSheetAction(
+                icon = Icons.Rounded.Check,
+                description = "保存",
+                enabled = urlValid,
+                onClick = {
+                    if (!urlValid) {
+                        showFormError = true
+                        return@AppSheetAction
+                    }
+                    val trimmedUrl = draftUrl.trim()
+                    val cleanName = draftName.trim().ifEmpty {
+                        trimmedUrl.removePrefix("https://")
+                            .removePrefix("http://")
+                            .substringBefore('/')
+                            .substringBefore('?')
+                    }
+                    val id = editingId ?: UUID.randomUUID().toString().take(8)
+                    val saved = PluginInstanceConfig(
+                        id = id,
+                        name = cleanName,
+                        baseUrl = trimmedUrl,
+                        apiKey = draftApiKey.trim(),
+                    )
+                    val next = if (editingId != null && instances.any { it.id == editingId }) {
+                        instances.map { if (it.id == editingId) saved else it }
+                    } else {
+                        instances + saved
+                    }
+                    instances = next
+                    onSaveInstances(next)
+                    subPage = MultiInstanceSubPage.List
+                },
+            ),
+        )
+    }
+
+    AppBottomSheet(
+        onDismissRequest = handleBack,
+        title = when (subPage) {
+            MultiInstanceSubPage.List -> "${manifest.name} 实例"
+            is MultiInstanceSubPage.Edit -> if (editingId == null) "添加实例" else "编辑实例"
+        },
+        onLeadingClick = handleBack,
+        pageKey = subPage.toString(),
+        leadingIcon = if (subPage == MultiInstanceSubPage.List) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+        leadingDescription = if (subPage == MultiInstanceSubPage.List) "关闭" else "返回",
+        actions = barActions,
+    ) {
+        when (subPage) {
+            MultiInstanceSubPage.List -> {
+                PrismSection(
+                    title = "实例列表",
+                    isFirst = true,
+                    footer = "每个已添加的实例会在搜索源下拉菜单中单独出现，可选择单个实例进行搜索。",
+                ) {
+                    instances.forEach { inst ->
+                        val hostSubtitle = inst.baseUrl.removePrefix("https://")
+                            .removePrefix("http://")
+                            .removeSuffix("/")
+                        actionRow(
+                            title = inst.name,
+                            subtitle = hostSubtitle,
+                            showChevron = true,
+                            onClick = { openEditor(inst) },
+                        )
+                    }
+                    actionRow(
+                        title = "添加实例",
+                        subtitle = if (instances.isEmpty()) "支持添加多个 Jackett / Prowlarr 地址" else null,
+                        showChevron = false,
+                        leading = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = { openEditor(null) },
+                    )
+                }
+            }
+
+            is MultiInstanceSubPage.Edit -> {
+                PrismSection(title = "实例配置", isFirst = true) {
+                    textFieldRow(
+                        title = "名称",
+                        value = draftName,
+                        placeholder = "留空默认使用域名（如 Jackett / Prowlarr）",
+                        onValueChange = { draftName = it },
+                    )
+                    textFieldRow(
+                        title = "接口地址",
+                        value = draftUrl,
+                        placeholder = "https://jackett.example/api/v2.0/indexers/all/results/torznab/api",
+                        isUrl = true,
+                        isError = showFormError && !urlValid,
+                        onValueChange = {
+                            draftUrl = it
+                            showFormError = false
+                        },
+                    )
+                    textFieldRow(
+                        title = "API Key（可选）",
+                        value = draftApiKey,
+                        placeholder = "未设置",
+                        isSecret = true,
+                        onValueChange = { draftApiKey = it },
+                    )
+                }
+                if (editingId != null) {
+                    val errorColor = MaterialTheme.colorScheme.error
+                    Spacer(modifier = Modifier.height(16.dp))
+                    PrismSection(title = null) {
+                        actionRow(
+                            title = "删除此实例",
+                            value = "移除",
+                            valueColor = errorColor,
+                            showChevron = false,
+                            leading = {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = errorColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            onClick = {
+                                val next = instances.filterNot { it.id == editingId }
+                                instances = next
+                                onSaveInstances(next)
+                                subPage = MultiInstanceSubPage.List
+                            },
+                        )
+                    }
+                }
             }
         }
     }

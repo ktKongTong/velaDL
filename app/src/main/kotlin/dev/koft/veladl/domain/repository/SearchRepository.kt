@@ -2,6 +2,7 @@ package dev.koft.veladl.domain.repository
 
 import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.SearchSource
+import kotlinx.serialization.json.JsonElement
 
 data class SearchOutcome(
     val results: List<MagnetResult>,
@@ -17,5 +18,7 @@ interface SearchRepository {
         query: String,
         sources: List<SearchSource>,
         cursors: Map<String, String>,
+        filters: Map<String, JsonElement> = emptyMap(),
+        sortId: String = "default",
     ): Result<SearchOutcome>
 }

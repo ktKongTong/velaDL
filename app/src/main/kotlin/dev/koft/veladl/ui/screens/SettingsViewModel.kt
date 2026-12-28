@@ -564,7 +564,13 @@ class SettingsViewModel(
         val diffConfig = trimmedConfig.filter { (k, v) -> defaults[k] != v }
         viewModelScope.launch {
             val current = settingsRepository.settings.first().sources.firstOrNull { it.id == sourceId }
-            val nextEnabled = manifest.isConfigured(trimmedConfig) && (current?.enabled ?: manifest.defaultEnabled)
+            val wasConfigured = current?.let { manifest.isConfigured(it.config) } ?: false
+            val isNowConfigured = manifest.isConfigured(trimmedConfig)
+            val nextEnabled = isNowConfigured && if (!wasConfigured) {
+                true
+            } else {
+                current?.enabled ?: manifest.defaultEnabled
+            }
             val override = PluginSourceOverride(
                 enabled = nextEnabled,
                 config = diffConfig,
