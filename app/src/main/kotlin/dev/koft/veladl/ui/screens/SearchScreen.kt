@@ -83,6 +83,7 @@ fun SearchScreen(
     val liquidMenu = LocalLiquidMenuController.current
     val appToast = LocalAppToastController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val livePluginFilterState = viewModel.pluginFilterStateFlow.collectAsStateWithLifecycle()
     val loadedPlugins by viewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
 
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -351,7 +352,7 @@ fun SearchScreen(
             activePluginManifest = activePluginManifest,
             activePluginItems = activePluginItems,
             pluginFilterState = state.pluginFilterState,
-            liveFilterStateProvider = { viewModel.pluginFilterStateFlow.value },
+            liveFilterStateProvider = { livePluginFilterState.value },
             sortOrder = state.sortOrder,
             availableSortOrders = availableSortOrders,
             hasResults = state.results.isNotEmpty(),
