@@ -1,7 +1,7 @@
 {
   "id": "tokyo_toshokan",
   "name": "Tokyo Toshokan",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Tokyo Toshokan 动漫/日剧 RSS 搜索源（支持磁力与种子双链接、Bangumi 刮削）",
   "icon": "icon.png",
   "defaultEnabled": true,

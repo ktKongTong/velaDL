@@ -52,6 +52,37 @@ Authorized: N/A<br />]]></description>
     expect(res.nextCursor).toBeNull();
   });
 
+  it("enables poster_side layout for adult/hentai/jav categories", async () => {
+    const xml = wrapRss(`<item>
+      <category>Hentai</category>
+      <title>[Group] Sample Hentai - 01 (1080p)</title>
+      <link>magnet:?xt=urn:btih:${"a".repeat(40)}</link>
+      <description>Size: 500MB</description>
+      <pubDate>Sun, 27 Dec 2026 15:01:22 GMT</pubDate>
+    </item><item>
+      <category>JAV</category>
+      <title>SNOS-334 1080p</title>
+      <link>magnet:?xt=urn:btih:${"b".repeat(40)}</link>
+      <description>Size: 2GB</description>
+      <pubDate>Sun, 27 Dec 2026 15:01:22 GMT</pubDate>
+    </item>`);
+    const url = "https://www.tokyotosho.info/rss.php?terms=sample";
+    const ns = await loadPluginBundle<Bundle>(ID, createMockBridge({ [url]: xml }));
+    const res = await ns.search({
+      source: { id: ID, baseUrl: "https://www.tokyotosho.info" },
+      query: "sample",
+    });
+
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0].category).toBe("adult");
+    expect(res.items[0].enrichStrategy).toBe("adult");
+    expect(res.items[0].card?.layout).toBe("poster_side");
+    expect(res.items[0].card?.posterAspect).toBe(0.7);
+    expect(res.items[1].category).toBe("adult");
+    expect(res.items[1].enrichStrategy).toBe("adult");
+    expect(res.items[1].card?.layout).toBe("poster_side");
+  });
+
   it("handles empty queries, HTML error pages, and HTTP failures", async () => {
     const empty = await loadPluginBundle<Bundle>(
       ID,

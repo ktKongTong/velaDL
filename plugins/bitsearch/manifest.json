@@ -1,7 +1,7 @@
 {
   "id": "bitsearch",
   "name": "Bitsearch",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Bitsearch 官方 JSON API 搜索源（免 Key 200 次/天，可选填 API Key 提额；支持分页、远端排序与精确分类识别）",
   "icon": "icon.png",
   "defaultEnabled": true,

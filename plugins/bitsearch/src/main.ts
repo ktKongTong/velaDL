@@ -1,3 +1,4 @@
+import { extractAdultCode } from "@vela/plugin-shared/adult-code";
 import { formatRelativeDate, parseRssDate } from "@vela/plugin-shared/format";
 import { fetchText, resolveEndpointUrl } from "@vela/plugin-shared/http";
 import { seedersFooterItem, subtitleText } from "@vela/plugin-shared/item";
@@ -149,8 +150,14 @@ export async function search(req: PluginSearchRequest): Promise<PluginSearchPage
       return ms > 0 ? ms : null;
     })();
 
-    const cls = classifyBitsearchCategory(row.category, row.subCategory);
-    const shouldEnrich = cls.enrichStrategy === "anime" || cls.enrichStrategy === "video";
+    const rawCls = classifyBitsearchCategory(row.category, row.subCategory);
+    const cls = (rawCls.category === "video" || rawCls.category === "other") && extractAdultCode(title)
+      ? { category: "adult", enrichStrategy: "adult" }
+      : rawCls;
+    const shouldEnrich =
+      cls.enrichStrategy === "anime" ||
+      cls.enrichStrategy === "video" ||
+      cls.enrichStrategy === "adult";
     const parsed = parseReleaseTitle(title);
     const langs = Array.isArray(parsed.subtitleLanguages) ? parsed.subtitleLanguages : [];
     const langText = subtitleText(parsed);
@@ -174,7 +181,7 @@ export async function search(req: PluginSearchRequest): Promise<PluginSearchPage
       title,
       card: {
         layout: shouldEnrich ? "poster_side" : "compact",
-        posterAspect: cls.category === "anime" ? 0.70 : 0.667,
+        posterAspect: cls.category === "anime" || cls.category === "adult" ? 0.70 : 0.667,
         posterPolicy: "present_only",
         eyebrow: null,
         badge: shouldEnrich ? (parsed.episodeLabel || null) : null,

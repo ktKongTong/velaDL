@@ -134,6 +134,50 @@ describe(ID, () => {
     expect(res.nextCursor).toBeNull();
   });
 
+  it("enables poster_side layout for adult category and adult release codes", async () => {
+    const url = "https://bitsearch.eu/api/v1/search?q=SNOS-334&sort=relevance&order=desc&page=1&limit=20";
+    const bridge = createMockBridge({
+      [url]: JSON.stringify({
+        success: true,
+        results: [
+          {
+            id: "a1",
+            infohash: "A".repeat(40),
+            title: "SNOS-334 1080p",
+            size: 1000000,
+            category: 10,
+            seeders: 5,
+            leechers: 1,
+          },
+          {
+            id: "a2",
+            infohash: "B".repeat(40),
+            title: "FC2-PPV-1234567 1080p",
+            size: 2000000,
+            category: 1,
+            subCategory: 2,
+            seeders: 3,
+            leechers: 1,
+          },
+        ],
+        pagination: { page: 1, perPage: 20, total: 2, totalPages: 1, hasNext: false, hasPrev: false },
+      }),
+    });
+    const ns = await loadPluginBundle<Bundle>(ID, bridge);
+    const res = await ns.search({
+      source: { id: ID, baseUrl: "https://bitsearch.eu" },
+      query: "SNOS-334",
+    });
+
+    expect(res.items[0].category).toBe("adult");
+    expect(res.items[0].enrichStrategy).toBe("adult");
+    expect(res.items[0].card?.layout).toBe("poster_side");
+    expect(res.items[0].card?.posterAspect).toBe(0.7);
+    expect(res.items[1].category).toBe("adult");
+    expect(res.items[1].enrichStrategy).toBe("adult");
+    expect(res.items[1].card?.layout).toBe("poster_side");
+  });
+
   it("returns empty for blank queries and surfaces HTTP / API errors", async () => {
     const ns = await loadPluginBundle<Bundle>(ID, createMockBridge({}));
     const empty = await ns.search({ source: { id: ID }, query: "  " });

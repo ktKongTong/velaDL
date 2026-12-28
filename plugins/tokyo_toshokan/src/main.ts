@@ -26,13 +26,13 @@ function decodeHtmlAttr(raw: string): string {
 
 function classifyTokyoCategory(rawCat: string): CategoryClassification {
   const c = rawCat.trim().toLowerCase();
-  if (c === "hentai" || c.indexOf("hentai") >= 0 || c.indexOf("adult") >= 0) {
+  if (c === "hentai" || c.indexOf("hentai") >= 0 || c.indexOf("adult") >= 0 || c.indexOf("jav") >= 0) {
     return { category: "adult", enrichStrategy: "adult" };
   }
   if (c.indexOf("anime") >= 0 || c === "raw" || c.indexOf("non-english") >= 0) {
     return { category: "anime", enrichStrategy: "anime" };
   }
-  if (c.indexOf("live") >= 0 || c.indexOf("drama") >= 0 || c.indexOf("jav") >= 0) {
+  if (c.indexOf("live") >= 0 || c.indexOf("drama") >= 0) {
     return { category: "video", enrichStrategy: "video" };
   }
   if (c.indexOf("music") >= 0 || c.indexOf("audio") >= 0) {
@@ -90,7 +90,10 @@ function parseItem(node: RssNode, sourceId: string): PluginSearchItem | null {
 
   const sizeBytes = parsedDesc.sizeBytes;
   const cls = classifyTokyoCategory(categoryRaw);
-  const shouldEnrich = cls.enrichStrategy === "anime" || cls.enrichStrategy === "video";
+  const shouldEnrich =
+    cls.enrichStrategy === "anime" ||
+    cls.enrichStrategy === "video" ||
+    cls.enrichStrategy === "adult";
   const parsed = parseReleaseTitle(title);
   const langs = Array.isArray(parsed.subtitleLanguages) ? parsed.subtitleLanguages : [];
   const langText = subtitleText(parsed);
