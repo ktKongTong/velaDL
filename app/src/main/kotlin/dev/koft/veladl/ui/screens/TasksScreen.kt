@@ -41,7 +41,6 @@ import dev.koft.veladl.ui.components.liquid.LiquidButton
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.navigation.LocalWallpaperBackdrop
 import dev.koft.veladl.ui.screens.tasks.ACTIVE_TASK_STATUSES
-import dev.koft.veladl.ui.screens.tasks.CloudMirrorDialog
 import dev.koft.veladl.ui.screens.tasks.DeleteTasksConfirmDialog
 import dev.koft.veladl.ui.screens.tasks.EditTaskFilesSheet
 import dev.koft.veladl.ui.screens.tasks.TaskCard
@@ -64,7 +63,6 @@ fun TasksScreen(
 
     var deleteCandidate by remember { mutableStateOf<DownloadTask?>(null) }
     var deleteLocalFilesChecked by remember { mutableStateOf(false) }
-    var cloudMirrorCandidate by remember { mutableStateOf<DownloadTask?>(null) }
     var detailTaskHash by remember { mutableStateOf<String?>(null) }
     var editFilesTaskHash by remember { mutableStateOf<String?>(null) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
@@ -246,8 +244,6 @@ fun TasksScreen(
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("vela_link", task.magnetUri))
                                 viewModel.notifyLinkCopied()
                             },
-                            supportsCloudMirror = viewModel.supportsCloudMirror(task),
-                            onEditCloudMirror = { cloudMirrorCandidate = task },
                             onEditFiles = { editFilesTaskHash = task.infoHash },
                             onRequestDelete = {
                                 deleteLocalFilesChecked = false
@@ -332,12 +328,10 @@ fun TasksScreen(
             isQueued = task.infoHash.lowercase() in state.queuedTaskIds,
             isLaunchingPlay = state.pendingPlayKey?.first == task.infoHash,
             pendingPlayFileIndex = pendingFileIndex,
-            supportsCloudMirror = viewModel.supportsCloudMirror(task),
             onDismiss = { detailTaskHash = null },
             onPause = { viewModel.pauseTask(task.infoHash) },
             onResume = { viewModel.resumeTask(task.infoHash) },
             onPlayFile = { file -> viewModel.playTaskFile(task, file) },
-            onEditCloudMirror = { cloudMirrorCandidate = task },
             onEditFiles = { editFilesTaskHash = task.infoHash },
             onCopyText = { label, text, toastMessage ->
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -400,17 +394,6 @@ fun TasksScreen(
                 showClearCompletedDialog = false
             },
             onDismiss = { showClearCompletedDialog = false },
-        )
-    }
-
-    cloudMirrorCandidate?.let { target ->
-        CloudMirrorDialog(
-            target = target,
-            onSave = { mirrorUrl ->
-                viewModel.updateTaskCloudMirror(target.infoHash, mirrorUrl)
-                cloudMirrorCandidate = null
-            },
-            onDismiss = { cloudMirrorCandidate = null },
         )
     }
 

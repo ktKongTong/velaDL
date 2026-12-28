@@ -58,7 +58,6 @@ import dev.koft.veladl.domain.model.TorrentFileEntry
 import dev.koft.veladl.domain.model.formatBytes
 import dev.koft.veladl.domain.model.formatSpeed
 import dev.koft.veladl.engine.ProtocolFamily
-import dev.koft.veladl.engine.WebSeedHelper
 import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppSheetVariant
 import dev.koft.veladl.ui.components.PosterThumbnail
@@ -77,12 +76,10 @@ internal fun TaskDetailSheet(
     isQueued: Boolean,
     isLaunchingPlay: Boolean,
     pendingPlayFileIndex: Int?,
-    supportsCloudMirror: Boolean,
     onDismiss: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
-    onEditCloudMirror: () -> Unit,
     onEditFiles: () -> Unit,
     onCopyText: (label: String, text: String, toastMessage: String) -> Unit,
     onRequestDelete: () -> Unit,
@@ -133,15 +130,6 @@ internal fun TaskDetailSheet(
     }
     val addedTimeText = remember(task.createdAtEpochMs) {
         formatPublishedDateTime(task.createdAtEpochMs)
-    }
-    val embeddedWebSeedCount = remember(task.magnetUri) {
-        WebSeedHelper.extractWebSeedsFromMagnet(task.magnetUri).size
-    }
-    val cloudMirrorUrl = task.cloudMirrorUrl
-    val cloudMirrorText: String = when {
-        !cloudMirrorUrl.isNullOrBlank() -> cloudMirrorUrl
-        embeddedWebSeedCount > 0 -> "磁力内置 $embeddedWebSeedCount 个 WebSeed"
-        else -> "未绑定"
     }
     val etaText = if (!isPaused && !isError && !isCompleted && task.totalBytes > task.downloadedBytes) {
         formatEta(task.totalBytes - task.downloadedBytes, task.downloadSpeedBytes)
@@ -541,19 +529,6 @@ internal fun TaskDetailSheet(
                                     label = "协议",
                                     value = if (task.protocolFamily == ProtocolFamily.HTTP) "HTTP(S)" else "BitTorrent",
                                 )
-                                if (supportsCloudMirror) {
-                                    DetailRowDivider()
-                                    DetailInfoRow(
-                                        label = "加速源",
-                                        value = cloudMirrorText,
-                                        valueColor = if (!task.cloudMirrorUrl.isNullOrBlank()) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        onClick = onEditCloudMirror,
-                                    )
-                                }
                                 DetailRowDivider()
                                 DetailInfoRow(label = "添加时间", value = addedTimeText)
                                 DetailRowDivider()

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -104,8 +103,6 @@ internal fun TaskCard(
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
     onCopyLink: () -> Unit,
-    supportsCloudMirror: Boolean,
-    onEditCloudMirror: () -> Unit,
     onEditFiles: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
@@ -621,15 +618,6 @@ internal fun TaskCard(
                                                             label = "修改下载文件",
                                                             icon = Icons.Rounded.Checklist,
                                                             onClick = onEditFiles,
-                                                        ),
-                                                    )
-                                                }
-                                                if (supportsCloudMirror) {
-                                                    add(
-                                                        LiquidMenuItem(
-                                                            label = "绑定加速源",
-                                                            icon = Icons.Rounded.Bolt,
-                                                            onClick = onEditCloudMirror,
                                                         ),
                                                     )
                                                 }

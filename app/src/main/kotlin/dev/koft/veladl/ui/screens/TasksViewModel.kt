@@ -339,9 +339,6 @@ class TasksViewModel(
         }
     }
 
-    fun supportsCloudMirror(task: DownloadTask): Boolean =
-        downloadTaskManager.supportsCloudMirror(task)
-
     fun engineDisplayName(task: DownloadTask): String =
         engineRegistry.get(task.engineId)?.descriptor?.displayName?.takeIf { it.isNotBlank() }
             ?: if (task.protocolFamily == ProtocolFamily.HTTP) "HTTPS" else "BT"
@@ -352,16 +349,6 @@ class TasksViewModel(
 
     fun notifyLinkCopied() {
         showNotice("已复制下载链接", autoDismissMs = 2_000L)
-    }
-
-    fun updateTaskCloudMirror(infoHash: String, mirrorUrl: String?) {
-        viewModelScope.launch {
-            downloadTaskManager.updateTaskCloudMirror(infoHash, mirrorUrl)
-            showNotice(
-                if (mirrorUrl.isNullOrBlank()) "已清除任务加速源" else "已绑定 HTTP/WebSeed 加速源",
-                autoDismissMs = 2_500L,
-            )
-        }
     }
 
     fun updateTaskSelectedFiles(infoHash: String, selectedIndices: List<Int>) {
