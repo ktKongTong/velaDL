@@ -25,9 +25,15 @@ android {
             .map { it.toInt() }
             .orElse(1)
             .get()
-        versionName = providers.gradleProperty("vela.versionName")
+        val versionNameProp = providers.gradleProperty("vela.versionName")
             .orElse("0.1.0")
             .get()
+        versionName = versionNameProp
+
+        val releaseTag = providers.gradleProperty("vela.releaseTag")
+            .orElse("")
+            .get()
+        buildConfigField("String", "RELEASE_TAG", "\"$releaseTag\"")
 
         val githubUpdateRepo = providers.gradleProperty("vela.githubRepo")
             .orElse("ktKongTong/velaDL")
