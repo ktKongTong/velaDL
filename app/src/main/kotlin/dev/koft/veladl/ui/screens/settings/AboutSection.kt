@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -138,6 +140,8 @@ internal fun AboutDetailScreen(
     }
     val repoUrl = "https://github.com/${BuildConfig.GITHUB_UPDATE_REPO}"
     val issuesUrl = "$repoUrl/issues"
+    val docsUrl = "https://veladl.koft.dev"
+    val telegramUrl = "https://t.me/vela_downloader"
 
     fun openExternalUrl(url: String) {
         runCatching { uriHandler.openUri(url) }
@@ -500,6 +504,8 @@ internal fun AboutDetailScreen(
                     ) {
                         val links = listOf(
                             Triple("项目", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}", repoUrl to Icons.Rounded.Code),
+                            Triple("文档", "veladl.koft.dev", docsUrl to Icons.AutoMirrored.Rounded.MenuBook),
+                            Triple("Telegram", "t.me/vela_downloader", telegramUrl to Icons.AutoMirrored.Rounded.Send),
                             Triple("问题反馈", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}/issues", issuesUrl to Icons.Rounded.BugReport),
                         )
                         links.forEachIndexed { index, (title, subtitle, urlAndIcon) ->
