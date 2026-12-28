@@ -97,6 +97,46 @@ class MetaTubeApiClient(
         private fun normalizeDatePrefix(raw: String?): String? =
             raw?.trim()?.take(10)?.takeIf { DATE_PREFIX_REGEX.matches(it) }
 
+        private fun pickHttpUrl(obj: JsonObject, vararg keys: String): String? {
+            for (key in keys) {
+                val value = obj[key].asJsonStringOrNull()?.trim().orEmpty()
+                if (value.startsWith("http://", ignoreCase = true) ||
+                    value.startsWith("https://", ignoreCase = true)
+                ) {
+                    return value
+                }
+            }
+            return null
+        }
+
+        internal fun buildImageUrl(
+            origin: String,
+            kind: String,
+            encodedProvider: String,
+            encodedId: String,
+            rawSourceUrl: String? = null,
+            disableAutoCrop: Boolean = false,
+            quality: Int = 85,
+        ): String {
+            val base = "$origin/v1/images/$kind/$encodedProvider/$encodedId"
+            val params = ArrayList<String>(5)
+            val cleanSource = rawSourceUrl?.trim()?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            if (cleanSource != null) {
+                params += "url=${cleanSource.encodeURLParameter(spaceToPlus = true)}"
+            }
+            if (disableAutoCrop) {
+                params += "ratio=-1"
+                params += "pos=-1"
+                params += "auto=false"
+            }
+            if (quality in 1..100) {
+                params += "quality=$quality"
+            }
+            return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
+        }
+
         internal fun parseProvidersCount(json: Json, raw: String): Int {
             val trimmed = raw.trim()
             if (!trimmed.startsWith("{")) error("返回非 JSON 数据")
@@ -138,8 +178,26 @@ class MetaTubeApiClient(
 
             val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
             val encodedId = id.encodeURLParameter(spaceToPlus = false)
-            val coverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
-            val backdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
+            val primarySource = pickHttpUrl(obj, "thumb_url", "cover_url", "big_thumb_url", "big_cover_url")
+            val backdropSource = pickHttpUrl(obj, "big_cover_url", "cover_url", "big_thumb_url", "thumb_url")
+            val coverUrl = buildImageUrl(
+                origin = origin,
+                kind = "primary",
+                encodedProvider = encodedProvider,
+                encodedId = encodedId,
+                rawSourceUrl = primarySource,
+                disableAutoCrop = true,
+                quality = 85,
+            )
+            val backdropUrl = buildImageUrl(
+                origin = origin,
+                kind = "backdrop",
+                encodedProvider = encodedProvider,
+                encodedId = encodedId,
+                rawSourceUrl = backdropSource,
+                disableAutoCrop = false,
+                quality = 85,
+            )
 
             val releaseDate = normalizeDatePrefix(obj["release_date"].asJsonStringOrNull())
                 ?: fallback.releaseDate
@@ -247,8 +305,26 @@ class MetaTubeApiClient(
 
                 val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
                 val encodedId = id.encodeURLParameter(spaceToPlus = false)
-                val proxyCoverUrl = "$origin/v1/images/primary/$encodedProvider/$encodedId"
-                val proxyBackdropUrl = "$origin/v1/images/backdrop/$encodedProvider/$encodedId"
+                val primarySource = pickHttpUrl(obj, "thumb_url", "cover_url", "big_thumb_url", "big_cover_url")
+                val backdropSource = pickHttpUrl(obj, "big_cover_url", "cover_url", "big_thumb_url", "thumb_url")
+                val proxyCoverUrl = buildImageUrl(
+                    origin = origin,
+                    kind = "primary",
+                    encodedProvider = encodedProvider,
+                    encodedId = encodedId,
+                    rawSourceUrl = primarySource,
+                    disableAutoCrop = true,
+                    quality = 85,
+                )
+                val proxyBackdropUrl = buildImageUrl(
+                    origin = origin,
+                    kind = "backdrop",
+                    encodedProvider = encodedProvider,
+                    encodedId = encodedId,
+                    rawSourceUrl = backdropSource,
+                    disableAutoCrop = false,
+                    quality = 85,
+                )
 
                 val displayTitle = if (number.isNotBlank() && !title.contains(number, ignoreCase = true)) {
                     "$number $title"
