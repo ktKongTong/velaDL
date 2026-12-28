@@ -37,7 +37,8 @@ class MikanMetadataClient(
         val cleanHash = infoHash.trim().lowercase()
         if (!HEX_40_REGEX.matches(cleanHash)) return null
         val origin = normalizeOrigin(mikanOrigin)
-        val html = metadataCall { api.fetchPage("$origin/Home/Episode/$cleanHash") }
+        val url = "$origin/Home/Episode/$cleanHash"
+        val html = coordinatedMetadataCall(url = url) { api.fetchPage(url) }
         return parseBangumiIdFromEpisodeHtml(html)
     }
 
@@ -48,7 +49,8 @@ class MikanMetadataClient(
         val cleanId = mikanBangumiId.trim()
         if (cleanId.isEmpty() || !cleanId.all(Char::isDigit)) return null
         val origin = normalizeOrigin(mikanOrigin)
-        val html = metadataCall { api.fetchPage("$origin/Home/Bangumi/$cleanId") }
+        val url = "$origin/Home/Bangumi/$cleanId"
+        val html = coordinatedMetadataCall(url = url) { api.fetchPage(url) }
         return parseBangumiPageHtml(html, cleanId, origin)
     }
 
@@ -179,7 +181,9 @@ class MikanMetadataProvider(
             when (bgm) {
                 is MetadataLookupResult.Found -> return bgm
                 MetadataLookupResult.TransientError -> sawTransientError = true
-                MetadataLookupResult.NotFound -> Unit
+                MetadataLookupResult.NotFound,
+                MetadataLookupResult.Skipped,
+                -> Unit
             }
         }
 

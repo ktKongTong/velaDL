@@ -45,6 +45,25 @@ internal suspend fun <T> metadataCall(block: suspend () -> T): T =
         throw IllegalStateException("HTTP ${e.code()}", e)
     }
 
+internal suspend fun coordinatedMetadataCall(
+    url: String,
+    method: String = "GET",
+    authHeader: String? = null,
+    body: String? = null,
+    cacheable: Boolean = true,
+    coordinator: MetadataRequestCoordinator = MetadataRequestCoordinator.shared,
+    block: suspend () -> String,
+): String {
+    val key = MetadataRequestCoordinator.buildRequestKey(
+        method = method,
+        url = url,
+        authHeader = authHeader,
+        body = body,
+    )
+    val host = MetadataRequestCoordinator.extractHost(url)
+    return coordinator.execute(key = key, host = host, cacheable = cacheable, block = block)
+}
+
 class MetadataHttpClients(baseClient: OkHttpClient) {
     private val httpClient = metadataOkHttpClient(baseClient)
 

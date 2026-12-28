@@ -80,6 +80,7 @@ object PosterImageCache {
 
     private val inFlightMutex = Mutex()
     private val inFlight = HashMap<String, CompletableDeferred<Bitmap?>>()
+    private val downloadInFlight = HashMap<String, CompletableDeferred<File?>>()
 
     private fun memoryKey(url: String, maxTargetPx: Int): String =
         if (maxTargetPx == DEFAULT_TARGET_PX) url else "$url@$maxTargetPx"
@@ -128,31 +129,14 @@ object PosterImageCache {
 
             return try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
-                    val cacheFile = File(dir, "${sha256Key(cleanUrl)}.img")
-
-                    if (cacheFile.exists() && cacheFile.length() > 0L) {
-                        decodeSampled(cacheFile, maxTargetPx)?.let {
-                            cacheFile.setLastModified(System.currentTimeMillis())
-                            return@withContext it
-                        }
+                    val cacheFile = fetchOrGetCachedFile(context, client, cleanUrl, imagePolicy)
+                        ?: return@withContext null
+                    decodeSampled(cacheFile, maxTargetPx)?.also {
+                        cacheFile.setLastModified(System.currentTimeMillis())
+                    } ?: run {
                         cacheFile.delete()
+                        null
                     }
-
-                    val bytes = downloadBytes(client, cleanUrl, imagePolicy) ?: return@withContext null
-                    if (!dir.exists()) dir.mkdirs()
-                    try {
-                        val tmp = File(dir, "${cacheFile.name}.tmp")
-                        tmp.writeBytes(bytes)
-                        if (!tmp.renameTo(cacheFile)) {
-                            tmp.copyTo(cacheFile, overwrite = true)
-                            tmp.delete()
-                        }
-                        trimDiskCacheIfNeeded(dir)
-                    } catch (_: Throwable) {
-                        // Best-effort disk cache write; keep decoded bitmap in memory.
-                    }
-                    decodeSampled(bytes, maxTargetPx)
                 }
                 if (bitmap != null) {
                     memoryCache.put(memKey, bitmap)
@@ -176,6 +160,69 @@ object PosterImageCache {
             }
         }
         return null
+    }
+
+    private suspend fun fetchOrGetCachedFile(
+        context: Context,
+        client: HttpClient,
+        cleanUrl: String,
+        imagePolicy: ImageRequestPolicy,
+    ): File? {
+        val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+        val cacheFile = File(dir, "${sha256Key(cleanUrl)}.img")
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            return cacheFile
+        }
+
+        val (deferred, isOwner) = inFlightMutex.withLock {
+            if (cacheFile.exists() && cacheFile.length() > 0L) {
+                return cacheFile
+            }
+            val existing = downloadInFlight[cleanUrl]
+            if (existing != null && existing.isActive) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<File?>()
+                downloadInFlight[cleanUrl] = created
+                created to true
+            }
+        }
+        if (!isOwner) {
+            return deferred.await()
+        }
+
+        return try {
+            val bytes = downloadBytes(client, cleanUrl, imagePolicy)
+            val resultFile = if (bytes != null && bytes.isNotEmpty()) {
+                if (!dir.exists()) dir.mkdirs()
+                val tmp = File(dir, "${cacheFile.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(cacheFile)) {
+                    tmp.copyTo(cacheFile, overwrite = true)
+                    tmp.delete()
+                }
+                trimDiskCacheIfNeeded(dir)
+                cacheFile
+            } else {
+                null
+            }
+            deferred.complete(resultFile)
+            resultFile
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            deferred.cancel(ce)
+            throw ce
+        } catch (_: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            withContext(NonCancellable) {
+                inFlightMutex.withLock {
+                    if (downloadInFlight[cleanUrl] === deferred) {
+                        downloadInFlight.remove(cleanUrl)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun downloadBytes(

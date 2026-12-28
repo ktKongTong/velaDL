@@ -60,10 +60,13 @@ class BangumiApiClient(
         if (subjectId <= 0L) return null
         val origin = currentBaseUrl()
         val auth = authHeader()
-        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
-            metadataCall { api.fetchSubject(subjectId) }
-        } else {
-            metadataCall { api.fetchSubjectFrom("$origin/v0/subjects/$subjectId", auth) }
+        val url = "$origin/v0/subjects/$subjectId"
+        val raw = coordinatedMetadataCall(url = url, authHeader = auth) {
+            if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+                api.fetchSubject(subjectId)
+            } else {
+                api.fetchSubjectFrom(url, auth)
+            }
         }
         return parseSubjectJson(json, raw)
     }
@@ -118,10 +121,13 @@ class BangumiApiClient(
         }.toString()
         val origin = currentBaseUrl()
         val auth = authHeader()
-        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
-            metadataCall { api.searchSubjects(limit = 5, payload = payload) }
-        } else {
-            metadataCall { api.searchSubjectsFrom("$origin/v0/search/subjects?limit=5", auth, payload) }
+        val url = "$origin/v0/search/subjects?limit=5"
+        val raw = coordinatedMetadataCall(url = url, method = "POST", authHeader = auth, body = payload) {
+            if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+                api.searchSubjects(limit = 5, payload = payload)
+            } else {
+                api.searchSubjectsFrom(url, auth, payload)
+            }
         }
         return parseSearchResponse(json, raw, cleanKeyword, season)
     }
@@ -134,10 +140,13 @@ class BangumiApiClient(
         val encoded = queryKeyword.encodeURLParameter(spaceToPlus = false)
         val origin = currentBaseUrl()
         val auth = authHeader()
-        val raw = if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
-            metadataCall { api.searchLegacy(encoded) }
-        } else {
-            metadataCall { api.searchLegacyFrom("$origin/search/subject/$encoded?type=2&responseGroup=medium&max_results=5", auth) }
+        val url = "$origin/search/subject/$encoded?type=2&responseGroup=medium&max_results=5"
+        val raw = coordinatedMetadataCall(url = url, authHeader = auth) {
+            if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
+                api.searchLegacy(encoded)
+            } else {
+                api.searchLegacyFrom(url, auth)
+            }
         }
         return parseLegacySearchResponse(json, raw, baseKeyword, season)
     }

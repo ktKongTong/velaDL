@@ -61,7 +61,8 @@ class ImdbMetadataClient(
 
     suspend fun probe(cinemetaBaseUrl: String): String {
         val origin = normalizeScraperOrigin(cinemetaBaseUrl, "https://v3-cinemeta.strem.io")
-        val raw = metadataCall { cinemetaApi.fetchMetaFrom("$origin/meta/movie/tt0111161.json") }
+        val url = "$origin/meta/movie/tt0111161.json"
+        val raw = coordinatedMetadataCall(url = url, cacheable = false) { cinemetaApi.fetchMetaFrom(url) }
         val media = parseCinemetaMetaResponse(json, raw, fallback = null) ?: error("Cinemeta 返回无效元数据")
         return "连接成功（${media.title}）"
     }
@@ -70,11 +71,12 @@ class ImdbMetadataClient(
         val bucket = resolveSuggestionBucket(query)
         val encoded = query.encodeURLParameter(spaceToPlus = false)
         val origin = normalizeScraperOrigin(suggestionBaseUrlProvider(), "https://v3.sg.media-imdb.com")
-        return metadataCall {
+        val url = "$origin/suggestion/$bucket/$encoded.json"
+        return coordinatedMetadataCall(url = url) {
             if (origin == "https://v3.sg.media-imdb.com") {
                 suggestionApi.suggest(bucket, encoded)
             } else {
-                suggestionApi.suggestFrom("$origin/suggestion/$bucket/$encoded.json")
+                suggestionApi.suggestFrom(url)
             }
         }
     }
@@ -86,11 +88,12 @@ class ImdbMetadataClient(
     ): MediaInfo? {
         val type = if (isSeries) "series" else "movie"
         val origin = normalizeScraperOrigin(cinemetaBaseUrlProvider(), "https://v3-cinemeta.strem.io")
-        val raw = metadataCall {
+        val url = "$origin/meta/$type/$imdbId.json"
+        val raw = coordinatedMetadataCall(url = url) {
             if (origin == "https://v3-cinemeta.strem.io") {
                 cinemetaApi.fetchMeta(type, imdbId)
             } else {
-                cinemetaApi.fetchMetaFrom("$origin/meta/$type/$imdbId.json")
+                cinemetaApi.fetchMetaFrom(url)
             }
         }
         return parseCinemetaMetaResponse(json, raw, fallback)

@@ -105,7 +105,7 @@ class TmdbMetadataClient(
             finalUrl = appendQuery(baseWithPath, "api_key", cleanKey.encodeURLParameter(spaceToPlus = true))
             authHeader = null
         }
-        return metadataCall { http.get(finalUrl, authHeader) }
+        return coordinatedMetadataCall(url = finalUrl, authHeader = authHeader) { http.get(finalUrl, authHeader) }
     }
 
     private fun appendQuery(url: String, key: String, value: String): String {
@@ -229,8 +229,9 @@ class TmdbMetadataProvider(
         context: MetadataLookupContext,
     ): MetadataLookupResult {
         val cfg = context.scraperConfig
-        // When TMDB API key is not configured, skip with TransientError so chain falls back to IMDb without caching misses.
-        if (cfg.tmdbApiKey.isBlank()) return MetadataLookupResult.TransientError
+        // When TMDB API key is not configured, return Skipped so the chain falls back to IMDb
+        // without marking genuine IMDb NotFound results as TransientError.
+        if (cfg.tmdbApiKey.isBlank()) return MetadataLookupResult.Skipped
         val title = parsed.cleanTitle ?: return MetadataLookupResult.NotFound
         return try {
             val media = tmdbClient.searchVideo(

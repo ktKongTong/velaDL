@@ -27,8 +27,10 @@ class MetaTubeApiClient(
 ) {
     suspend fun probeProviders(baseUrl: String, token: String): Int {
         val origin = normalizeBaseUrl(baseUrl) ?: error("无效的 MetaTube 服务地址")
-        val raw = metadataCall {
-            api.fetchProviders("$origin/v1/providers", bearerToken(token))
+        val url = "$origin/v1/providers"
+        val auth = bearerToken(token)
+        val raw = coordinatedMetadataCall(url = url, authHeader = auth, cacheable = false) {
+            api.fetchProviders(url, auth)
         }
         return parseProvidersCount(json, raw)
     }
@@ -42,7 +44,8 @@ class MetaTubeApiClient(
         val cleanQuery = codeOrQuery.trim()
         if (cleanQuery.length < 3) return null
         val auth = bearerToken(token)
-        val raw = metadataCall {
+        val searchUrl = "$origin/v1/movies/search?q=${cleanQuery.encodeURLParameter(spaceToPlus = false)}&fallback=true"
+        val raw = coordinatedMetadataCall(url = searchUrl, authHeader = auth) {
             api.searchMovies(
                 url = "$origin/v1/movies/search",
                 query = cleanQuery,
@@ -58,8 +61,9 @@ class MetaTubeApiClient(
 
         val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
         val encodedId = id.encodeURLParameter(spaceToPlus = false)
+        val detailUrl = "$origin/v1/movies/$encodedProvider/$encodedId?lazy=true"
         val detailRaw = try {
-            metadataCall {
+            coordinatedMetadataCall(url = detailUrl, authHeader = auth) {
                 api.fetchMovieDetail(
                     url = "$origin/v1/movies/$encodedProvider/$encodedId",
                     lazy = true,
@@ -291,8 +295,9 @@ class MetaTubeMetadataProvider(
         val (cfgBaseUrl, cfgToken) = configProvider()
         val baseUrl = context.scraperConfig.metaTubeBaseUrl.ifBlank { cfgBaseUrl }
         val token = context.scraperConfig.metaTubeToken.ifBlank { cfgToken }
-        // Treat unconfigured server as TransientError so misses are not cached before user configures MetaTube.
-        if (baseUrl.isBlank()) return MetadataLookupResult.TransientError
+        // Treat unconfigured server as Skipped so misses are not cached before user configures MetaTube
+        // while avoiding polluting fallback chains with TransientError.
+        if (baseUrl.isBlank()) return MetadataLookupResult.Skipped
         val code = AdultReleaseCodeExtractor.extract(result.title) ?: return MetadataLookupResult.NotFound
         return try {
             val media = metaTubeClient.searchMovie(code, baseUrl, token)

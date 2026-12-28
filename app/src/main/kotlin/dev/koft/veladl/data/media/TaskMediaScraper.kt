@@ -192,7 +192,9 @@ class TaskMediaScraper(
                                 break@outer
                             }
                             MetadataLookupResult.TransientError -> sawTransient = true
-                            MetadataLookupResult.NotFound -> Unit
+                            MetadataLookupResult.NotFound,
+                            MetadataLookupResult.Skipped,
+                            -> Unit
                         }
                     }
                 }

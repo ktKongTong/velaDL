@@ -61,11 +61,13 @@ import dev.koft.veladl.ui.screens.search.SearchInitialLoadingState
 import dev.koft.veladl.ui.screens.search.SearchResultsList
 import dev.koft.veladl.ui.screens.search.copyTextToClipboard
 import dev.koft.veladl.ui.screens.search.filterHistoryItems
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun SearchScreen(
     contentPadding: PaddingValues,
@@ -168,6 +170,7 @@ fun SearchScreen(
         if (sortedResults.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
             .distinctUntilChanged()
+            .debounce(100L)
             .collect { visibleKeys ->
                 if (visibleKeys.isEmpty()) return@collect
                 val keySet = visibleKeys.toHashSet()

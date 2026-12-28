@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 sealed interface MetadataLookupResult {
     data class Found(val info: MediaInfo) : MetadataLookupResult
     data object NotFound : MetadataLookupResult
+    data object Skipped : MetadataLookupResult
     data object TransientError : MetadataLookupResult
 }
 
@@ -119,6 +120,7 @@ class DefaultMediaMetadataResolver(
         for (provider in chain) {
             val r = provider.resolve(result, parsed, context)
             if (r is MetadataLookupResult.Found) return r
+            if (r is MetadataLookupResult.Skipped) continue
             lastResult = r
             if (r is MetadataLookupResult.TransientError) sawTransient = true
         }
@@ -236,10 +238,11 @@ class SearchMediaEnricher(
             val resolved = when (lookup) {
                 is MetadataLookupResult.Found -> lookup.info
                 MetadataLookupResult.NotFound,
+                MetadataLookupResult.Skipped,
                 MetadataLookupResult.TransientError,
                 -> null
             }
-            if (lookup !is MetadataLookupResult.TransientError) {
+            if (lookup !is MetadataLookupResult.TransientError && lookup !is MetadataLookupResult.Skipped) {
                 mutex.withLock {
                     val entry = if (lookup is MetadataLookupResult.Found) {
                         CacheEntry.Hit(lookup.info)
