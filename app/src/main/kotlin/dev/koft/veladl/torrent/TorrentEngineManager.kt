@@ -1810,6 +1810,11 @@ class TorrentEngineManager(
                     finalFiles = finalized.updatedFiles
                 }
             }
+            val finalPrimaryVideo = finalFiles
+                .filter { it.selected && it.isVideo }
+                .maxByOrNull { it.sizeBytes }?.path
+                ?: finalFiles.filter { it.isVideo }.maxByOrNull { it.sizeBytes }?.path
+                ?: primaryVideo
 
             task.copy(
                 title = resolvedTitle,
@@ -1821,7 +1826,7 @@ class TorrentEngineManager(
                 peers = st.numPeers(),
                 status = mappedStatus,
                 selectedFileIndices = selectedIndices,
-                primaryMediaFile = primaryVideo,
+                primaryMediaFile = finalPrimaryVideo,
                 files = finalFiles,
                 streamingFileIndex = streamingFileIndex,
                 errorMessage = errorMap[hash],

@@ -30,6 +30,51 @@ object TaskStorageLayout {
         candidate.parentFile == workingRoot
     }.getOrDefault(false)
 
+    private val COMPOUND_EXTENSIONS = listOf(
+        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz", ".tar.lzma",
+    )
+
+    fun resolveUniqueRelativePath(baseDir: File, relativePath: String): String {
+        val clean = relativePath.replace('\\', '/').trim('/')
+        if (clean.isEmpty()) return clean
+        if (!File(baseDir, clean).exists()) return clean
+
+        val parent = if ('/' in clean) clean.substringBeforeLast('/') + "/" else ""
+        val fileName = clean.substringAfterLast('/')
+        val (stem, ext) = splitStemAndExtension(fileName)
+
+        var counter = 1
+        while (counter < 10_000) {
+            val candidate = "$parent$stem ($counter)$ext"
+            if (!File(baseDir, candidate).exists()) return candidate
+            counter++
+        }
+        return "$parent$stem (${System.currentTimeMillis()})$ext"
+    }
+
+    fun resolveUniqueFolderName(baseDir: File, folderName: String): String {
+        val clean = sanitizeFolderName(folderName)
+        if (!File(baseDir, clean).exists()) return clean
+        var counter = 1
+        while (counter < 10_000) {
+            val candidate = "$clean ($counter)"
+            if (!File(baseDir, candidate).exists()) return candidate
+            counter++
+        }
+        return "$clean (${System.currentTimeMillis()})"
+    }
+
+    private fun splitStemAndExtension(fileName: String): Pair<String, String> {
+        val lower = fileName.lowercase()
+        val compound = COMPOUND_EXTENSIONS.firstOrNull { lower.endsWith(it) && fileName.length > it.length }
+        if (compound != null) {
+            return fileName.dropLast(compound.length) to fileName.takeLast(compound.length)
+        }
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0) return fileName to ""
+        return fileName.substring(0, dot) to fileName.substring(dot)
+    }
+
     fun finalizeCompletedTask(
         downloadRoot: File,
         workingDir: File,
@@ -55,18 +100,35 @@ object TaskStorageLayout {
 
         val singleFileMode = files.size == 1
         val needsWrapperFolder = !singleFileMode && !hasCommonTopFolder(selectedCompleted.map { it.path })
-        val wrapperName = if (needsWrapperFolder) sanitizeFolderName(taskTitle) else ""
+        val originalTopFolder = when {
+            singleFileMode -> ""
+            needsWrapperFolder -> sanitizeFolderName(taskTitle)
+            else -> selectedCompleted.first().path.replace('\\', '/').trim('/').substringBefore('/')
+        }
+        val targetTopFolder = if (singleFileMode) {
+            ""
+        } else {
+            resolveUniqueFolderName(downloadRoot, originalTopFolder)
+        }
 
         var movedAny = false
         var allPresentAtDest = true
         val updatedFiles = files.map { entry ->
             if (!entry.selected) return@map entry
-            val relDest = computeFinalRelativePath(
+            val baseRelDest = computeFinalRelativePath(
                 entryPath = entry.path,
                 singleFileMode = singleFileMode,
-                wrapperFolder = wrapperName,
+                wrapperFolder = if (needsWrapperFolder) targetTopFolder else "",
             )
-            if (relDest.isEmpty()) return@map entry
+            if (baseRelDest.isEmpty()) return@map entry
+
+            val relDest = when {
+                singleFileMode -> resolveUniqueRelativePath(downloadRoot, baseRelDest)
+                !needsWrapperFolder && originalTopFolder.isNotEmpty() && targetTopFolder != originalTopFolder &&
+                    baseRelDest.startsWith("$originalTopFolder/") ->
+                    "$targetTopFolder/${baseRelDest.removePrefix("$originalTopFolder/")}"
+                else -> baseRelDest
+            }
 
             val dest = File(downloadRoot, relDest)
             if (!isInsideDir(downloadRoot, dest)) {
@@ -76,7 +138,7 @@ object TaskStorageLayout {
 
             val src = resolveSourceInWorkingDir(workingDir, entry.path, taskTitle)
             if (src != null && src.isFile) {
-                val moved = moveFile(src, dest)
+                val moved = moveFile(src, dest, allowOverwrite = false)
                 if (moved) {
                     movedAny = true
                     entry.copy(path = relDest)
@@ -131,7 +193,7 @@ object TaskStorageLayout {
             if (targetRel.isEmpty()) continue
             val dest = File(workingDir, targetRel)
             if (!isInsideDir(workingDir, dest)) continue
-            if (moveFile(src, dest)) {
+            if (moveFile(src, dest, allowOverwrite = true)) {
                 restoredAny = true
                 pruneEmptyParents(src.parentFile, stopAt = downloadRoot)
             }
@@ -245,19 +307,16 @@ object TaskStorageLayout {
         return cleaned.ifEmpty { "download" }
     }
 
-    private fun moveFile(src: File, dest: File): Boolean {
+    private fun moveFile(src: File, dest: File, allowOverwrite: Boolean): Boolean {
         if (src.absolutePath == dest.absolutePath) return dest.isFile
         dest.parentFile?.mkdirs()
         if (dest.exists()) {
-            if (dest.isFile && dest.length() == src.length()) {
-                src.delete()
-                return true
-            }
+            if (!allowOverwrite) return false
             dest.delete()
         }
         if (src.renameTo(dest)) return true
         return runCatching {
-            src.copyTo(dest, overwrite = true)
+            src.copyTo(dest, overwrite = allowOverwrite)
             src.delete()
             true
         }.getOrDefault(false)

@@ -159,4 +159,126 @@ class TaskStorageLayoutTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `single file collision auto renames silently even when byte sizes match`() {
+        val root = Files.createTempDirectory("layout_collision_single").toFile()
+        try {
+            File(root, "movie.mp4").writeText("first")
+            File(root, "movie (1).mp4").writeText("second")
+
+            val hash = "1".repeat(40)
+            val working = TaskStorageLayout.workingDir(root, hash).apply { mkdirs() }
+            File(working, "movie.mp4").writeText("third") // exact same length as "first"
+
+            val result = TaskStorageLayout.finalizeCompletedTask(
+                downloadRoot = root,
+                workingDir = working,
+                taskTitle = "movie",
+                files = listOf(entry(0, "movie.mp4", size = 5L)),
+            )
+
+            assertTrue(result.movedAny)
+            assertEquals("movie (2).mp4", result.updatedFiles.single().path)
+            assertEquals("first", File(root, "movie.mp4").readText())
+            assertEquals("second", File(root, "movie (1).mp4").readText())
+            assertEquals("third", File(root, "movie (2).mp4").readText())
+            assertFalse(working.exists())
+
+            TaskStorageLayout.deleteTaskFiles(
+                downloadRoot = root,
+                infoHash = hash,
+                recordedSavePath = result.finalSaveDir.absolutePath,
+                files = result.updatedFiles,
+            )
+            assertTrue(File(root, "movie.mp4").isFile)
+            assertTrue(File(root, "movie (1).mp4").isFile)
+            assertFalse(File(root, "movie (2).mp4").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `resolveUniqueRelativePath handles compound extensions dotfiles and no extension`() {
+        val root = Files.createTempDirectory("layout_unique_names").toFile()
+        try {
+            File(root, "backup.tar.gz").writeText("a")
+            File(root, ".env").writeText("b")
+            File(root, "README").writeText("c")
+
+            assertEquals("backup (1).tar.gz", TaskStorageLayout.resolveUniqueRelativePath(root, "backup.tar.gz"))
+            assertEquals(".env (1)", TaskStorageLayout.resolveUniqueRelativePath(root, ".env"))
+            assertEquals("README (1)", TaskStorageLayout.resolveUniqueRelativePath(root, "README"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `multi file folder collision renames top folder once preserving inner names`() {
+        val root = Files.createTempDirectory("layout_collision_folder").toFile()
+        try {
+            File(root, "ShowS01").mkdirs()
+            File(root, "ShowS01/ep01.mkv").writeText("orig1")
+
+            val hash = "2".repeat(40)
+            val working = TaskStorageLayout.workingDir(root, hash).apply { mkdirs() }
+            File(working, "ShowS01").mkdirs()
+            File(working, "ShowS01/ep01.mkv").writeText("new1")
+            File(working, "ShowS01/ep01.ass").writeText("sub1")
+
+            val result = TaskStorageLayout.finalizeCompletedTask(
+                downloadRoot = root,
+                workingDir = working,
+                taskTitle = "ShowS01",
+                files = listOf(
+                    entry(0, "ShowS01/ep01.mkv"),
+                    entry(1, "ShowS01/ep01.ass"),
+                ),
+            )
+
+            assertEquals("ShowS01 (1)/ep01.mkv", result.updatedFiles[0].path)
+            assertEquals("ShowS01 (1)/ep01.ass", result.updatedFiles[1].path)
+            assertEquals("orig1", File(root, "ShowS01/ep01.mkv").readText())
+            assertEquals("new1", File(root, "ShowS01 (1)/ep01.mkv").readText())
+            assertEquals("sub1", File(root, "ShowS01 (1)/ep01.ass").readText())
+            assertFalse(working.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `loose multi file collision wraps inside uniquely suffixed folder`() {
+        val root = Files.createTempDirectory("layout_collision_loose").toFile()
+        try {
+            File(root, "My_Show").mkdirs()
+            File(root, "My_Show/ep01.mkv").writeText("orig")
+
+            val hash = "3".repeat(40)
+            val working = TaskStorageLayout.workingDir(root, hash).apply { mkdirs() }
+            File(working, "ep01.mkv").writeText("new1")
+            File(working, "ep02.mkv").writeText("new2")
+
+            val result = TaskStorageLayout.finalizeCompletedTask(
+                downloadRoot = root,
+                workingDir = working,
+                taskTitle = "My:Show",
+                files = listOf(
+                    entry(0, "ep01.mkv"),
+                    entry(1, "ep02.mkv"),
+                ),
+            )
+
+            assertEquals("My_Show (1)/ep01.mkv", result.updatedFiles[0].path)
+            assertEquals("My_Show (1)/ep02.mkv", result.updatedFiles[1].path)
+            assertEquals("orig", File(root, "My_Show/ep01.mkv").readText())
+            assertEquals("new1", File(root, "My_Show (1)/ep01.mkv").readText())
+            assertEquals("new2", File(root, "My_Show (1)/ep02.mkv").readText())
+            assertFalse(working.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
