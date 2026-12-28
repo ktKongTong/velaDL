@@ -71,6 +71,41 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest
 
+      - name: Resolve Android NDK for stripping native libs
+        id: ndk
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          NDK_VER=""
+          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/ndk" ]; then
+            if [ -x "$SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]; then
+              NDK_VER="28.2.13676358"
+            else
+              for d in $(ls -1 "$SDK_ROOT/ndk" | sort -Vr); do
+                if [ -x "$SDK_ROOT/ndk/$d/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]; then
+                  NDK_VER="$d"
+                  break
+                fi
+              done
+            fi
+          fi
+          if [ -z "$NDK_VER" ]; then
+            SDKMANAGER=""
+            if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            elif command -v sdkmanager >/dev/null 2>&1; then
+              SDKMANAGER="$(command -v sdkmanager)"
+            fi
+            if [ -n "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" "ndk;28.2.13676358" >/dev/null
+              NDK_VER="28.2.13676358"
+            else
+              echo "::error::No usable Android NDK with llvm-strip found and sdkmanager is unavailable."
+              exit 1
+            fi
+          fi
+          echo "Using Android NDK: $NDK_VER"
+          echo "version=$NDK_VER" >> "$GITHUB_OUTPUT"
+
       - name: Assemble release APK
         env:
           VELA_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -78,6 +113,7 @@ jobs:
           VELA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease \
+            -Pvela.ndkVersion="${{ steps.ndk.outputs.version }}" \
             -Pvela.githubRepo=ktKongTong/velaDL \
             -Pvela.pluginIndexUrl=https://veladl.koft.dev/plugins/search.json \
             -Pvela.enginePluginIndexUrl=https://veladl.koft.dev/plugins/dlengine.json \
@@ -90,6 +126,7 @@ jobs:
           mkdir -p release-assets
           APK_NAME="velaDL-${{ steps.version.outputs.tag }}-arm64-v8a.apk"
           cp app/build/outputs/apk/release/app-release.apk "release-assets/$APK_NAME"
+          ls -lh "release-assets/$APK_NAME"
           (cd release-assets && sha256sum "$APK_NAME" > sha256sums.txt)
           cat release-assets/sha256sums.txt
 

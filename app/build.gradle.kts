@@ -17,6 +17,11 @@ android {
         }
     }
 
+    providers.gradleProperty("vela.ndkVersion")
+        .orNull
+        ?.takeIf { it.isNotBlank() }
+        ?.let { ndkVersion = it }
+
     defaultConfig {
         applicationId = "dev.koft.veladl"
         minSdk = 29
@@ -117,6 +122,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 }
