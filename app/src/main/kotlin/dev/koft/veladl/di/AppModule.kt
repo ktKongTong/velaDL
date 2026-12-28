@@ -21,6 +21,8 @@ import dev.koft.veladl.data.remote.TorrentFileClient
 import dev.koft.veladl.data.remote.TrackerListClient
 import dev.koft.veladl.data.remote.createAppHttpClient
 import dev.koft.veladl.data.plugin.PluginIndexClient
+import dev.koft.veladl.data.backup.BackupManager
+import dev.koft.veladl.data.backup.WebDavClient
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.data.update.AppUpdateInstaller
 import dev.koft.veladl.data.remote.metadata.BangumiApiClient
@@ -119,6 +121,8 @@ val appModule = module {
     single<RemoteTorrentFetcher> { get<TorrentFileClient>() }
     single { AppUpdateChecker(get(), get(), get()) }
     single { AppUpdateInstaller(androidContext(), get()) }
+    single { WebDavClient(get()) }
+    single { BackupManager(androidContext(), get(), get(), get(), get()) }
     single { PluginIndexClient(get(), get(), get()) }
 
     single { SettingsDataStore(androidContext(), get(), get()) }
@@ -256,5 +260,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

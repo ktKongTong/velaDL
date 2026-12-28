@@ -7,6 +7,7 @@ import android.net.Uri
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
+import dev.koft.veladl.data.backup.BackupManager
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
 import dev.koft.veladl.data.plugin.PluginIndexEntry
@@ -92,12 +93,14 @@ class SettingsViewModel(
     private val appUpdateChecker: AppUpdateChecker,
     private val appUpdateInstaller: AppUpdateInstaller,
     private val pluginIndexClient: PluginIndexClient,
+    val backupManager: BackupManager,
 ) : ViewModel() {
     val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
     val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
     val availableUpdate: StateFlow<AppReleaseInfo?> = appUpdateChecker.availableUpdate
     val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = appUpdateChecker.pendingAutoPrompt
     val updateInstallState: StateFlow<AppUpdateInstallState> = appUpdateInstaller.state
+    val webDavConfigFlow = backupManager.webDavConfigFlow
 
     suspend fun fetchPluginIndex(indexUrl: String): Result<PluginIndexDocument> =
         pluginIndexClient.fetchIndex(indexUrl)

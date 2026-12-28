@@ -92,6 +92,7 @@ import dev.koft.veladl.ui.screens.SettingsScreen
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.UpdateCheckResult
 import dev.koft.veladl.ui.screens.settings.AboutDetailScreen
+import dev.koft.veladl.ui.screens.settings.BackupDetailScreen
 import dev.koft.veladl.ui.screens.settings.AppUpdateSheet
 import dev.koft.veladl.ui.screens.settings.EnginePluginsDetailScreen
 import dev.koft.veladl.ui.screens.settings.PluginStoreDetailScreen
@@ -343,6 +344,7 @@ fun VelaAppShell(
                         onOpenSources = { detailStack.add("sources") },
                         onOpenEnginePlugins = { detailStack.add("engine_plugins") },
                         onOpenTrackers = { detailStack.add("trackers") },
+                        onOpenBackup = { detailStack.add("backup") },
                         onOpenAbout = { detailStack.add("about") },
                         viewModel = settingsViewModel,
                     )
@@ -446,6 +448,28 @@ fun VelaAppShell(
                                             onInstallFromUri = settingsViewModel::installEnginePluginFromUri,
                                             onRemove = settingsViewModel::removeEnginePlugin,
                                             onRestartApp = { settingsViewModel.restartApp(context) },
+                                            onBack = popTopDetail,
+                                        )
+                                    }
+
+                                    "backup" -> {
+                                        val webDavConfig by settingsViewModel.webDavConfigFlow.collectAsStateWithLifecycle(
+                                            initialValue = dev.koft.veladl.data.backup.WebDavConfig(),
+                                        )
+                                        val manager = settingsViewModel.backupManager
+                                        BackupDetailScreen(
+                                            webDavConfig = webDavConfig,
+                                            defaultFileName = manager::defaultBackupFileName,
+                                            isEncryptedBackup = manager::isEncryptedBackup,
+                                            onExportToUri = manager::exportToUri,
+                                            onReadFromUri = manager::readFromUri,
+                                            onRestoreFromJson = manager::restoreFromJson,
+                                            onSaveWebDavConfig = manager::saveWebDavConfig,
+                                            onTestWebDav = manager::testWebDav,
+                                            onListWebDavBackups = manager::listWebDavBackups,
+                                            onBackupToWebDav = manager::backupToWebDav,
+                                            onDownloadWebDavBackup = manager::downloadWebDavBackup,
+                                            onDeleteWebDavBackup = manager::deleteWebDavBackup,
                                             onBack = popTopDetail,
                                         )
                                     }

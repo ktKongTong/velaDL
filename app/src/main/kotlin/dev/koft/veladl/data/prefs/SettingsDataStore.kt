@@ -67,7 +67,36 @@ class SettingsDataStore(
         val lastUpdateEtag = stringPreferencesKey("last_update_etag")
         val cachedLatestReleaseJson = stringPreferencesKey("cached_latest_release_json")
         val ignoredUpdateTag = stringPreferencesKey("ignored_update_tag")
+        val webDavUrl = stringPreferencesKey("webdav_url")
+        val webDavUsername = stringPreferencesKey("webdav_username")
+        val webDavPassword = stringPreferencesKey("webdav_password")
+        val webDavRemotePath = stringPreferencesKey("webdav_remote_path")
+        val webDavRetainCount = intPreferencesKey("webdav_retain_count")
+        val webDavLastBackupAt = longPreferencesKey("webdav_last_backup_at")
     }
+
+    val webDavConfigFlow: Flow<dev.koft.veladl.data.backup.WebDavConfig> =
+        kotlinx.coroutines.flow.flow {
+            context.velaDataStore.data.collect { prefs ->
+                emit(
+                    dev.koft.veladl.data.backup.WebDavConfig(
+                        url = prefs[Keys.webDavUrl] ?: "",
+                        username = prefs[Keys.webDavUsername] ?: "",
+                        password = prefs[Keys.webDavPassword] ?: "",
+                        remotePath = prefs[Keys.webDavRemotePath]
+                            ?.takeIf { it.isNotBlank() }
+                            ?: dev.koft.veladl.data.backup.WebDavConfig.DEFAULT_REMOTE_PATH,
+                        retainCount = (prefs[Keys.webDavRetainCount]
+                            ?: dev.koft.veladl.data.backup.WebDavConfig.DEFAULT_RETAIN_COUNT)
+                            .coerceIn(
+                                dev.koft.veladl.data.backup.WebDavConfig.MIN_RETAIN_COUNT,
+                                dev.koft.veladl.data.backup.WebDavConfig.MAX_RETAIN_COUNT,
+                            ),
+                        lastBackupAtMs = prefs[Keys.webDavLastBackupAt] ?: 0L,
+                    ),
+                )
+            }
+        }
 
     val settingsFlow: Flow<AppSettings> = combine(
         context.velaDataStore.data,
@@ -313,6 +342,70 @@ class SettingsDataStore(
 
     suspend fun setIgnoredUpdateTag(tag: String) {
         context.velaDataStore.edit { it[Keys.ignoredUpdateTag] = tag.trim() }
+    }
+
+    suspend fun saveWebDavConfig(config: dev.koft.veladl.data.backup.WebDavConfig) {
+        context.velaDataStore.edit { prefs ->
+            prefs[Keys.webDavUrl] = config.url.trim().trimEnd('/')
+            prefs[Keys.webDavUsername] = config.username.trim()
+            prefs[Keys.webDavPassword] = config.password
+            prefs[Keys.webDavRemotePath] = config.remotePath.trim()
+                .ifBlank { dev.koft.veladl.data.backup.WebDavConfig.DEFAULT_REMOTE_PATH }
+            prefs[Keys.webDavRetainCount] = config.retainCount.coerceIn(
+                dev.koft.veladl.data.backup.WebDavConfig.MIN_RETAIN_COUNT,
+                dev.koft.veladl.data.backup.WebDavConfig.MAX_RETAIN_COUNT,
+            )
+        }
+    }
+
+    suspend fun setWebDavLastBackupAt(timestampMs: Long) {
+        context.velaDataStore.edit { it[Keys.webDavLastBackupAt] = timestampMs }
+    }
+
+    suspend fun restoreSettings(backup: dev.koft.veladl.data.backup.BackupSettings) {
+        context.velaDataStore.edit { prefs ->
+            runCatching { DownloadStorageMode.valueOf(backup.storageMode) }
+                .getOrNull()?.let { prefs[Keys.storageMode] = it.name }
+            prefs[Keys.dynamicColor] = backup.dynamicColorEnabled
+            prefs[Keys.preferredPlayer] = backup.preferredPlayerPackage
+            EngineId.normalizeRaw(backup.torrentEngineId)
+                .takeIf { it.isNotEmpty() }
+                ?.let { prefs[Keys.torrentEngine] = it }
+            prefs[Keys.sequentialStreaming] = backup.sequentialStreaming
+            prefs[Keys.webSeedEnabled] = backup.webSeedEnabled
+            prefs[Keys.cloudSeedBaseUrl] = backup.cloudSeedBaseUrl.trim()
+            prefs[Keys.maxConcurrentDownloads] = backup.maxConcurrentDownloads.coerceIn(
+                AppSettings.MIN_CONCURRENT_DOWNLOADS,
+                AppSettings.MAX_CONCURRENT_DOWNLOADS_LIMIT,
+            )
+            prefs[Keys.maxConnections] = backup.maxConnections.coerceIn(50, 2000)
+            prefs[Keys.downloadLimitKbps] = backup.downloadLimitKbps.coerceAtLeast(0)
+            prefs[Keys.uploadLimitKbps] = backup.uploadLimitKbps.coerceAtLeast(0)
+            prefs[Keys.cellularDownloadLimitMb] = backup.cellularDownloadLimitMb.coerceAtLeast(0)
+            prefs[Keys.preferTcpSpeed] = backup.preferTcpSpeed
+            prefs[Keys.enableUtp] = backup.enableUtp
+            prefs[Keys.forceEncryption] = backup.forceEncryption
+            runCatching { Ipv6Mode.valueOf(backup.ipv6Mode) }
+                .getOrNull()?.let { prefs[Keys.ipv6Mode] = it.name }
+            prefs[Keys.dhtEnabled] = backup.dhtEnabled
+            prefs[Keys.dhtBootstrapNodes] = backup.dhtBootstrapNodes.trim()
+            prefs[Keys.trackerSubscriptionsJson] = json.encodeToString(backup.trackerSubscriptions)
+            prefs[Keys.customTrackersJson] = json.encodeToString(backup.customTrackers)
+            prefs[Keys.searchProxyUrl] = backup.searchProxyUrl.trim()
+            prefs[Keys.metaTubeBaseUrl] = normalizeScraperBaseUrl(backup.metaTubeBaseUrl)
+            prefs[Keys.metaTubeToken] = backup.metaTubeToken.trim()
+            prefs[Keys.bangumiBaseUrl] = normalizeScraperBaseUrl(backup.bangumiBaseUrl)
+                .ifBlank { "https://api.bgm.tv" }
+            prefs[Keys.bangumiToken] = backup.bangumiToken.trim()
+            prefs[Keys.imdbCinemetaBaseUrl] = normalizeScraperBaseUrl(backup.imdbCinemetaBaseUrl)
+                .ifBlank { "https://v3-cinemeta.strem.io" }
+            prefs[Keys.tmdbBaseUrl] = normalizeScraperBaseUrl(backup.tmdbBaseUrl)
+                .ifBlank { "https://api.themoviedb.org/3" }
+            prefs[Keys.tmdbApiKey] = backup.tmdbApiKey.trim()
+            prefs[Keys.autoCheckUpdate] = backup.autoCheckUpdate
+            runCatching { dev.koft.veladl.domain.model.UpdateChannel.valueOf(backup.updateChannel) }
+                .getOrNull()?.let { prefs[Keys.updateChannel] = it.name }
+        }
     }
 
     suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {

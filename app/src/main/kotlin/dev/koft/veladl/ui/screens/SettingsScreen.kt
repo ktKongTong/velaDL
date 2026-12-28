@@ -82,6 +82,7 @@ fun SettingsScreen(
     onOpenSources: () -> Unit = {},
     onOpenEnginePlugins: () -> Unit = {},
     onOpenTrackers: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
@@ -330,6 +331,7 @@ fun SettingsScreen(
                 OtherSectionCard(
                     versionName = BuildConfig.VERSION_NAME,
                     hasUpdate = availableUpdate != null,
+                    onOpenBackup = onOpenBackup,
                     onOpenAbout = onOpenAbout,
                 )
             }

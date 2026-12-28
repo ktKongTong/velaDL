@@ -704,6 +704,61 @@ object ThemePresetStore {
         persist(context) { it[KEY_LIQUID_INTENSITY] = next.id }
     }
 
+    fun exportSnapshot(context: Context): dev.koft.veladl.data.backup.BackupTheme {
+        ensureLoaded(context)
+        return dev.koft.veladl.data.backup.BackupTheme(
+            presetId = _preset.value.id,
+            darkModeId = _darkMode.value.id,
+            liquidIntensityId = _liquidIntensity.value.id,
+            backgroundDim = _backgroundDim.value,
+            followDesktopBackground = _followDesktopBackground.value,
+            selectedPresetBackgroundId = _selectedPresetBackgroundId.value,
+            selectedThemePresetBackgroundId = _selectedThemePresetBackgroundId.value,
+            customThemeSeedArgb = _customThemeSeedColor.value?.toArgb(),
+        )
+    }
+
+    suspend fun restoreSnapshot(
+        context: Context,
+        snapshot: dev.koft.veladl.data.backup.BackupTheme,
+    ) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        selectDarkMode(appCtx, VelaDarkMode.fromId(snapshot.darkModeId))
+        snapshot.liquidIntensityId?.let {
+            selectLiquidIntensity(appCtx, LiquidGlassIntensity.fromId(it))
+        }
+        setBackgroundDim(appCtx, snapshot.backgroundDim)
+
+        if (snapshot.followDesktopBackground) {
+            setFollowDesktopBackground(appCtx, true)
+        } else {
+            val presetBg = VelaPresetBackground.fromId(snapshot.selectedPresetBackgroundId)
+            if (presetBg != null) {
+                applyPresetBackground(appCtx, presetBg)
+            }
+        }
+
+        val targetPreset = VelaThemePreset.fromId(snapshot.presetId)
+        val themePresetBg = VelaPresetBackground.fromId(snapshot.selectedThemePresetBackgroundId)
+        when {
+            targetPreset == VelaThemePreset.CUSTOM && themePresetBg != null -> {
+                selectPresetThemeColor(appCtx, themePresetBg)
+            }
+            targetPreset == VelaThemePreset.CUSTOM && snapshot.customThemeSeedArgb != null -> {
+                selectCustomSeedColor(appCtx, Color(snapshot.customThemeSeedArgb))
+            }
+            targetPreset == VelaThemePreset.BACKGROUND && _customBackgroundPath.value == null -> {
+                _preset.value = VelaThemePreset.DYNAMIC
+                persist(appCtx) { it[KEY_PRESET] = VelaThemePreset.DYNAMIC.id }
+            }
+            else -> {
+                _preset.value = targetPreset
+                persist(appCtx) { it[KEY_PRESET] = targetPreset.id }
+            }
+        }
+    }
+
     /** Synchronous cached mirror of DataStore's dynamicColorEnabled so frame 1 never flashes. */
     fun readDynamicColorEnabledSync(context: Context): Boolean {
         ensureLoaded(context)

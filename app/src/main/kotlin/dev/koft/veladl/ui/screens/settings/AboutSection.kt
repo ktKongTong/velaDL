@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NewReleases
@@ -86,9 +87,17 @@ import dev.koft.veladl.ui.components.prismSurfaceColor
 internal fun OtherSectionCard(
     versionName: String,
     hasUpdate: Boolean = false,
+    onOpenBackup: () -> Unit = {},
     onOpenAbout: () -> Unit,
 ) {
     SettingsTonalCard {
+        SettingsValueRow(
+            title = "备份与恢复",
+            icon = Icons.Rounded.CloudSync,
+            value = "本地 / WebDAV",
+            onClick = onOpenBackup,
+        )
+        SettingsDivider(insetStartDp = 52)
         SettingsValueRow(
             title = "关于",
             icon = Icons.Rounded.Info,
