@@ -222,7 +222,7 @@ class PluginSystemTest {
         ).firstOrNull { it.isDirectory }
             ?: error("builtin-plugins directory not found — run :app:buildBuiltinPlugins first")
         val bundled = root.listFiles { f -> f.isDirectory }?.map { it.name }?.sorted().orEmpty()
-        assertEquals(listOf("anime_garden", "eztv", "therarbg"), bundled)
+        assertEquals(listOf("anime_garden", "therarbg"), bundled)
     }
 
     @Test
@@ -230,7 +230,6 @@ class PluginSystemTest {
         val originRegex = Regex("^https://[^/?#]+$")
         listOf(
             "anime_garden",
-            "eztv",
             "therarbg",
         ).forEach { id ->
             val manifest = loadPlugin(id).manifest
@@ -260,7 +259,7 @@ class PluginSystemTest {
 
     @Test
     fun builtinPlugins_doNotUseHostObjectAndBundleOwnXmlParser() {
-        listOf("anime_garden", "eztv", "therarbg").forEach { id ->
+        listOf("anime_garden", "therarbg").forEach { id ->
             val plugin = loadPlugin(id)
             assertFalse("$id should not call host.*", plugin.scriptSource.contains("host."))
         }
