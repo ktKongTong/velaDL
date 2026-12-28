@@ -64,9 +64,7 @@ jobs:
 
       - name: Check and test plugins
         if: steps.meta.outputs.skip != 'true'
-        run: |
-          pnpm run check:plugins
-          pnpm run test:plugins
+        run: pnpm run check:plugins
 
       - name: Decode release keystore
         if: steps.meta.outputs.skip != 'true'

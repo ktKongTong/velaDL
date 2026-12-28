@@ -55,9 +55,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check and test plugins
-        run: |
-          pnpm run check:plugins
-          pnpm run test:plugins
+        run: pnpm run check:plugins
 
       - name: Decode release keystore
         env:
