@@ -140,8 +140,8 @@ data class WebDavConfig(
         }
 
     companion object {
-        const val DEFAULT_REMOTE_PATH = "/velaDL/backups"
-        const val DEFAULT_RETAIN_COUNT = 5
+        const val DEFAULT_REMOTE_PATH = "/velaDL"
+        const val DEFAULT_RETAIN_COUNT = 1
         const val MIN_RETAIN_COUNT = 1
         const val MAX_RETAIN_COUNT = 30
     }

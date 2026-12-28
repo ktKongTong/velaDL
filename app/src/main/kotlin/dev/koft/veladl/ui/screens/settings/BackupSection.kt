@@ -52,6 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +69,8 @@ import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppDetailScaffold
 import dev.koft.veladl.ui.components.AppSheetAction
 import dev.koft.veladl.ui.components.LocalAppToastController
+import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
+import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.components.PrismSection
 import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.components.PrismSurfaceLevel
@@ -103,6 +108,7 @@ internal fun BackupDetailScreen(
 ) {
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
+    val liquidMenu = LocalLiquidMenuController.current
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     var showWebDavSheet by remember { mutableStateOf(false) }
@@ -240,7 +246,6 @@ internal fun BackupDetailScreen(
                     actionRow(
                         key = "local_export",
                         title = "导出配置到文件",
-                        subtitle = "保存为 JSON（可选口令加密）",
                         leading = {
                             BackupLeadingIcon(Icons.Rounded.Upload)
                         },
@@ -251,7 +256,6 @@ internal fun BackupDetailScreen(
                     actionRow(
                         key = "local_import",
                         title = "从文件恢复配置",
-                        subtitle = "支持明文与加密的 velaDL 备份",
                         leading = {
                             BackupLeadingIcon(Icons.Rounded.Download)
                         },
@@ -263,31 +267,20 @@ internal fun BackupDetailScreen(
             }
 
             item {
-                val webDavSubtitle = if (webDavConfig.isConfigured) {
-                    val host = webDavConfig.url
-                        .removePrefix("https://")
-                        .removePrefix("http://")
-                        .substringBefore('/')
-                    "$host · ${webDavConfig.remotePath}"
-                } else {
-                    "未配置（支持坚果云、Nextcloud、AList、NAS）"
-                }
                 val lastBackupLabel = if (webDavConfig.lastBackupAtMs > 0L) {
                     "上次备份：${formatBackupTime(webDavConfig.lastBackupAtMs)}"
                 } else {
-                    "最多保留最近 ${webDavConfig.retainCount} 份快照"
+                    null
                 }
-                val primaryColor = MaterialTheme.colorScheme.primary
                 val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
                 PrismSection(
-                    title = "WebDAV 云端备份",
+                    title = "WebDAV",
                 ) {
                     actionRow(
                         key = "webdav_config",
                         title = "WebDAV 服务器",
-                        subtitle = webDavSubtitle,
-                        value = if (webDavConfig.isConfigured) "已配置" else "去配置",
-                        valueColor = if (webDavConfig.isConfigured) primaryColor else onSurfaceVariant,
+                        value = if (webDavConfig.isConfigured) null else "去配置",
+                        valueColor = onSurfaceVariant,
                         leading = {
                             BackupLeadingIcon(
                                 icon = if (webDavConfig.isConfigured) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
@@ -299,7 +292,7 @@ internal fun BackupDetailScreen(
                     )
                     actionRow(
                         key = "webdav_backup_now",
-                        title = "立即备份到 WebDAV",
+                        title = "立即备份",
                         subtitle = lastBackupLabel,
                         leading = {
                             BackupLeadingIcon(Icons.Rounded.CloudUpload)
@@ -310,9 +303,9 @@ internal fun BackupDetailScreen(
                     )
                     actionRow(
                         key = "webdav_refresh",
-                        title = "刷新云端快照",
+                        title = "刷新",
                         subtitle = when {
-                            !webDavConfig.isConfigured -> "请先配置 WebDAV 服务器"
+                            !webDavConfig.isConfigured -> null
                             isLoadingRemote -> "正在读取目录..."
                             remoteError != null -> remoteError
                             else -> "共 ${remoteBackups.size} 份快照"
@@ -349,7 +342,8 @@ internal fun BackupDetailScreen(
                                     if (isNotEmpty()) append(" · ")
                                     append(formatBytes(file.sizeBytes))
                                 }
-                            }.ifBlank { "点击恢复" }
+                            }.takeIf { it.isNotEmpty() }
+                            var rowBounds = Rect.Zero
                             actionRow(
                                 key = file.remoteUrl,
                                 title = file.name,
@@ -357,39 +351,50 @@ internal fun BackupDetailScreen(
                                 leading = {
                                     BackupLeadingIcon(Icons.Rounded.Restore)
                                 },
+                                modifier = Modifier.onGloballyPositioned { rowBounds = it.boundsInRoot() },
                                 showChevron = false,
                                 enabled = !isBusy,
                                 trailing = {
-                                    IconButton(
-                                        onClick = { pendingDeleteFile = file },
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                isBusy = true
+                                                val downloaded = onDownloadWebDavBackup(webDavConfig, file)
+                                                isBusy = false
+                                                downloaded.onSuccess { raw ->
+                                                    val encrypted = runCatching { isEncryptedBackup(raw) }.getOrDefault(false)
+                                                    if (encrypted) {
+                                                        passphraseDialog = PassphraseDialogState.RestoreJson(
+                                                            rawJson = raw,
+                                                            sourceLabel = file.name,
+                                                        )
+                                                    } else {
+                                                        attemptRestore(raw, file.name, null)
+                                                    }
+                                                }.onFailure { err ->
+                                                    toast?.show("下载失败：${err.message ?: "未知错误"}")
+                                                }
+                                            }
+                                        },
                                         enabled = !isBusy,
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "删除快照",
-                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                                        Text("恢复")
                                     }
                                 },
-                                onClick = {
-                                    scope.launch {
-                                        isBusy = true
-                                        val downloaded = onDownloadWebDavBackup(webDavConfig, file)
-                                        isBusy = false
-                                        downloaded.onSuccess { raw ->
-                                            val encrypted = runCatching { isEncryptedBackup(raw) }.getOrDefault(false)
-                                            if (encrypted) {
-                                                passphraseDialog = PassphraseDialogState.RestoreJson(
-                                                    rawJson = raw,
-                                                    sourceLabel = file.name,
-                                                )
-                                            } else {
-                                                attemptRestore(raw, file.name, null)
-                                            }
-                                        }.onFailure { err ->
-                                            toast?.show("下载失败：${err.message ?: "未知错误"}")
-                                        }
+                                onLongClick = {
+                                    if (rowBounds != Rect.Zero) {
+                                        liquidMenu?.show(
+                                            anchorBoundsInRoot = rowBounds,
+                                            alignEnd = true,
+                                            items = listOf(
+                                                LiquidMenuItem(
+                                                    label = "删除快照",
+                                                    icon = Icons.Rounded.DeleteOutline,
+                                                    isDestructive = true,
+                                                    onClick = { pendingDeleteFile = file },
+                                                ),
+                                            ),
+                                        )
                                     }
                                 },
                             )
@@ -633,7 +638,7 @@ private fun WebDavConfigSheet(
                 onValueChange = { username = it },
             )
             textFieldRow(
-                title = "密码 / 应用密码",
+                title = "密码",
                 value = password,
                 placeholder = "可选",
                 isSecret = true,
@@ -648,7 +653,7 @@ private fun WebDavConfigSheet(
             textFieldRow(
                 title = "保留份数",
                 value = retainText,
-                placeholder = "5",
+                placeholder = WebDavConfig.DEFAULT_RETAIN_COUNT.toString(),
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
                 onValueChange = { raw -> retainText = raw.filter { it.isDigit() }.take(2) },
             )
