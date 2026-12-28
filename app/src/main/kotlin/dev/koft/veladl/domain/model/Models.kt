@@ -96,7 +96,7 @@ data class AppSettings(
         const val MAX_CONCURRENT_DOWNLOADS_LIMIT = 20
         const val DEFAULT_MAX_CONNECTIONS = 300
         const val DEFAULT_UPLOAD_LIMIT_KBPS = 1024
-        const val DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB = 0
+        const val DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB = 10
         const val DEFAULT_IPV6_DHT_BOOTSTRAP_NODE = "router.silotis.us:6881"
         const val DEFAULT_DHT_BOOTSTRAP_NODES =
             "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,router.silotis.us:6881"

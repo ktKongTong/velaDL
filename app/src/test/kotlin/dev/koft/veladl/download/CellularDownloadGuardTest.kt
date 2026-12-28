@@ -389,6 +389,12 @@ class CellularDownloadGuardTest {
     }
 
     @Test
+    fun defaultCellularDownloadLimit_is10Mb() {
+        assertEquals(10, AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB)
+        assertEquals(10, AppSettings().cellularDownloadLimitMb)
+    }
+
+    @Test
     fun switchToCellular_checksRemainingBytesNotTotalBytes() = runTest {
         val h = createHarness(initialNetwork = wifi, initialLimitMb = 100)
         try {
