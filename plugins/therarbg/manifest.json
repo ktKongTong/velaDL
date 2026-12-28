@@ -1,0 +1,86 @@
+{
+  "id": "therarbg",
+  "name": "The RarBg",
+  "version": "1.2.0",
+  "description": "The RarBg 全品类 Torznab 搜索源（覆盖 4K 电影、剧集、动漫、游戏、软件、音乐、电子书与成人，支持服务端分类筛选）",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "节点地址",
+      "type": "url",
+      "required": true,
+      "default": "https://therarbg.com",
+      "placeholder": "https://therarbg.com",
+      "presets": [
+        { "label": "therarbg.com", "value": "https://therarbg.com" }
+      ]
+    },
+    {
+      "key": "includeAdult",
+      "label": "包含成人内容 (XXX)",
+      "type": "boolean",
+      "required": false,
+      "default": "true"
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": true,
+    "remoteFilter": true,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": ["therarbg.com"],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "published_desc", "label": "最新", "metric": "published_desc" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "filters": [
+    {
+      "id": "category",
+      "label": "分类",
+      "type": "segmented_single",
+      "scope": "remote",
+      "field": "category",
+      "options": [
+        { "value": "movie", "label": "电影" },
+        { "value": "tv", "label": "剧集" },
+        { "value": "anime", "label": "动漫" },
+        { "value": "software", "label": "软件/游戏" },
+        { "value": "audio", "label": "音乐" },
+        { "value": "book", "label": "电子书" },
+        { "value": "adult", "label": "成人" }
+      ]
+    },
+    {
+      "id": "quality",
+      "label": "画质",
+      "type": "segmented_single",
+      "scope": "local",
+      "field": "resolution",
+      "options": [
+        { "value": "720p", "label": "720p", "matchValues": ["720p"] },
+        { "value": "1080p", "label": "1080p", "matchValues": ["1080p"] },
+        { "value": "2160p", "label": "2160p", "matchValues": ["2160p", "4k", "uhd"] },
+        { "value": "4K", "label": "4K", "matchValues": ["2160p", "4k", "uhd"] }
+      ]
+    },
+    {
+      "id": "batchOnly",
+      "label": "仅合集",
+      "type": "switch",
+      "scope": "local",
+      "field": "isBatch"
+    }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "video",
+    "preferInline": false
+  }
+}

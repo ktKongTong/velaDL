@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "vela": {
+    "builtin": false
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",

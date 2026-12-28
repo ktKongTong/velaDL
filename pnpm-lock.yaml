@@ -458,6 +458,37 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12))
 
+  plugins/therarbg:
+    dependencies:
+      '@vela/plugin-shared':
+        specifier: workspace:*
+        version: link:../_shared
+      bytes:
+        specifier: 3.1.2
+        version: 3.1.2
+      dayjs:
+        specifier: 1.11.23
+        version: 1.11.23
+      magnet-uri:
+        specifier: 7.0.10
+        version: 7.0.10
+      txml:
+        specifier: 6.0.4
+        version: 6.0.4
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      tsdown:
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12))
+
   plugins/tokyo_toshokan:
     dependencies:
       '@vela/plugin-shared':
