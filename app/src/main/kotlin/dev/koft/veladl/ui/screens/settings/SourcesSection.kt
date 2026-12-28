@@ -168,6 +168,7 @@ internal fun SourcesDetailScreen(
                         }
                         var rowBounds = Rect.Zero
                         actionRow(
+                            key = source.id,
                             title = source.name,
                             subtitle = subtitleText,
                             value = if (needsConfig) "待配置" else null,
@@ -571,6 +572,7 @@ private fun MultiInstanceConfigSheet(
                             .removePrefix("http://")
                             .removeSuffix("/")
                         actionRow(
+                            key = inst.id,
                             title = inst.name,
                             subtitle = hostSubtitle,
                             showChevron = true,

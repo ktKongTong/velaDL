@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -90,7 +91,10 @@ fun PrismListHeader(
 }
 
 internal sealed class PrismRowEntry {
+    abstract val key: Any?
+
     class Standard(
+        override val key: Any? = null,
         val rowModifier: Modifier = Modifier,
         val icon: String? = null,
         val leading: (@Composable () -> Unit)? = null,
@@ -108,6 +112,7 @@ internal sealed class PrismRowEntry {
     ) : PrismRowEntry()
 
     class InlineTextField(
+        override val key: Any? = null,
         val title: String,
         val value: String,
         val placeholder: String,
@@ -136,12 +141,14 @@ class PrismGroupScope {
         showChevron: Boolean = true,
         enabled: Boolean = true,
         modifier: Modifier = Modifier,
+        key: Any? = null,
         onLongClick: (() -> Unit)? = null,
         onLongClickAt: ((androidx.compose.ui.geometry.Offset) -> Unit)? = null,
         onClick: (() -> Unit)? = null,
     ) {
         entries.add(
             PrismRowEntry.Standard(
+                key = key,
                 rowModifier = modifier,
                 icon = icon,
                 leading = leading,
@@ -166,9 +173,11 @@ class PrismGroupScope {
         icon: String? = null,
         subtitle: String? = null,
         enabled: Boolean = true,
+        key: Any? = null,
     ) {
         entries.add(
             PrismRowEntry.Standard(
+                key = key,
                 icon = icon,
                 title = title,
                 subtitle = subtitle,
@@ -236,8 +245,6 @@ fun PrismGroup(
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val separatorColor = onSurface.copy(alpha = 0.14f)
-    val pressedStates = remember(count) { List(count) { MutableInteractionSource() } }
-    val pressedFlags = pressedStates.map { it.collectIsPressedAsState().value }
     val pageMargin = PrismSpacing.pageMargin
 
     Column(
@@ -245,6 +252,9 @@ fun PrismGroup(
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         scope.entries.forEachIndexed { index, entry ->
+            key(entry.key ?: index) {
+            val interactionSource = remember { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
             val shapeSpec = prismGroupItemShape(index, count)
             val shape = shapeSpec.shape()
             val isStandard = entry is PrismRowEntry.Standard
@@ -286,7 +296,7 @@ fun PrismGroup(
                     if (entry is PrismRowEntry.Standard && (entry.onClick != null || entry.onLongClick != null || entry.onLongClickAt != null)) {
                         Modifier.combinedClickable(
                             enabled = entry.enabled,
-                            interactionSource = pressedStates[index],
+                            interactionSource = interactionSource,
                             indication = null,
                             onClick = { entry.onClick?.invoke() },
                             onLongClick = { entry.onLongClick?.invoke(); entry.onLongClickAt?.invoke(lastDownInRow.value) },
@@ -296,7 +306,6 @@ fun PrismGroup(
                     },
                 )
 
-            val isPressed = pressedFlags.getOrElse(index) { false }
             val rowBackground = if (isPressed) {
                 lerp(levelColor, onSurface, 0.06f)
             } else {
@@ -408,6 +417,7 @@ fun PrismGroup(
                         )
                     }
                 }
+            }
             }
         }
     }
