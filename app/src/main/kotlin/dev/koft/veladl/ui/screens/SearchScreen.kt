@@ -422,7 +422,7 @@ fun SearchScreen(
             onCopyText = { text, toast -> copyWithFeedback(text, toast) },
             onOpenMagnet = onOpenMagnet,
             onDownloadResource = { res ->
-                viewModel.startPluginResourceDownload(res, item.sourceName, onNavigateToTasks)
+                viewModel.startPluginResourceDownload(res, item.sourceName, onNavigateToTasks, sourceItem = item)
             },
             onStartDownload = { viewModel.startResultDownload(item, onNavigateToTasks) },
             onNavigateToTasks = onNavigateToTasks,

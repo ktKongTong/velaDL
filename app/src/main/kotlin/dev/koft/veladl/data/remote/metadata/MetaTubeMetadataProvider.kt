@@ -178,7 +178,8 @@ class MetaTubeApiClient(
 
             val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
             val encodedId = id.encodeURLParameter(spaceToPlus = false)
-            val primarySource = pickHttpUrl(obj, "thumb_url", "cover_url", "big_thumb_url", "big_cover_url")
+            val primaryThumb = pickHttpUrl(obj, "thumb_url", "big_thumb_url")
+            val primarySource = primaryThumb ?: pickHttpUrl(obj, "cover_url", "big_cover_url")
             val backdropSource = pickHttpUrl(obj, "big_cover_url", "cover_url", "big_thumb_url", "thumb_url")
             val coverUrl = buildImageUrl(
                 origin = origin,
@@ -186,7 +187,7 @@ class MetaTubeApiClient(
                 encodedProvider = encodedProvider,
                 encodedId = encodedId,
                 rawSourceUrl = primarySource,
-                disableAutoCrop = true,
+                disableAutoCrop = primaryThumb != null,
                 quality = 85,
             )
             val backdropUrl = buildImageUrl(
@@ -305,7 +306,8 @@ class MetaTubeApiClient(
 
                 val encodedProvider = provider.encodeURLParameter(spaceToPlus = false)
                 val encodedId = id.encodeURLParameter(spaceToPlus = false)
-                val primarySource = pickHttpUrl(obj, "thumb_url", "cover_url", "big_thumb_url", "big_cover_url")
+                val primaryThumb = pickHttpUrl(obj, "thumb_url", "big_thumb_url")
+                val primarySource = primaryThumb ?: pickHttpUrl(obj, "cover_url", "big_cover_url")
                 val backdropSource = pickHttpUrl(obj, "big_cover_url", "cover_url", "big_thumb_url", "thumb_url")
                 val proxyCoverUrl = buildImageUrl(
                     origin = origin,
@@ -313,7 +315,7 @@ class MetaTubeApiClient(
                     encodedProvider = encodedProvider,
                     encodedId = encodedId,
                     rawSourceUrl = primarySource,
-                    disableAutoCrop = true,
+                    disableAutoCrop = primaryThumb != null,
                     quality = 85,
                 )
                 val proxyBackdropUrl = buildImageUrl(

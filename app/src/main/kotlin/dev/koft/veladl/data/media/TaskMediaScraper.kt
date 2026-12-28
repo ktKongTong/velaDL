@@ -210,7 +210,8 @@ class TaskMediaScraper(
                             addAll(extractedTags)
                         }.distinct()
                         val enrichedMedia = resolvedFound.copy(
-                            coverUrl = resolvedFound.coverUrl ?: existing?.takeIf { it.isSparsePluginSeed }?.coverUrl,
+                            coverUrl = existing?.takeIf { it.isSparsePluginSeed && !it.coverUrl.isNullOrBlank() }?.coverUrl
+                                ?: resolvedFound.coverUrl,
                             tags = mergedTags,
                         )
                         stateMutex.withLock {

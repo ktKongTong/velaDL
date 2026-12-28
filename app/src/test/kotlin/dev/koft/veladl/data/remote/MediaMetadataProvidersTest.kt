@@ -395,7 +395,7 @@ class MediaMetadataProvidersTest {
         assertEquals(MediaSource.METATUBE, match?.source)
         assertEquals(9.0, match?.rating ?: 0.0, 0.001)
         assertEquals(2021, match?.year)
-        assertEquals("https://mt.example.com/v1/images/primary/JAV321/ssis00001?ratio=-1&pos=-1&auto=false&quality=85", match?.coverUrl)
+        assertEquals("https://mt.example.com/v1/images/primary/JAV321/ssis00001?quality=85", match?.coverUrl)
         assertEquals("演员：葵つかさ", match?.summary)
     }
 
@@ -444,7 +444,7 @@ class MediaMetadataProvidersTest {
         assertNotNull(parsed)
         assertEquals("SNOS-535", parsed?.code)
         assertEquals("SNOS-535 Sample Full Movie", parsed?.title)
-        assertEquals("https://mt.example.com/v1/images/primary/JavBus/SNOS-535?ratio=-1&pos=-1&auto=false&quality=85", parsed?.coverUrl)
+        assertEquals("https://mt.example.com/v1/images/primary/JavBus/SNOS-535?quality=85", parsed?.coverUrl)
         assertEquals("https://mt.example.com/v1/images/backdrop/JavBus/SNOS-535?quality=85", parsed?.backdropUrl)
         assertEquals("2024-03-19", parsed?.releaseDate)
         assertEquals(2024, parsed?.year)

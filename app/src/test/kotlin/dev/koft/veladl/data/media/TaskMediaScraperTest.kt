@@ -228,6 +228,7 @@ class TaskMediaScraperTest {
         val richResolved = MediaInfo(
             mediaId = "metatube:JavBus:SNOS-535",
             title = "SNOS-535 Upgraded",
+            coverUrl = "https://mt.example.com/v1/images/primary/JavBus/SNOS-535",
             code = "SNOS-535",
             actors = listOf("演员A"),
             studio = "S1",

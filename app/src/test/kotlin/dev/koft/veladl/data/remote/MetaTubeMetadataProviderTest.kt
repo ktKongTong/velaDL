@@ -92,10 +92,11 @@ class MetaTubeMetadataProviderTest {
         )!!
 
         assertEquals(
-            "https://mt.example.com/v1/images/primary/FANZA/abc00123?url=https%3A%2F%2Fcdn.example.com%2Fbig.jpg&ratio=-1&pos=-1&auto=false&quality=85",
+            "https://mt.example.com/v1/images/primary/FANZA/abc00123?url=https%3A%2F%2Fcdn.example.com%2Fbig.jpg&quality=85",
             detail.coverUrl,
         )
         assertFalse(fallback.coverUrl!!.contains("url="))
-        assertTrue(fallback.coverUrl!!.contains("auto=false&quality=85"))
+        assertFalse(fallback.coverUrl!!.contains("auto=false"))
+        assertTrue(fallback.coverUrl!!.contains("quality=85"))
     }
 }

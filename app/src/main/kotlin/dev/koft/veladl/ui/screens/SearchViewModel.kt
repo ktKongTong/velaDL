@@ -378,11 +378,13 @@ class SearchViewModel(
         resource: PluginResourceItem,
         sourceName: String,
         onViewTasks: (() -> Unit)? = null,
+        sourceItem: MagnetResult? = null,
     ) {
         val action = resource.downloadAction
         val detail = pluginDetailFlow.value.detail
+        val cardCover = sourceItem?.pluginItem?.card?.coverUrl?.takeIf { it.isNotBlank() }
         val detailMedia = detail?.takeIf {
-            !it.backdropUrl.isNullOrBlank() || it.title.isNotBlank()
+            !it.backdropUrl.isNullOrBlank() || !cardCover.isNullOrBlank() || it.title.isNotBlank()
         }?.let { d ->
             val code = d.eyebrow?.trim()?.takeIf { it.isNotBlank() }
             val rawTitle = d.title.ifBlank { resource.title }.trim()
@@ -412,11 +414,13 @@ class SearchViewModel(
             val studio = secondaryParts.getOrNull(0)
             val series = secondaryParts.getOrNull(1)
             val genres = d.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            val cover = d.backdropUrl?.takeIf { it.isNotBlank() }
+            val detailBackdrop = d.backdropUrl?.takeIf { it.isNotBlank() }
+            val cover = cardCover ?: detailBackdrop
+            val backdrop = detailBackdrop ?: cardCover
             val previewImages = d.gallery
                 .mapNotNull { g ->
                     g.fullUrl.ifBlank { g.thumbUrl }.trim()
-                        .takeIf { it.isNotBlank() && it != cover }
+                        .takeIf { it.isNotBlank() && it != backdrop }
                 }
                 .distinct()
                 .take(12)
@@ -425,7 +429,7 @@ class SearchViewModel(
                 title = displayTitle,
                 originalTitle = d.originalTitle,
                 coverUrl = cover,
-                backdropUrl = cover,
+                backdropUrl = backdrop,
                 code = code,
                 releaseDate = releaseDate,
                 year = year,
