@@ -1,0 +1,63 @@
+---
+title: Roadmap
+description: velaDL 版本规划与 v0.2.0 多种链接 Resolver 路线图
+---
+
+这里记录 velaDL 接下来的重点规划。当前核心聚焦在 **v0.2.0：多种链接 Resolver** 与 **刮削策略重构**。
+
+## 已有基础（当前架构）
+
+仓库内已经完成下载链接解析管线的抽象解耦（位于 `domain/resolver/` 与 `resolver/`），为扩展多种 Resolver 预留了契约：
+
+- **内置解析器**：
+  - `MagnetLinkResolver`（`builtin:magnet`，优先级 `100`）：校验并解析 `magnet:` 链接
+  - `LocalTorrentLinkResolver`（`builtin:local_torrent`，优先级 `100`）：校验并读取本地 `.torrent` 文件载荷
+  - `RemoteTorrentLinkResolver`（`builtin:remote_torrent`，优先级 `50`）：下载并校验远程 `.torrent` 链接（透传请求头、限制体积）
+  - `DirectHttpLinkResolver`（`builtin:direct_http`，优先级 `-100`）：兜底解析 `http://` / `https://` 直链
+- **统一管线**：`DownloadLinkResolverPipeline` + `LinkResolverRegistry`，支持按优先级匹配以及 `Torrent(url, headers)` 的一次后续抓包跳转。
+- **预留能力**：
+  - `ResolvedDownload.Candidates`：多候选资源返回模型（如网盘分享目录、多画质选择页）
+  - `UrlPatternMatcher`：面向 manifest 声明式 `resolverPatterns` 的通配匹配工具
+
+---
+
+## v0.2.0 规划：多种链接 Resolver
+
+目标是把「粘贴链接 / 外部 Intent / 搜索结果点击」统一升级为可扩展、多协议的链接解析层，让用户直接丢进各种来源的链接都能准确解包并入队下载。
+
+### 1. 内置链接 Resolver 扩展
+
+- **重定向与短链解包**：解析常见短链与 `301/302` 跳转，提取真实下载地址、文件名与所需请求头。
+- **网页内资源提取**：从普通详情页/分享页 HTML 中自动识别并提取磁力链接、`.torrent` 下载地址或直链。
+- **多协议与特殊链接适配**：逐步补齐常见非标准分享链接的规范化解析，输出标准的 `Magnet`、`Torrent` 或 `DirectHttp`。
+- **多候选资源支持**：完善 `ResolvedDownload.Candidates` 的下游处理，支持从单个链接解析出多个画质/文件/分集候选后交由用户选择入队。
+
+### 2. 插件化 Resolver（QuickJS）
+
+- **声明式匹配规则**：支持在插件 `manifest.json` 中声明 `resolverPatterns`，先由 `UrlPatternMatcher` 预过滤命中后再按需启动 QuickJS 沙箱，避免无效开销。
+- **注册到统一管线**：通过适配器将 JS Resolver 注册进 `LinkResolverRegistry`，与内置 Resolver 共享优先级排序与错误处理逻辑。
+- **与搜索源协同**：搜索源插件除了返回列表/详情，也可直接复用或贡献针对特定域名的链接解析能力。
+
+### 3. 解析体验与安全治理
+
+- **交互层候选选择器**：当解析返回 `Candidates` 时，弹出统一的候选列表供用户单选或批量加入下载队列。
+- **统一安全边界**：对齐 QuickJS 运行时限制，统一收口超时、重定向跳数上限、响应体大小限制、SSRF 拦截与请求头透传规则。
+- **失败诊断与兜底**：清晰区分「不支持的协议」「域名被拦截」「解析超时」「远端失效」等错误原因，并在需要时支持回退或手动复制/打开。
+
+### 4. 验收方向
+
+- 所有内置与扩展 Resolver 均通过 `DownloadLinkResolverPipeline` 统一接入，不与 UI 或具体下载引擎耦合。
+- 为每类新增 Resolver 补充单元测试（匹配优先级、异常边界、安全拦截与多候选输出）。
+- 更新 [搜索源插件开发](/docs/search-plugin) 文档，补充 `resolverPatterns` 与 Resolver 入口契约说明。
+
+---
+
+## v0.2.0 规划：重构刮削策略
+
+当前刮削链路（`SearchMediaEnricher`、`TaskMediaScraper`、`DefaultMediaMetadataResolver` 与各 `MetadataProvider`）已能正常工作，但策略本身仍以字符串字面量（`"mikan"` / `"anime"` / `"video"` / `"video_relaxed"` / `"adult"`）分散在多处。v0.2.0 计划对刮削策略做一次彻底梳理与重构：
+
+- **统一强类型策略模型**：收口分散在 `SearchRepositoryImpl`、`SearchMediaEnricher`、`TaskMediaScraper` 与各 Provider 中的魔法字符串，避免漏配（如默认接口中遗漏 `video_relaxed`）或隐式回退（如缺省默认成 `"anime"`）。
+- **解耦启发式分类与 Provider 调度**：将 `TaskMediaScraper.strategiesFor()` 中的正则/番号/假名/hash 猜测逻辑独立为可测试、可插拔的策略判定器，不再与任务抓取状态机耦合。
+- **可配置 Provider 优先级与回退链**：把当前硬编码在 `AppModule` 中的顺序（如 `video` 下 `TMDB → IMDb`）改为可声明/可配置，支持按媒体类型或用户偏好调整 Provider 顺序与开关。
+- **统一缓存、去重与冷却层**：整合 `SearchMediaEnricher`（LRU + singleflight）与 `TaskMediaScraper`（签名去重 + 瞬时失败冷却）中的重复调度逻辑，降低维护成本。
+- **同步插件契约与文档**：更新 `manifest.mediaEnrich` 与 `enrichStrategy` 规范，明确内联元数据（`preferInline` / `mediaSeed`）与远程刮削的边界。

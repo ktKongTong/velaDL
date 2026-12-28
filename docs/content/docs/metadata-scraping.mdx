@@ -1,0 +1,66 @@
+---
+title: 元数据刮削
+description: 自动为搜索结果和下载任务补充海报、评分、简介与剧集信息
+---
+
+velaDL 支持在搜索和下载时自动获取影片或番剧的元数据，包括海报、评分、简介、上映年份与集数信息。所有刮削设置在**设置 → 刮削**中修改后会立即生效，无需重启应用。
+
+## 支持的刮削源
+
+| 刮削源 | 适用内容 | 是否需要配置 | 官方文档 |
+| --- | --- | --- | --- |
+| **TMDB** | 电影、剧集（推荐） | 需要 API Key 或 Token | [TMDB API 文档](https://developer.themoviedb.org/docs/getting-started) |
+| **IMDb** | 电影、剧集（兜底） | 免配置 | [Stremio Cinemeta](https://github.com/Stremio/stremio-addon-sdk) |
+| **Bangumi** | 动漫、番剧 | 免配置（可选 Token） | [Bangumi](https://bgm.tv/) |
+| **蜜柑计划** | 番剧 | 免配置 | [mikanani.me](https://mikanani.me) |
+| **MetaTube** | 自部署影片库 | 需要自行部署服务 | [MetaTube 文档](https://metatube-community.github.io/) |
+
+## 自动匹配顺序
+
+- **电影 / 剧集**：如果填写了 **TMDB** 凭据，会优先使用 TMDB 获取中文信息；未配置或未匹配到时，自动回退到免配置的 **IMDb**。
+- **动漫 / 番剧**：优先匹配 **蜜柑计划** 或 **Bangumi**。
+- **已有自带信息的来源**：部分搜索源（如 YTS）本身已包含海报、评分和简介，会直接展示而不再重复查询。
+- **下载任务**：添加磁力链接、`.torrent` 种子文件、直链视频或常见压缩包视频时，也会自动尝试识别标题并匹配元数据。
+
+## 各刮削源配置指南
+
+### TMDB（推荐）
+
+默认使用 `https://api.themoviedb.org/3`，填写凭据后即可获取中文电影与剧集元数据：
+
+- 支持 **API Key（v3）**，也支持 **Read Access Token（v4）**，直接填入即可。
+- 如无法直连官方接口，可将服务地址替换为自己的反向代理地址。
+
+### IMDb（免配置）
+
+默认开箱即用，无需申请 Key。如果遇到网络访问不稳定，可以在设置中更换 Cinemeta 服务地址。
+
+### Bangumi
+
+默认使用 `https://api.bgm.tv`，无需登录即可使用。
+
+- 应用内已提供多个备用节点，可在设置中直接切换或搭配代理使用。
+- 如有更高频率需求，可填入个人 Access Token，并可在设置页点击测试连接确认是否生效。
+
+### 蜜柑计划
+
+无需额外配置，适合搭配蜜柑计划搜索源或常见番剧资源使用，会自动按资源信息匹配剧集封面与标题。
+
+### MetaTube
+
+MetaTube 不提供公共节点，需要自行部署服务后使用。个人日常使用推荐部署在 **Railway** 上，免费账户每月的 **5U（$5）额度**基本可以撑住：
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/image?image=ghcr.io/metatube-community/metatube-server:latest)
+
+1. 部署 `metatube-server` 后生成公网域名（如需鉴权，可设置环境变量 `TOKEN`）。
+2. 在 velaDL 设置中填入你的 **MetaTube 服务地址**（参考 [MetaTube 官方文档](https://metatube-community.github.io/)）。
+3. 如服务端开启了鉴权，同步填入对应的 **Token**，并点击测试连接确认可用。
+
+## 常见问题
+
+- **刮削没有显示海报或评分？**  
+  先确认资源标题中是否包含清晰的片名、年份或集数信息；如果使用 TMDB、Bangumi 或 MetaTube，可在设置页先做一次连接测试。
+- **修改设置后需要重启吗？**  
+  不需要，新的刮削请求会自动使用最新配置。
+- **如何排查网络连通性？**  
+  大部分海外元数据服务在直连环境下可能超时，建议搭配代理或切换至可用的镜像/反代地址。

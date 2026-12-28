@@ -1,0 +1,195 @@
+---
+title: 搜索源插件开发
+description: 编写、调试与打包 velaDL 的 QuickJS 搜索源插件
+---
+
+> [!WARNING]
+> **暂不适合开发自定义插件**：当前搜索源插件化仅完成了初步适配，插件 API 尚未稳定，后续可能会有破坏性调整。以下内容仅作为仓库现有实现的参考。
+
+velaDL 的搜索源插件采用 **JSON + ESM JavaScript** 的声明式格式，运行在受限的 **QuickJS 沙箱**中。插件源码使用 TypeScript 编写，并通过 `tsdown` 打包为单文件 `main.js`。
+
+## 插件目录与安装包格式
+
+仓库内的插件位于 `plugins/<plugin_id>/`，最小结构如下：
+
+```text
+plugins/my_source/
+├── manifest.json     # 插件元数据、配置表单、筛选/排序与域名白名单
+├── icon.png          # 图标（支持 png / webp / jpg / jpeg，≤ 512 KB）
+├── package.json
+├── tsdown.config.ts
+├── tsconfig.json
+├── src/
+│   └── main.ts       # 导出 search()，可选导出 loadDetail()
+└── test/
+```
+
+打包后的 `.zip` 安装包约束（来自 `PluginPackageInstaller`）：
+
+- 仅支持 `.zip` 格式，整包大小 **≤ 4 MB**。
+- 包根目录（或至多一层子目录）内必须包含 `manifest.json` 和 `main.js`。
+- 图标文件大小 **≤ 512 KB**，支持 `.png`、`.webp`、`.jpg`、`.jpeg`。
+- `manifest.id` 仅允许字母、数字、下划线与连字符，最长 64 位。
+- `main.js` 必须导出 `search` 函数。
+
+## manifest.json 字段
+
+核心字段镜像自 `PluginManifest`（`app/src/main/kotlin/dev/koft/veladl/domain/plugin/PluginModels.kt`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | `string` | 必填，插件唯一标识 |
+| `name` | `string` | 必填，显示名称 |
+| `version` | `string` | 版本号，默认 `"1.0.0"` |
+| `description` | `string` | 插件描述 |
+| `icon` | `string` | 图标文件名（如 `"icon.png"`） |
+| `docsUrl` / `docsLabel` | `string` | 可选，仅允许 `http://` 或 `https://` 帮助链接 |
+| `defaultEnabled` | `boolean` | 默认是否启用，默认 `true` |
+| `multiInstance` | `boolean` | 是否允许用户添加多个配置实例（如 `torznab_rss`） |
+| `configSchema` | `ConfigField[]` | 配置表单定义，支持 `url`、`text`、`secret`、`boolean` 与 `presets` 预设 |
+| `capabilities` | `object` | `{ pagination, detail, supportsSeeders }` |
+| `allowedHosts` | `string[]` | 允许 `fetch` 访问的域名白名单（支持 `*.example.com` 通配符） |
+| `imageHeaders` | `array` | 可选，按 `hostContains` 为封面图注入请求头（如 `Referer`） |
+| `sortOptions` | `array` | 排序项列表 `{ id, label, metric }` |
+| `filters` | `array` | 声明式筛选器，类型支持 `segmented_single`、`segmented_multi`、`drill_in_single`、`switch`；作用域支持 `local` 与 `remote` |
+| `mediaEnrich` | `object` | 元数据刮削配置 `{ enabled, strategy, preferInline }` |
+
+### 示例
+
+```json
+{
+  "id": "example_source",
+  "name": "Example",
+  "version": "1.0.0",
+  "description": "示例搜索源插件",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "API 地址",
+      "type": "url",
+      "required": true,
+      "default": "https://api.example.com"
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "supportsSeeders": true
+  },
+  "allowedHosts": ["api.example.com"],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "video",
+    "preferInline": false
+  }
+}
+```
+
+## 入口函数契约
+
+完整 TypeScript 类型定义位于 `plugins/_shared/types.ts`。
+
+### `search(req)`（必需）
+
+```ts
+import type { PluginSearchPage, PluginSearchRequest } from "@vela/plugin-shared/types";
+
+export async function search(req: PluginSearchRequest): Promise<PluginSearchPage> {
+  // req.query: 搜索关键词
+  // req.cursor: 分页游标（首页为 null/undefined）
+  // req.sortId: 当前选中的排序 id
+  // req.filters: 远端筛选条件（scope: "remote"）
+  // req.source: { id, name, baseUrl, apiKey, config }
+  return {
+    items: [],
+    nextCursor: null,
+  };
+}
+```
+
+每个 `PluginSearchItem` 可包含：
+
+- **标识与标题**：`id`、`dedupKey`、`title`
+- **展示卡片 `card`**：`layout`（`"compact"` 或 `"poster_side"`）、`coverUrl`、`posterAspect`、`posterPolicy`、`eyebrow`、`eyebrowStyle`（`"text"` / `"mono"`）、`badge`、`badgeTone`、`meta`、`footer`、`ctaLabel` / `ctaAction`
+- **排序与筛选**：`sortMetrics`（`sizeBytes` / `seeders` / `leechers` / `publishedAtEpochMs`）、`filterData`
+- **交互动作**：`primaryAction`、`longPressAction`（`PluginUiAction.type` 支持 `open_detail`、`enqueue_magnet`、`enqueue_torrent`、`open_magnet_picker`、`copy`、`navigate_tasks`、`none`）
+- **刮削信息**：`mediaSeed`（内联元数据）、`enrichStrategy`（覆盖 manifest 默认策略，传 `"none"` 可跳过刮削）
+- **下载字段**：`magnetUri`、`infoHash`、`torrentUrl`、`category`、`qualityTag`、`payload`（传递给 `loadDetail` 的上下文）
+
+### `loadDetail(req)`（可选）
+
+当 `capabilities.detail` 为 `true` 且用户触发 `open_detail` 动作时，宿主会调用 `loadDetail`，返回 `PluginDetailModel`（含 `backdropUrl`、`summary`、`meta`、`tags`、`gallery`、`resources` 等）。宿主按 `pluginId | sourceId | baseUrl | itemId` 做内存 LRU 缓存（上限 32 条）。
+
+## QuickJS 运行时与安全限制
+
+运行时实现位于 `QuickJsPluginRuntime.kt`，内置 `shim.js` 提供 Web 标准 API：
+
+- **可用全局 API**：`fetch`、`Headers`、`Response`、`TextEncoder`、`TextDecoder`、`URLSearchParams`、`atob`、`btoa`、`console`
+- **隔离限制**：无法访问文件系统、剪贴板、Android `Context` / `Intent` 或反射；每次调用都在独立的 QuickJS 实例中执行
+- **资源配额**：
+  - 内存上限：`24 MB`
+  - 调用栈上限：`1 MB`
+  - JS 执行超时：`18s`，单次调用总超时：`22s`
+  - 单个 HTTP 响应上限：`4 MB`（连接 `10s` / 读取 `15s` / 请求 `18s`）
+- **网络校验**：
+  - 仅允许 `http://` 与 `https://`
+  - 拦截内网、回环、链路本地、多播等 SSRF 地址（`localhost`、`*.local`、`::1` 及私有 IP 字面量）
+  - 仅允许访问 `manifest.allowedHosts`、用户配置的 `source.baseUrl` 主机以及 `defaultBaseUrl` 主机
+
+## 共享工具包 `@vela/plugin-shared`
+
+仓库在 `plugins/_shared/` 中提供了可直接复用的模块：
+
+| 入口 | 用途 |
+| --- | --- |
+| `@vela/plugin-shared/types` | 搜索、详情、动作、RSS 等 TypeScript 类型 |
+| `@vela/plugin-shared/http` | `fetchText`、`resolveEndpointUrl` 等 HTTP 辅助 |
+| `@vela/plugin-shared/rss` | RSS / XML 解析工具 |
+| `@vela/plugin-shared/magnet` | 磁力链接构建与提取 |
+| `@vela/plugin-shared/release-title` | 发行标题解析（清晰度、编码、字幕组、季/集、合集等） |
+| `@vela/plugin-shared/lang` | 字幕语言识别 |
+| `@vela/plugin-shared/size` / `format` | 文件大小解析与展示格式化 |
+| `@vela/plugin-shared/item` | 卡片与结果项构造辅助 |
+| `@vela/plugin-shared/adult-code` | 番号提取工具 |
+
+## 最小实现参考
+
+可参考仓库中结构最简洁的 `plugins/torrentscsv/src/main.ts`：
+
+```ts
+import { fetchText, resolveEndpointUrl } from "@vela/plugin-shared/http";
+import { buildMagnetUri } from "@vela/plugin-shared/magnet";
+import type { PluginSearchItem, PluginSearchPage, PluginSearchRequest } from "@vela/plugin-shared/types";
+import { buildTorrentsCsvItem, type TorrentsCsvRowRaw } from "./item.ts";
+
+export async function search(req: PluginSearchRequest): Promise<PluginSearchPage> {
+  const base = resolveEndpointUrl(req.source.baseUrl, "https://torrents-csv.com", "/service/search");
+  const query = (req.query || "").trim();
+  const afterPart = req.cursor ? "&after=" + encodeURIComponent(String(req.cursor)) : "";
+  const root = JSON.parse(
+    await fetchText(`${base}?q=${encodeURIComponent(query)}&size=30${afterPart}`),
+  );
+  // 转换结果并返回 { items, nextCursor }
+  return { items: [], nextCursor: null };
+}
+```
+
+## 构建、测试与验证
+
+在仓库根目录执行：
+
+```bash
+pnpm install
+pnpm run typecheck:plugins   # TypeScript 类型检查（含测试）
+pnpm run build:plugins       # 使用 tsdown 构建所有插件
+pnpm run test:plugins        # 构建并运行全部 vitest 单元测试
+pnpm run check:plugins       # 一次性执行类型检查 + 测试
+```
+
+单独构建某个插件时，进入对应目录执行 `pnpm run build`，产物输出至 `dist/`（含 `main.js`、`manifest.json`、`icon.png`），直接压缩为 `.zip` 即可在应用内导入测试。

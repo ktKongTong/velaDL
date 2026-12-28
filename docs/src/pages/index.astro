@@ -1,0 +1,189 @@
+---
+import Layout from '@/layouts/Layout.astro';
+import { Home } from '@/components/home';
+import { appName, docsRoute, gitConfig } from '@/lib/shared';
+
+const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
+
+const features = [
+  {
+    tag: 'Search Plugins',
+    title: '多源插件化搜索',
+    description:
+      '基于沙箱化 QuickJS 运行时接入搜索源，支持分页、详情页、声明式筛选排序与多实例配置，仓库已维护 14 个搜索源插件。',
+    href: '/docs/plugins',
+    linkLabel: '查看插件清单',
+  },
+  {
+    tag: 'Download Engines',
+    title: '多种下载引擎',
+    description:
+      '通过独立 engine-api 解耦调度与协议实现，内置稳定的 libtorrent4j 与实验性 anacrolix 引擎，并预留动态引擎插件接口。',
+    href: '/docs/download-engines',
+    linkLabel: '了解下载引擎',
+  },
+  {
+    tag: 'v0.2.0 Roadmap',
+    title: '多种链接 Resolver',
+    description:
+      '统一链接解析管线现已支持 magnet、本地/远程 .torrent 与 HTTP 直链；v0.2.0 规划短链解包、网页提取、多候选选择与 Resolver 插件。',
+    href: '/docs/roadmap',
+    linkLabel: '查看路线图',
+  },
+  {
+    tag: 'Metadata',
+    title: '多源元数据刮削',
+    description:
+      '内置 Bangumi、Mikan、IMDb、TMDB 与 MetaTube Provider，按策略自动补充海报、评分、简介与剧集信息，配置即时生效。',
+    href: '/docs/metadata-scraping',
+    linkLabel: '了解刮削策略',
+  },
+  {
+    tag: 'Streaming',
+    title: '边下边播与流式读取',
+    description:
+      '支持 RangeReadable 随机字节范围读取、顺序下载、Web Seed 与本地流式播放地址，拖动进度条更跟手。',
+    href: '/docs/download-engines',
+    linkLabel: '查看引擎能力',
+  },
+  {
+    tag: 'Design',
+    title: 'Material You & Liquid Glass',
+    description:
+      '面向 Android 原生打造的轻量体验，结合 Material You Expressive 动态配色与 Liquid Glass 玻璃质感界面。',
+    href: '/docs',
+    linkLabel: '开始阅读',
+  },
+];
+
+const quickLinks = [
+  {
+    title: '搜索源插件开发',
+    description: 'manifest.json、QuickJS API、@vela/plugin-shared 与 .zip 打包规范。',
+    href: '/docs/search-plugin',
+  },
+  {
+    title: 'GitHub 仓库',
+    description: '浏览源码、提交 Issue 或下载 Nightly / Release APK。',
+    href: githubUrl,
+    external: true,
+  },
+];
+---
+
+<Layout title={`${appName} — Android 轻量级下载器`} description="支持多源插件搜索、多引擎下载与元数据刮削的 Android 轻量级下载器。">
+  <Home client:load pathname={Astro.url.pathname} params={Astro.params}>
+    <main class="relative overflow-hidden">
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 -top-24 h-[420px] opacity-35 blur-3xl dark:opacity-25"
+        style="background: radial-gradient(circle at 50% 30%, rgba(255, 46, 99, 0.35), rgba(255, 107, 74, 0.22) 38%, rgba(255, 200, 87, 0.14) 65%, transparent 78%);"
+      />
+
+      <section class="relative mx-auto max-w-5xl px-6 pt-16 pb-14 text-center sm:pt-24 sm:pb-20">
+        <a
+          href="/docs/roadmap"
+          class="inline-flex items-center gap-2 rounded-full border border-fd-border bg-fd-card/80 px-3.5 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur-sm transition-colors hover:text-fd-foreground"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A]" />
+          v0.2.0 规划中：多种链接 Resolver
+          <span aria-hidden="true">→</span>
+        </a>
+
+        <div class="mt-7 flex flex-col items-center">
+          <img
+            src="/icon.svg"
+            alt="velaDL icon"
+            width="76"
+            height="76"
+            class="mb-5 h-[76px] w-[76px] drop-shadow-sm"
+          />
+          <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">
+            {appName}
+          </h1>
+          <p class="mt-4 max-w-2xl text-base leading-relaxed text-fd-muted-foreground sm:text-lg">
+            Android 上的轻量级下载器。多源插件搜索、多引擎下载、元数据刮削，一站搞定。
+          </p>
+        </div>
+
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={docsRoute}
+            class="rounded-full bg-fd-primary px-6 py-2.5 text-sm font-medium text-fd-primary-foreground transition-opacity hover:opacity-90"
+          >
+            阅读文档
+          </a>
+          <a
+            href="/docs/roadmap"
+            class="rounded-full border border-fd-border bg-fd-card px-6 py-2.5 text-sm font-medium text-fd-foreground transition-colors hover:bg-fd-accent"
+          >
+            查看 Roadmap
+          </a>
+          <a
+            href="/docs/plugins"
+            class="rounded-full border border-fd-border bg-fd-background/80 px-6 py-2.5 text-sm font-medium text-fd-muted-foreground transition-colors hover:bg-fd-accent hover:text-fd-foreground"
+          >
+            搜索源插件
+          </a>
+        </div>
+      </section>
+
+      <section class="relative mx-auto max-w-6xl px-6 pb-16 sm:pb-24">
+        <div class="mb-8 text-center">
+          <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">核心特性</h2>
+          <p class="mt-2 text-sm text-fd-muted-foreground sm:text-base">
+            从搜索、解析到下载与刮削，每一层都为可扩展而设计
+          </p>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {features.map((feature) => (
+            <article class="group flex flex-col justify-between rounded-2xl border border-fd-border bg-fd-card/75 p-6 backdrop-blur-sm transition-colors hover:border-fd-foreground/20 hover:bg-fd-card">
+              <div>
+                <span class="inline-block rounded-full border border-fd-border bg-fd-background/80 px-2.5 py-0.5 text-[11px] font-medium text-fd-muted-foreground">
+                  {feature.tag}
+                </span>
+                <h3 class="mt-3 text-base font-semibold tracking-tight">{feature.title}</h3>
+                <p class="mt-2 text-sm leading-relaxed text-fd-muted-foreground">
+                  {feature.description}
+                </p>
+              </div>
+              <a
+                href={feature.href}
+                class="mt-5 inline-flex items-center gap-1 text-sm font-medium text-fd-foreground/85 transition-colors group-hover:text-fd-foreground"
+              >
+                {feature.linkLabel}
+                <span aria-hidden="true" class="transition-transform group-hover:translate-x-0.5">
+                  →
+                </span>
+              </a>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section class="mx-auto max-w-6xl border-t border-fd-border px-6 py-12 sm:py-16">
+        <div class="grid gap-4 md:grid-cols-2">
+          {quickLinks.map((item) => (
+            <a
+              href={item.href}
+              target={item.external ? '_blank' : undefined}
+              rel={item.external ? 'noreferrer' : undefined}
+              class="rounded-xl border border-fd-border bg-fd-background p-5 transition-colors hover:bg-fd-accent/60"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold">{item.title}</h3>
+                <span aria-hidden="true" class="text-fd-muted-foreground">
+                  {item.external ? '↗' : '→'}
+                </span>
+              </div>
+              <p class="mt-1.5 text-sm leading-relaxed text-fd-muted-foreground">
+                {item.description}
+              </p>
+            </a>
+          ))}
+        </div>
+      </section>
+    </main>
+  </Home>
+</Layout>

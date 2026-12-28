@@ -1,0 +1,68 @@
+---
+title: 官方搜索源清单
+description: velaDL 仓库维护的 14 个搜索源插件、介绍链接与自部署指南
+---
+
+仓库 `plugins/` 目录下维护了 14 个搜索源插件，可通过应用内插件市场安装或作为外部插件包导入，完成配置即可使用。
+
+## 插件一览
+
+| 插件 | 刮削策略 | 说明 |
+| --- | --- | --- |
+| [**ACG.RIP**](https://acg.rip) | `anime` | 动漫 RSS 搜索源，支持分页、标题解析与 Bangumi 刮削 |
+| [**Anime Garden**](https://api.animes.garden) | `anime` | 动漫聚合 JSON 搜索源，支持分页、字幕组筛选与 Bangumi 刮削 |
+| [**Bitsearch**](https://bitsearch.eu) | `video` | 官方 JSON API 搜索源（免 Key 200 次/天，可选填 API Key 提额） |
+| [**EZTV**](https://eztv.yt) | `video` | 美剧剧集 API，支持关键词匹配 IMDb、直接输入 `tt` ID、分页与画质筛选 |
+| [**JavBus API**](https://github.com/ovnrain/javbus-api) | 无 | 接入自部署 `javbus-api` 服务，支持分页、详情图集与磁力选择（见下方[自部署指南](#javbus-api-自部署指南)） |
+| [**Knaben 聚合**](https://api.knaben.org) | `video` | Knaben JSON 聚合搜索接口 |
+| [**蜜柑计划**](https://mikanani.me) | `mikan` | 番剧 RSS 搜索源，支持标题解析与 Bangumi 刮削 |
+| [**Nyaa**](https://nyaa.si) | `anime` | Nyaa.si 动漫 RSS 搜索源，支持分页、标题解析与 Bangumi 刮削 |
+| [**Sukebei**](https://sukebei.nyaa.si) | 无 | Sukebei 独立 RSS 搜索源，支持分页 |
+| [**The RarBg**](https://therarbg.com) | `video` | 全品类 Torznab 搜索源，支持服务端分类筛选 |
+| [**Tokyo Toshokan**](https://www.tokyotosho.info) | `anime` | 动漫/日剧 RSS 搜索源，支持磁力与种子双链接、Bangumi 刮削 |
+| [**TorrentsCSV**](https://torrents-csv.com) | `video` | 开放游标分页搜索接口 |
+| [**Torznab**](https://github.com/Jackett/Jackett) | 无 | 兼容 [Jackett](https://github.com/Jackett/Jackett) / [Prowlarr](https://github.com/Prowlarr/Prowlarr) 的通用 Torznab RSS 接口（见下方[接入说明](#torznab-接入说明)） |
+| [**YTS**](https://yts.pw) | 内联 (`preferInline`) | YTS 电影官方 API，按影片聚合海报卡片、多画质详情与磁力选择 |
+
+---
+
+## 需要自部署或额外配置的插件
+
+### JavBus API 自部署指南
+
+**JavBus API** 不包含内置公共节点，需要接入你自行部署的 [ovnrain/javbus-api](https://github.com/ovnrain/javbus-api) 服务并填入地址后使用。
+
+- **项目仓库与文档**：[https://github.com/ovnrain/javbus-api](https://github.com/ovnrain/javbus-api)
+- **支持功能**：分页搜索、详情图集、磁力选择、本地「仅高清」「仅字幕」筛选，并自动为封面图注入 `Referer: https://www.javbus.com/`。
+
+#### 一键部署到 Vercel
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fovnrain%2Fjavbus-api)
+
+> **重要提示**：部署在 Vercel **美国地区**时，上游站点可能会拦截请求并跳转到登录页。部署完成后，请在 Vercel 项目的 `Settings → Functions` 中将运行地区改为**非美国节点**（例如日本、香港等地区）。
+
+#### 在 velaDL 中配置
+
+1. 复制 Vercel 部署完成后生成的 HTTPS 域名（或你绑定的自定义域名，例如 `https://your-javbus-api.vercel.app`）。
+2. 打开 velaDL **设置 → 搜索源**，找到 **JavBus API**。
+3. 在「节点地址（`baseUrl`）」中填写该根地址即可使用。
+
+---
+
+### Torznab 接入说明
+
+**Torznab** 兼容常见的 Torznab 协议索引器聚合服务，填入地址即可使用。
+
+- **Jackett**：[GitHub 仓库](https://github.com/Jackett/Jackett) · [Jackett API 文档](https://github.com/Jackett/Jackett/wiki/Jackett-API) · [分类说明](https://github.com/Jackett/Jackett/wiki/Jackett-Categories)
+- **Prowlarr**：[GitHub 仓库](https://github.com/Prowlarr/Prowlarr) · [Servarr 官方文档](https://wiki.servarr.com/prowlarr)
+
+配置步骤：
+
+1. 在 Jackett 或 Prowlarr 中复制对应索引器的 Torznab 接口地址（例如 `https://jackett.example/api/v2.0/indexers/all/results/torznab/api`）。
+2. 在 velaDL **设置 → 搜索源 → Torznab** 中添加配置，填入「Torznab 接口地址（`baseUrl`）」与可选的「API Key（`apiKey`）」。
+
+---
+
+## 自定义插件
+
+当前搜索源插件化仅完成了初步适配，插件 API 尚未稳定，暂不适合开发第三方自定义插件。如需了解现有实现，可参考 [搜索源插件开发](/docs/search-plugin)。
