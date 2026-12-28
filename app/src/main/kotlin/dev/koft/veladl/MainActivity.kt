@@ -3,8 +3,10 @@ package dev.koft.veladl
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +24,7 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
+import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.intent.IncomingIntentParser
 import dev.koft.veladl.intent.PendingExternalInput
 import dev.koft.veladl.service.TorrentForegroundService
@@ -39,6 +42,12 @@ class MainActivity : ComponentActivity() {
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        maybeRequestAllFilesAccessPermission()
+    }
+
+    private val requestLegacyStoragePermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,8 +59,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             captureExternalIntent(intent)
+            maybeRequestStartupPermissions()
         }
-        maybeRequestNotificationsPermission()
         resumeActiveTasksOnLaunch()
 
         val initialDynamicColor = ThemePresetStore.readDynamicColorEnabledSync(this)
@@ -105,7 +114,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun maybeRequestNotificationsPermission() {
+    private fun maybeRequestStartupPermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
@@ -113,7 +122,28 @@ class MainActivity : ComponentActivity() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
             }
+        }
+        maybeRequestAllFilesAccessPermission()
+    }
+
+    private fun maybeRequestAllFilesAccessPermission() {
+        if (DownloadTaskManager.hasPublicStorageAccess(this)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            runCatching { startActivity(appIntent) }.onFailure {
+                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+            }
+        } else {
+            requestLegacyStoragePermissions.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+            )
         }
     }
 }
