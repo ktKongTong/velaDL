@@ -2,8 +2,13 @@ package dev.koft.veladl.ui.components.liquid
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.luminance
@@ -112,11 +118,14 @@ class LiquidMenuController {
 
     val isShowingSubMenu: Boolean get() = path.isNotEmpty()
 
-    /** Resolved from the latest items/itemsProvider along [path] so checkmarks and sub items never go stale. */
-    fun resolveLevels(rootItems: List<LiquidMenuItem>): List<LiquidMenuLevel> {
+    /** Resolved from the latest items/itemsProvider along [targetPath] so checkmarks and sub items never go stale. */
+    fun resolveLevels(
+        rootItems: List<LiquidMenuItem>,
+        targetPath: List<String> = path,
+    ): List<LiquidMenuLevel> {
         val levels = mutableListOf<LiquidMenuLevel>()
         var currentItems = rootItems
-        for (label in path) {
+        for (label in targetPath) {
             val owner = currentItems.firstOrNull { it.label == label && it.hasSubMenu } ?: break
             currentItems = owner.subItems
             levels.add(LiquidMenuLevel(title = owner.label, icon = owner.icon, items = currentItems))
@@ -188,24 +197,57 @@ fun LiquidMenuOverlay(
     modifier: Modifier = Modifier,
     bottomGuard: androidx.compose.ui.unit.Dp = 96.dp,
 ) {
-    val request = controller.activeRequest ?: return
+    val activeRequest = controller.activeRequest
+    var displayedRequest by remember { mutableStateOf<LiquidMenuRequest?>(null) }
+    var displayedPath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var entered by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeRequest) {
+        if (activeRequest != null) {
+            displayedRequest = activeRequest
+            displayedPath = controller.path
+            entered = true
+        } else if (displayedRequest != null) {
+            entered = false
+            delay(130L)
+            if (controller.activeRequest == null) {
+                displayedRequest = null
+                displayedPath = emptyList()
+            }
+        }
+    }
+    LaunchedEffect(activeRequest, controller.path) {
+        if (activeRequest != null) {
+            displayedPath = controller.path
+        }
+    }
+
+    val request = activeRequest ?: displayedRequest ?: return
+    val effectivePath = if (activeRequest != null) controller.path else displayedPath
     val isLightTheme = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val density = LocalDensity.current
 
-    BackHandler { controller.handleBack() }
+    BackHandler(enabled = activeRequest != null) { controller.handleBack() }
 
     var menuSize by remember(request) { mutableStateOf(IntSize.Zero) }
-    var visible by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(request) { visible = true }
+    val isShowing = activeRequest != null && entered
 
     val animProgress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 580f),
+        targetValue = if (isShowing) 1f else 0f,
+        animationSpec = if (isShowing) {
+            spring(dampingRatio = 0.86f, stiffness = 700f)
+        } else {
+            tween(durationMillis = 120, easing = FastOutLinearInEasing)
+        },
         label = "liquid_menu_scale",
     )
     val animAlpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
+        targetValue = if (isShowing) 1f else 0f,
+        animationSpec = if (isShowing) {
+            tween(durationMillis = 140, easing = FastOutSlowInEasing)
+        } else {
+            tween(durationMillis = 120, easing = FastOutLinearInEasing)
+        },
         label = "liquid_menu_alpha",
     )
 
@@ -215,9 +257,9 @@ fun LiquidMenuOverlay(
     )
     val scrollState = rememberScrollState()
     val rootItems = request.itemsProvider?.invoke() ?: request.items
-    val levels = controller.resolveLevels(rootItems)
+    val levels = controller.resolveLevels(rootItems, effectivePath)
     val levelItems = levels.lastOrNull()?.items ?: rootItems
-    LaunchedEffect(levelItems) {
+    LaunchedEffect(effectivePath) {
         scrollState.scrollTo(0)
     }
 
@@ -231,15 +273,17 @@ fun LiquidMenuOverlay(
         val bottomGuardPx = with(density) { bottomGuard.roundToPx() }
 
         // Dismiss scrim as a sibling BELOW the menu card: separate hit-testing trees, zero event competition.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { controller.dismiss() },
-                ),
-        )
+        if (activeRequest != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { controller.dismiss() },
+                    ),
+            )
+        }
 
         val anchor = request.anchorBoundsInRoot
         val maxMenuHeightPx = (maxHeightPx - bottomGuardPx - marginPx * 2).coerceAtLeast(with(density) { 200.dp.roundToPx() })
@@ -310,9 +354,9 @@ fun LiquidMenuOverlay(
                 modifier = Modifier
                     .heightIn(max = maxMenuHeightDp)
                     .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = 0.9f,
-                            stiffness = 480f,
+                        animationSpec = tween(
+                            durationMillis = 180,
+                            easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f),
                         ),
                     )
                     .padding(horizontal = 6.dp, vertical = 6.dp),
@@ -365,19 +409,19 @@ fun LiquidMenuOverlay(
                         .heightIn(max = (maxMenuHeightDp - if (currentLevel != null) 64.dp else 0.dp).coerceAtLeast(80.dp))
                         .verticalScroll(scrollState),
                 ) {
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = controller.path.size,
+                    AnimatedContent(
+                        targetState = effectivePath.size,
                         transitionSpec = {
                             val direction = if (targetState > initialState) 1 else -1
-                            (androidx.compose.animation.slideInHorizontally(
-                                animationSpec = tween(200),
-                                initialOffsetX = { it / 4 * direction },
-                            ) + androidx.compose.animation.fadeIn(animationSpec = tween(180))).togetherWith(
-                                androidx.compose.animation.slideOutHorizontally(
-                                    animationSpec = tween(200),
-                                    targetOffsetX = { -it / 4 * direction },
-                                ) + androidx.compose.animation.fadeOut(animationSpec = tween(150)),
-                            )
+                            (slideInHorizontally(
+                                animationSpec = tween(160, easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)),
+                                initialOffsetX = { it / 5 * direction },
+                            ) + fadeIn(animationSpec = tween(140))).togetherWith(
+                                slideOutHorizontally(
+                                    animationSpec = tween(140, easing = FastOutLinearInEasing),
+                                    targetOffsetX = { -it / 5 * direction },
+                                ) + fadeOut(animationSpec = tween(110)),
+                            ) using SizeTransform(clip = false) { _, _ -> snap() }
                         },
                         label = "liquid_menu_level",
                     ) { _ ->
@@ -392,6 +436,7 @@ fun LiquidMenuOverlay(
                                 LiquidMenuRow(
                                     item = item,
                                     onSelect = {
+                                        if (activeRequest == null) return@LiquidMenuRow
                                         when {
                                             item.hasSubMenu -> controller.pushSubMenu(item)
                                             item.keepsOpen -> item.onClick()

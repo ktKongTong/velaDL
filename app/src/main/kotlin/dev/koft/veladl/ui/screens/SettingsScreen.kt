@@ -490,7 +490,6 @@ fun SettingsScreen(
             onDimChange = { ThemePresetStore.setBackgroundDim(context, it) },
             onClear = {
                 ThemePresetStore.clearCustomBackground(context)
-                showCustomBgDialog = false
             },
             onDismiss = { showCustomBgDialog = false },
         )
