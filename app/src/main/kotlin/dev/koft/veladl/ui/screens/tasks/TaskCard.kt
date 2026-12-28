@@ -662,7 +662,7 @@ internal fun TaskCard(
         )
 
             AnimatedVisibility(
-                visible = expanded && subtaskFiles.isNotEmpty(),
+                visible = expanded && hasSubtasks,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {

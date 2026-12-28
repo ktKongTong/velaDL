@@ -362,6 +362,10 @@ class TasksViewModel(
                 sequential = seq,
             )
             result.onSuccess { updated ->
+                val selectedCount = updated.files.count { it.selected }.takeIf { it > 0 } ?: updated.files.size
+                if (selectedCount <= 1) {
+                    expandedHashesFlow.update { it - updated.infoHash - infoHash }
+                }
                 if (updated.status in ACTIVE_TASK_STATUSES) {
                     TorrentForegroundService.ensureRunning(appContext)
                 }
