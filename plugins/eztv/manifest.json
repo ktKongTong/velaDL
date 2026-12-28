@@ -1,0 +1,84 @@
+{
+  "id": "eztv",
+  "name": "EZTV",
+  "version": "1.0.0",
+  "description": "EZTV 美剧剧集 API 搜索源（支持关键词自动匹配 IMDb、直接输入 tt ID、分页与画质筛选）",
+  "icon": "icon.png",
+  "defaultEnabled": true,
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "label": "API 地址",
+      "type": "url",
+      "required": true,
+      "default": "https://eztv.yt",
+      "placeholder": "https://eztv.yt",
+      "presets": [
+        { "label": "eztv.yt", "value": "https://eztv.yt" },
+        { "label": "eztvx.to", "value": "https://eztvx.to" },
+        { "label": "eztv.re", "value": "https://eztv.re" }
+      ]
+    }
+  ],
+  "capabilities": {
+    "pagination": true,
+    "detail": false,
+    "localFilter": true,
+    "remoteFilter": false,
+    "supportsSeeders": true,
+    "supportsSize": true
+  },
+  "allowedHosts": [
+    "eztv.yt",
+    "eztvx.to",
+    "eztv.re",
+    "v3.sg.media-imdb.com"
+  ],
+  "sortOptions": [
+    { "id": "default", "label": "综合", "metric": "default" },
+    { "id": "seeders", "label": "做种", "metric": "seeders" },
+    { "id": "published_desc", "label": "最新", "metric": "published_desc" },
+    { "id": "size", "label": "大小", "metric": "size" }
+  ],
+  "filters": [
+    {
+      "id": "quality",
+      "label": "画质",
+      "type": "segmented_single",
+      "scope": "local",
+      "field": "resolution",
+      "options": [
+        { "value": "720p", "label": "720p", "matchValues": ["720p"] },
+        { "value": "1080p", "label": "1080p", "matchValues": ["1080p"] },
+        { "value": "2160p", "label": "2160p", "matchValues": ["2160p", "4k", "uhd"] },
+        { "value": "4K", "label": "4K", "matchValues": ["2160p", "4k", "uhd"] }
+      ]
+    },
+    {
+      "id": "languages",
+      "label": "字幕语言",
+      "type": "segmented_multi",
+      "scope": "local",
+      "field": "languages",
+      "matchMode": "all",
+      "options": [
+        { "value": "CHS", "label": "简" },
+        { "value": "CHT", "label": "繁" },
+        { "value": "JPN", "label": "日" },
+        { "value": "ENG", "label": "英" }
+      ]
+    },
+    {
+      "id": "batchOnly",
+      "label": "仅合集",
+      "type": "switch",
+      "scope": "local",
+      "field": "isBatch"
+    }
+  ],
+  "mediaEnrich": {
+    "enabled": true,
+    "strategy": "video",
+    "preferInline": false
+  }
+}
