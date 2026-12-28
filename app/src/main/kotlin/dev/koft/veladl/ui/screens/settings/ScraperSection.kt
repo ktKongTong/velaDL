@@ -329,22 +329,9 @@ internal fun ScraperProviderSheet(
     ) {
         when (subPage) {
             ScraperSheetSubPage.Form -> {
-                val bangumiFooter = if (isBangumi) {
-                    when {
-                        selectedBangumiPreset?.isThirdParty == true ->
-                            "当前为第三方公益镜像；刮削无需 Token，请勿在第三方镜像填写个人 Access Token。"
-                        useCustomBangumiUrl ->
-                            "支持填写自建反代或兼容 Bangumi API 的镜像地址；请勿在不可信镜像填写个人 Access Token。"
-                        else ->
-                            "官方接口在国内通常需要代理访问；直连可切换至国内常用镜像节点。"
-                    }
-                } else {
-                    null
-                }
                 PrismSection(
                     title = "常规",
                     isFirst = true,
-                    footer = bangumiFooter,
                     modifier = Modifier.animateContentSize(),
                 ) {
                     if (isBangumi) {
@@ -421,7 +408,6 @@ internal fun ScraperProviderSheet(
                 PrismSection(
                     title = "常用节点",
                     isFirst = true,
-                    footer = "第三方公益镜像仅建议用于公开元数据刮削，请勿填写个人 Access Token。",
                 ) {
                     BANGUMI_MIRROR_PRESETS.forEach { preset ->
                         val selected = !useCustomBangumiUrl &&
