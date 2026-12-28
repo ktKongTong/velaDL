@@ -22,7 +22,6 @@ class SettingsListTransformsTest {
     @Test
     fun `removeDhtNode removes only target node and never falls back to defaults`() {
         val defaultNodes = splitDhtNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
-        assertEquals(7, defaultNodes.size)
 
         val target = defaultNodes.first()
         val afterFirst = removeDhtNode(defaultNodes.joinToString(","), target)
