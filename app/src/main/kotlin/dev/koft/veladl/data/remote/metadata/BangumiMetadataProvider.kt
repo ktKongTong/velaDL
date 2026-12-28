@@ -26,6 +26,7 @@ class BangumiApiClient(
     private val json: Json,
     private val baseUrlProvider: suspend () -> String = { DEFAULT_BANGUMI_ORIGIN },
     private val tokenProvider: suspend () -> String = { "" },
+    private val coordinator: MetadataRequestCoordinator = MetadataRequestCoordinator.shared,
 ) {
     private suspend fun currentBaseUrl(): String =
         normalizeScraperOrigin(baseUrlProvider(), DEFAULT_BANGUMI_ORIGIN)
@@ -61,7 +62,7 @@ class BangumiApiClient(
         val origin = currentBaseUrl()
         val auth = authHeader()
         val url = "$origin/v0/subjects/$subjectId"
-        val raw = coordinatedMetadataCall(url = url, authHeader = auth) {
+        val raw = coordinatedMetadataCall(url = url, authHeader = auth, coordinator = coordinator) {
             if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
                 api.fetchSubject(subjectId)
             } else {
@@ -122,7 +123,7 @@ class BangumiApiClient(
         val origin = currentBaseUrl()
         val auth = authHeader()
         val url = "$origin/v0/search/subjects?limit=5"
-        val raw = coordinatedMetadataCall(url = url, method = "POST", authHeader = auth, body = payload) {
+        val raw = coordinatedMetadataCall(url = url, method = "POST", authHeader = auth, body = payload, coordinator = coordinator) {
             if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
                 api.searchSubjects(limit = 5, payload = payload)
             } else {
@@ -141,7 +142,7 @@ class BangumiApiClient(
         val origin = currentBaseUrl()
         val auth = authHeader()
         val url = "$origin/search/subject/$encoded?type=2&responseGroup=medium&max_results=5"
-        val raw = coordinatedMetadataCall(url = url, authHeader = auth) {
+        val raw = coordinatedMetadataCall(url = url, authHeader = auth, coordinator = coordinator) {
             if (origin == DEFAULT_BANGUMI_ORIGIN && auth == null) {
                 api.searchLegacy(encoded)
             } else {

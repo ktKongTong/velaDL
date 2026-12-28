@@ -8,6 +8,7 @@ import dev.koft.veladl.data.remote.metadata.ImdbSuggestionApi
 import dev.koft.veladl.data.remote.metadata.METADATA_USER_AGENT
 import dev.koft.veladl.data.remote.metadata.MetaTubeApi
 import dev.koft.veladl.data.remote.metadata.MetaTubeApiClient
+import dev.koft.veladl.data.remote.metadata.MetadataRequestCoordinator
 import dev.koft.veladl.data.remote.metadata.MikanApi
 import dev.koft.veladl.data.remote.metadata.MikanMetadataClient
 import dev.koft.veladl.data.remote.metadata.metadataOkHttpClient
@@ -54,7 +55,7 @@ class MetadataHttpTest {
     @Test
     fun bangumiApis_useRetrofitPathsHeadersAndPostBody() = runBlocking {
         val api = retrofit().create(BangumiApi::class.java)
-        val client = BangumiApiClient(api, json)
+        val client = BangumiApiClient(api, json, coordinator = MetadataRequestCoordinator())
         server.enqueue(jsonResponse("""{"id":400602,"name":"葬送のフリーレン","name_cn":"葬送的芙莉莲"}"""))
         val subject = client.fetchSubjectById(400602)
         assertNotNull(subject)
@@ -90,7 +91,7 @@ class MetadataHttpTest {
 
     @Test
     fun bangumiHttpFailure_isMappedToLegacyHttpMessage() = runBlocking {
-        val client = BangumiApiClient(retrofit().create(BangumiApi::class.java), json)
+        val client = BangumiApiClient(retrofit().create(BangumiApi::class.java), json, coordinator = MetadataRequestCoordinator())
         server.enqueue(jsonResponse("""{"title":"not found"}""", code = 404))
         val error = runCatching { client.fetchSubjectById(400602) }.exceptionOrNull()
         assertTrue(error is IllegalStateException)
