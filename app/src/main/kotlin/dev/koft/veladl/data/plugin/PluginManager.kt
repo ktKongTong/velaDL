@@ -104,10 +104,6 @@ class PluginManager(
         registry.removePlugin(pluginId)
     }
 
-    suspend fun updateOverride(pluginId: String, override: PluginSourceOverride?) {
-        registry.updatePluginOverride(pluginId, override)
-    }
-
     suspend fun search(
         plugin: LoadedPlugin,
         source: SearchSource,

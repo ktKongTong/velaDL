@@ -156,12 +156,6 @@ internal fun TrackersDetailScreen(
         if (showOnlyCustom) allTrackers.filter { it in customTrackers } else allTrackers
     }
 
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val statusBarTopPx = androidx.compose.foundation.layout.WindowInsets.statusBars
-        .getTop(density)
-    val headerBarBottom = with(density) { statusBarTopPx.toDp() } + 64.dp
-
-
     androidx.activity.compose.BackHandler(enabled = isMultiSelect) {
         isMultiSelect = false
         selectedCustomUrls = emptySet()

@@ -31,13 +31,6 @@ class LinkResolverRegistry(
         }
     }
 
-    fun unregister(resolverId: String): LinkResolver? {
-        val id = normalizeId(resolverId)
-        synchronized(lock) {
-            return resolvers.remove(id)
-        }
-    }
-
     fun get(resolverId: String): LinkResolver? {
         val id = normalizeId(resolverId)
         if (id.isEmpty()) return null

@@ -705,7 +705,7 @@ object ThemePresetStore {
     }
 
     /** Synchronous cached mirror of DataStore's dynamicColorEnabled so frame 1 never flashes. */
-    fun readDynamicColorEnabledSync(context: Context, defaultValue: Boolean = true): Boolean {
+    fun readDynamicColorEnabledSync(context: Context): Boolean {
         ensureLoaded(context)
         return cachedDynamicColorEnabled
     }

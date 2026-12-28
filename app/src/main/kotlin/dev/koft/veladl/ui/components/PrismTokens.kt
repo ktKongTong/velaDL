@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.sp
 object PrismCorner {
     val card: Dp = 16.dp
     val listGroup: Dp = 26.dp
-    val sheet: Dp = 38.dp
     val alert: Dp = 34.dp
     val full: Dp = 1000.dp
 }
