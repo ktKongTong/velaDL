@@ -40,7 +40,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.download.DownloadTaskManager
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.ui.theme.VelaDarkMode
 import dev.koft.veladl.ui.theme.VelaThemePreset
 import androidx.compose.foundation.layout.size
@@ -67,8 +66,6 @@ import dev.koft.veladl.ui.screens.settings.SearchProxySheet
 import dev.koft.veladl.ui.screens.settings.DOWNLOAD_RATE_STEPS
 import dev.koft.veladl.ui.screens.settings.UPLOAD_RATE_STEPS
 import dev.koft.veladl.ui.screens.settings.SettingsSectionHeader
-import dev.koft.veladl.ui.screens.settings.streamingStrategyShortLabel
-import dev.koft.veladl.ui.screens.settings.streamingStrategyShortDesc
 import dev.koft.veladl.ui.screens.settings.storageModeShortLabel
 import androidx.compose.ui.graphics.luminance
 import dev.koft.veladl.ui.theme.ThemePresetStore
@@ -194,25 +191,8 @@ fun SettingsScreen(
             item {
                 GeneralSectionCard(
                     settings = settings,
-                    activeEngineDescriptor = viewModel.descriptorForEngine(settings.torrentEngineId),
                     onOpenSources = onOpenSources,
                     onEditSearchProxy = { showSearchProxySheet = true },
-                    onEditStreamingStrategy = { anchor ->
-                        val strategyItems = StreamingStrategy.entries.map { strategy ->
-                            LiquidMenuItem(
-                                label = streamingStrategyShortLabel(strategy),
-                                subtitle = streamingStrategyShortDesc(strategy),
-                                selected = settings.streamingStrategy == strategy,
-                                onClick = { viewModel.setStreamingStrategy(strategy) },
-                            )
-                        }
-                        liquidMenu?.show(
-                            anchorBoundsInRoot = anchor,
-                            alignEnd = true,
-                            matchAnchorWidth = true,
-                            items = strategyItems,
-                        )
-                    },
                 )
             }
 

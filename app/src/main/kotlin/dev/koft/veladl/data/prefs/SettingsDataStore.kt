@@ -14,7 +14,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.ScraperProviderKey
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TrackerSubscription
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.engine.EngineId
@@ -37,7 +36,6 @@ class SettingsDataStore(
         val storageMode = stringPreferencesKey("download_storage_mode")
         val torrentEngine = stringPreferencesKey("torrent_engine")
         val sequentialStreaming = booleanPreferencesKey("sequential_streaming")
-        val streamingStrategy = stringPreferencesKey("streaming_strategy")
         val webSeedEnabled = booleanPreferencesKey("web_seed_enabled")
         val cloudSeedBaseUrl = stringPreferencesKey("cloud_seed_base_url")
         val maxConcurrentDownloads = intPreferencesKey("max_concurrent_downloads")
@@ -94,9 +92,6 @@ class SettingsDataStore(
                 ?.takeIf { it.isNotEmpty() }
                 ?: EngineId.LIBTORRENT_VALUE,
             sequentialStreaming = prefs[Keys.sequentialStreaming] ?: false,
-            streamingStrategy = prefs[Keys.streamingStrategy]
-                ?.let { raw -> runCatching { StreamingStrategy.valueOf(raw) }.getOrNull() }
-                ?: StreamingStrategy.FAST_SUBPIECE,
             webSeedEnabled = prefs[Keys.webSeedEnabled] ?: true,
             cloudSeedBaseUrl = prefs[Keys.cloudSeedBaseUrl] ?: "",
             maxConcurrentDownloads = (prefs[Keys.maxConcurrentDownloads]
@@ -151,10 +146,6 @@ class SettingsDataStore(
 
     suspend fun setSequentialStreaming(enabled: Boolean) {
         context.velaDataStore.edit { it[Keys.sequentialStreaming] = enabled }
-    }
-
-    suspend fun setStreamingStrategy(strategy: StreamingStrategy) {
-        context.velaDataStore.edit { it[Keys.streamingStrategy] = strategy.name }
     }
 
     suspend fun setWebSeedEnabled(enabled: Boolean) {
@@ -212,7 +203,6 @@ class SettingsDataStore(
             prefs[Keys.uploadLimitKbps] = AppSettings.DEFAULT_UPLOAD_LIMIT_KBPS
             prefs[Keys.cellularDownloadLimitMb] = AppSettings.DEFAULT_CELLULAR_DOWNLOAD_LIMIT_MB
             prefs[Keys.sequentialStreaming] = false
-            prefs[Keys.streamingStrategy] = StreamingStrategy.FAST_SUBPIECE.name
             prefs[Keys.webSeedEnabled] = true
             prefs[Keys.preferTcpSpeed] = true
             prefs[Keys.enableUtp] = false

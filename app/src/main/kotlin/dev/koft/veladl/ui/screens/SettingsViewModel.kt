@@ -28,7 +28,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.SearchSource
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TrackerSubscription
 import dev.koft.veladl.domain.model.parseTrackerLines
 import dev.koft.veladl.domain.plugin.PluginManifest
@@ -229,7 +228,6 @@ class SettingsViewModel(
         enableUtp: Boolean? = null,
         forceEncryption: Boolean? = null,
         ipv6Mode: Ipv6Mode? = null,
-        streamingStrategy: StreamingStrategy? = null,
         webSeedEnabled: Boolean? = null,
         cloudSeedBaseUrl: String? = null,
     ) {
@@ -245,7 +243,6 @@ class SettingsViewModel(
             enableUtp = enableUtp ?: base.enableUtp,
             forceEncryption = forceEncryption ?: base.forceEncryption,
             ipv6Mode = ipv6Mode ?: base.ipv6Mode,
-            streamingStrategy = streamingStrategy ?: base.streamingStrategy,
             webSeedEnabled = webSeedEnabled ?: base.webSeedEnabled,
             cloudSeedBaseUrl = cloudSeedBaseUrl ?: base.cloudSeedBaseUrl,
         )
@@ -349,13 +346,6 @@ class SettingsViewModel(
                 pushEngineConfig(settings = settings)
             }
             refreshDhtStatus()
-        }
-    }
-
-    fun setStreamingStrategy(strategy: StreamingStrategy) {
-        viewModelScope.launch {
-            settingsRepository.setStreamingStrategy(strategy)
-            pushEngineConfig(streamingStrategy = strategy)
         }
     }
 

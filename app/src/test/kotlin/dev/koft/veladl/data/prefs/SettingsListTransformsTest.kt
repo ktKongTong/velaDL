@@ -95,7 +95,6 @@ class SettingsListTransformsTest {
         override suspend fun setStorageMode(mode: dev.koft.veladl.domain.model.DownloadStorageMode) = Unit
         override suspend fun setTorrentEngineId(engineId: String) = Unit
         override suspend fun setSequentialStreaming(enabled: Boolean) = Unit
-        override suspend fun setStreamingStrategy(strategy: dev.koft.veladl.domain.model.StreamingStrategy) = Unit
         override suspend fun setWebSeedEnabled(enabled: Boolean) = Unit
         override suspend fun setCloudSeedBaseUrl(url: String) = Unit
         override suspend fun setMaxConcurrentDownloads(count: Int) = Unit

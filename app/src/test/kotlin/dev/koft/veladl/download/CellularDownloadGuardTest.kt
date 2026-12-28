@@ -7,7 +7,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -91,7 +90,6 @@ class CellularDownloadGuardTest {
         override suspend fun setStorageMode(mode: DownloadStorageMode) = Unit
         override suspend fun setTorrentEngineId(engineId: String) = Unit
         override suspend fun setSequentialStreaming(enabled: Boolean) = Unit
-        override suspend fun setStreamingStrategy(strategy: StreamingStrategy) = Unit
         override suspend fun setWebSeedEnabled(enabled: Boolean) = Unit
         override suspend fun setCloudSeedBaseUrl(url: String) = Unit
         override suspend fun setMaxConcurrentDownloads(count: Int) = Unit

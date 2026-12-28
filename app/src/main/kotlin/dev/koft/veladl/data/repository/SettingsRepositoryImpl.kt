@@ -5,7 +5,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.ScraperProviderKey
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TrackerSubscription
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -27,9 +26,6 @@ class SettingsRepositoryImpl(
 
     override suspend fun setSequentialStreaming(enabled: Boolean) =
         dataStore.setSequentialStreaming(enabled)
-
-    override suspend fun setStreamingStrategy(strategy: StreamingStrategy) =
-        dataStore.setStreamingStrategy(strategy)
 
     override suspend fun setWebSeedEnabled(enabled: Boolean) =
         dataStore.setWebSeedEnabled(enabled)

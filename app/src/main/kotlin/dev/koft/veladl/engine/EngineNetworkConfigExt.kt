@@ -16,7 +16,6 @@ fun EngineNetworkConfig.Companion.fromSettings(
     enableUtp = settings.enableUtp,
     forceEncryption = settings.forceEncryption,
     ipv6Mode = settings.ipv6Mode,
-    streamingStrategy = settings.streamingStrategy,
     webSeedEnabled = settings.webSeedEnabled,
     cloudSeedBaseUrl = settings.cloudSeedBaseUrl,
 )

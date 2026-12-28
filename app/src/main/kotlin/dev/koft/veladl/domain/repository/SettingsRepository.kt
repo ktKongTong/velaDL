@@ -4,7 +4,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.ScraperProviderKey
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TrackerSubscription
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import kotlinx.coroutines.flow.Flow
@@ -16,7 +15,6 @@ interface SettingsRepository {
     suspend fun setStorageMode(mode: DownloadStorageMode)
     suspend fun setTorrentEngineId(engineId: String)
     suspend fun setSequentialStreaming(enabled: Boolean)
-    suspend fun setStreamingStrategy(strategy: StreamingStrategy)
     suspend fun setWebSeedEnabled(enabled: Boolean)
     suspend fun setCloudSeedBaseUrl(url: String)
     suspend fun setMaxConcurrentDownloads(count: Int)

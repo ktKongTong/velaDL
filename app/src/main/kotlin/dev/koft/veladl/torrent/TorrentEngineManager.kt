@@ -16,7 +16,6 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.model.TorrentFileEntry
 import dev.koft.veladl.domain.model.isVideoFileName
@@ -387,8 +386,7 @@ internal data class PieceBlockRange(
 
 /**
  * Tracks 16 KB sub-piece block completion per (infoHash, pieceIndex) from [BlockFinishedAlert]
- * so seek reads can proceed without waiting for an entire multi-megabyte piece SHA-1 check when
- * [StreamingStrategy.FAST_SUBPIECE] is active.
+ * so seek reads can proceed without waiting for an entire multi-megabyte piece SHA-1 check.
  */
 internal class SubpieceBlockTracker {
     private val finishedByHash = ConcurrentHashMap<String, ConcurrentHashMap<Int, BitSet>>()
@@ -517,8 +515,6 @@ class TorrentEngineManager(
     private var forceEncryptionConfig: Boolean = false
     @Volatile
     private var ipv6ModeConfig: Ipv6Mode = Ipv6Mode.AUTO
-    @Volatile
-    private var streamingStrategyConfig: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE
     @Volatile
     private var webSeedEnabledConfig: Boolean = true
     @Volatile
@@ -728,7 +724,7 @@ class TorrentEngineManager(
     private fun buildNetworkSettingsPack(): SettingsPack =
         SettingsPack.defaultSettings().apply {
             // Keep alert_mask intact across both start() and applySettings() so metadata/tracker/DHT alerts are never dropped
-            var alertMaskBits = alert.error_notification
+            val alertMaskBits = alert.error_notification
                 .or_(alert.peer_notification)
                 .or_(alert.port_mapping_notification)
                 .or_(alert.storage_notification)
@@ -738,9 +734,7 @@ class TorrentEngineManager(
                 .or_(alert.dht_notification)
                 .or_(alert.piece_progress_notification)
                 .or_(alert.file_progress_notification)
-            if (streamingStrategyConfig == StreamingStrategy.FAST_SUBPIECE) {
-                alertMaskBits = alertMaskBits.or_(alert.block_progress_notification)
-            }
+                .or_(alert.block_progress_notification)
             setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMaskBits.to_int())
             setBoolean(settings_pack.bool_types.enable_dht.swigValue(), dhtEnabledConfig)
             setBoolean(settings_pack.bool_types.dht_aggressive_lookups.swigValue(), true)
@@ -973,7 +967,6 @@ class TorrentEngineManager(
         val enableUtp = config.enableUtp
         val forceEncryption = config.forceEncryption
         val ipv6Mode = config.ipv6Mode
-        val streamingStrategy = config.streamingStrategy
         val webSeedEnabled = config.webSeedEnabled
         val cloudSeedBaseUrl = config.cloudSeedBaseUrl
         dhtEnabledConfig = dhtEnabled
@@ -986,7 +979,6 @@ class TorrentEngineManager(
         enableUtpConfig = enableUtp
         forceEncryptionConfig = forceEncryption
         ipv6ModeConfig = ipv6Mode
-        streamingStrategyConfig = streamingStrategy
         webSeedEnabledConfig = webSeedEnabled
         cloudSeedBaseUrlConfig = cloudSeedBaseUrl.trim()
         configLoadedFromRepo = true
@@ -1941,7 +1933,6 @@ class TorrentEngineManager(
         val firstPiece = startReq.piece()
         val lastPiece = endReq.piece()
         if ((firstPiece..lastPiece).all { handle.havePiece(it) }) return true
-        if (streamingStrategyConfig != StreamingStrategy.FAST_SUBPIECE) return false
         val pieceBlocks = SubpieceBlockTracker.mapOffsetsToPieceBlocks(
             startPiece = firstPiece,
             startInPiece = startReq.start(),
@@ -2105,10 +2096,8 @@ class TorrentEngineManager(
             handle.setSequentialRange(firstPiece, maxFilePiece)
         }
 
-        val allowSubpiece = streamingStrategyConfig == StreamingStrategy.FAST_SUBPIECE
         val allHaveInitially = (firstPiece..lastPiece).all { handle.havePiece(it) } ||
-            (allowSubpiece &&
-                blockTracker.isRangeReady(hash, pieceBlocks) { handle.havePiece(it) } &&
+            (blockTracker.isRangeReady(hash, pieceBlocks) { handle.havePiece(it) } &&
                 !hasPendingDiskWrites(handle, firstPiece, lastPiece))
         if (allHaveInitially && file.exists() && file.length() >= startByte + clampedLen) {
             if (rangeCoordinator.shouldPrefetch(coordKey, lastPiece + 1, tailStartPiece, maxFilePiece, now, allowTailSeek = isLargeStreamRead)) {
@@ -2142,10 +2131,8 @@ class TorrentEngineManager(
                 if (!handle.isValid || hash in pausedSet || errorMap[hash] != null) {
                     return false
                 }
-                val subpieceNow = streamingStrategyConfig == StreamingStrategy.FAST_SUBPIECE
                 val wholePiecesReady = (firstPiece..lastPiece).all { handle.havePiece(it) }
                 val blocksReady = !wholePiecesReady &&
-                    subpieceNow &&
                     blockTracker.isRangeReady(hash, pieceBlocks) { handle.havePiece(it) }
                 if (wholePiecesReady || blocksReady) {
                     val writingPending = blocksReady && hasPendingDiskWrites(handle, firstPiece, lastPiece)

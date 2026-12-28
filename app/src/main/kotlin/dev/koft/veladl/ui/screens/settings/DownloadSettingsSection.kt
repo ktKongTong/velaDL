@@ -16,7 +16,6 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -43,27 +42,19 @@ import androidx.compose.runtime.setValue
 import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
-import dev.koft.veladl.domain.model.StreamingStrategy
 import dev.koft.veladl.engine.EngineCapability
 import dev.koft.veladl.engine.EngineDescriptor
-import dev.koft.veladl.engine.EngineDiagnostics
 
 @Composable
 internal fun GeneralSectionCard(
     settings: AppSettings,
-    activeEngineDescriptor: EngineDescriptor?,
     onOpenSources: () -> Unit,
     onEditSearchProxy: () -> Unit,
-    onEditStreamingStrategy: (Rect) -> Unit,
 ) {
-    val supportsStreamingStrategy = activeEngineDescriptor?.supports(
-        EngineCapability.STREAMING_STRATEGY,
-    ) ?: false
     val proxySummary = remember(settings.searchProxyUrl) {
         (AppProxyConfig.parse(settings.searchProxyUrl) ?: AppProxyConfig.DIRECT).toSummaryLabel()
     }
 
-    var streamingAnchor by remember { mutableStateOf(Rect.Zero) }
     SettingsTonalCard {
         SettingsValueRow(
             title = "搜索源",
@@ -79,21 +70,6 @@ internal fun GeneralSectionCard(
             icon = Icons.Rounded.VpnKey,
             value = proxySummary,
             onClick = onEditSearchProxy,
-        )
-
-        SettingsDivider(insetStartDp = 52)
-
-        SettingsValueRow(
-            title = "边下边播",
-            icon = Icons.Rounded.PlayCircle,
-            value = if (supportsStreamingStrategy) {
-                streamingStrategyShortLabel(settings.streamingStrategy)
-            } else {
-                "暂不支持"
-            },
-            enabled = supportsStreamingStrategy,
-            modifier = Modifier.onGloballyPositioned { streamingAnchor = it.boundsInRoot() },
-            onClick = { onEditStreamingStrategy(streamingAnchor) },
         )
     }
 }
@@ -308,14 +284,4 @@ internal fun NetworkDiscoverySectionCard(
 internal fun storageModeShortLabel(mode: DownloadStorageMode): String = when (mode) {
     DownloadStorageMode.PRIVATE -> "应用私有目录"
     DownloadStorageMode.PUBLIC_DOWNLOAD -> "Download/velaDL"
-}
-
-internal fun streamingStrategyShortLabel(strategy: StreamingStrategy): String = when (strategy) {
-    StreamingStrategy.FAST_SUBPIECE -> "极速"
-    StreamingStrategy.STRICT_PIECE -> "严格校验"
-}
-
-internal fun streamingStrategyShortDesc(strategy: StreamingStrategy): String = when (strategy) {
-    StreamingStrategy.FAST_SUBPIECE -> "边下边播响应更快"
-    StreamingStrategy.STRICT_PIECE -> "校验完成后再播放，更稳"
 }

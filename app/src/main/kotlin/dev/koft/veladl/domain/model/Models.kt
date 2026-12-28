@@ -51,7 +51,6 @@ data class AppSettings(
     val preferredPlayerPackage: String = "",
     val torrentEngineId: String = EngineId.LIBTORRENT_VALUE,
     val sequentialStreaming: Boolean = false,
-    val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
     val webSeedEnabled: Boolean = true,
     val cloudSeedBaseUrl: String = "",
     val maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_DOWNLOADS,
