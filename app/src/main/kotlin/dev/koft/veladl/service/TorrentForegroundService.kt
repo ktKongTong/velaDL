@@ -14,7 +14,9 @@ import androidx.lifecycle.lifecycleScope
 import dev.koft.veladl.MainActivity
 import dev.koft.veladl.R
 import dev.koft.veladl.data.remote.TrackerListClient
+import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.TaskStatus
+import dev.koft.veladl.domain.model.formatSpeed
 import dev.koft.veladl.domain.model.parseTrackerLines
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
@@ -44,6 +46,8 @@ class TorrentForegroundService : LifecycleService() {
 
     private var syncJob: Job? = null
     private var lastNotificationText: String? = null
+    private var lastNotificationNotifyMs: Long = 0L
+    private var lastActiveCount: Int = -1
     private var idleTicks = 0
 
     override fun onCreate() {
@@ -56,7 +60,7 @@ class TorrentForegroundService : LifecycleService() {
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("磁力引擎与本地流服务运行中"),
+            buildNotification("下载服务运行中"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
@@ -131,26 +135,18 @@ class TorrentForegroundService : LifecycleService() {
 
     private suspend fun updateNotificationFromState(): Boolean {
         val tasks = taskRepository.getAllTasks()
-        val activeCount = tasks.count {
-            it.status == TaskStatus.DOWNLOADING ||
-                it.status == TaskStatus.PLAYABLE ||
-                it.status == TaskStatus.PARSING ||
-                it.status == TaskStatus.WAITING ||
-                it.status == TaskStatus.STREAMING
-        }
+        val activeCount = tasks.count(::isActiveNotificationTask)
         val stream = localStreamServer.status.value
-        val text = buildString {
-            if (stream.activeStreamUrl != null) {
-                append("流服务运行中 · 127.0.0.1:${stream.port}")
-            } else {
-                append("本地流服务就绪 · 127.0.0.1:${stream.port}")
-            }
-            if (activeCount > 0) {
-                append(" · $activeCount 个活跃任务")
-            }
-        }
-        if (text != lastNotificationText) {
+        val text = formatNotificationText(
+            tasks = tasks,
+            isStreaming = stream.activeStreamUrl != null,
+        )
+        val now = System.currentTimeMillis()
+        val countChanged = activeCount != lastActiveCount
+        if (text != lastNotificationText && (countChanged || now - lastNotificationNotifyMs >= NOTIFY_THROTTLE_MS)) {
             lastNotificationText = text
+            lastNotificationNotifyMs = now
+            lastActiveCount = activeCount
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, buildNotification(text))
         }
@@ -190,7 +186,44 @@ class TorrentForegroundService : LifecycleService() {
         const val CHANNEL_ID = "vela_torrent_service"
         const val NOTIFICATION_ID = 1001
         private const val SYNC_INTERVAL_MS = 500L
+        private const val NOTIFY_THROTTLE_MS = 1_000L
         private const val IDLE_STOP_TICKS = 60 // 30s grace period before stopping idle FGS
+
+        internal fun isActiveNotificationTask(task: DownloadTask): Boolean =
+            task.status == TaskStatus.DOWNLOADING ||
+                task.status == TaskStatus.PLAYABLE ||
+                task.status == TaskStatus.PARSING ||
+                task.status == TaskStatus.WAITING ||
+                task.status == TaskStatus.STREAMING
+
+        internal fun formatNotificationText(
+            tasks: List<DownloadTask>,
+            isStreaming: Boolean,
+        ): String {
+            val activeTasks = tasks.filter(::isActiveNotificationTask)
+            val activeCount = activeTasks.size
+            val downloadSpeed = activeTasks.sumOf { it.downloadSpeedBytes.coerceAtLeast(0L) }
+            val uploadSpeed = tasks
+                .filter { it.status != TaskStatus.PAUSED && it.status != TaskStatus.ERROR }
+                .sumOf { it.uploadSpeedBytes.coerceAtLeast(0L) }
+
+            val parts = buildList {
+                if (activeCount > 0) {
+                    add("$activeCount 个任务下载中")
+                }
+                if (downloadSpeed > 0L) {
+                    add("↓ ${formatSpeed(downloadSpeed)}")
+                }
+                if (uploadSpeed > 0L) {
+                    add("↑ ${formatSpeed(uploadSpeed)}")
+                }
+            }
+            return when {
+                parts.isNotEmpty() -> parts.joinToString(" · ")
+                isStreaming -> "正在播放"
+                else -> "下载服务运行中"
+            }
+        }
 
         fun ensureRunning(context: Context) {
             val intent = Intent(context, TorrentForegroundService::class.java)
