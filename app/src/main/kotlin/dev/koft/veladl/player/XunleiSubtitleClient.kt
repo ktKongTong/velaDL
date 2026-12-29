@@ -3,21 +3,29 @@ package dev.koft.veladl.player
 import androidx.compose.runtime.Immutable
 import dev.koft.veladl.domain.media.ReleaseTitleParser
 import dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 @Immutable
 data class OnlineSubtitleCandidate(
@@ -50,23 +58,23 @@ data class OnlineSubtitleCandidate(
 
 @Serializable
 private data class XunleiSubtitleResponse(
-    val code: Int = -1,
-    val data: List<XunleiSubtitleDto> = emptyList(),
+    val code: Int? = -1,
+    val data: List<XunleiSubtitleDto>? = null,
 )
 
 @Serializable
 private data class XunleiSubtitleDto(
-    val cid: String = "",
-    val gcid: String = "",
-    val url: String = "",
-    val ext: String = "",
-    val name: String = "",
-    val duration: Long = 0L,
-    val languages: List<String> = emptyList(),
-    val source: Int = 0,
-    val score: Int = 0,
-    @SerialName("fingerprintf_score") val fingerprintScore: Int = 0,
-    @SerialName("extra_name") val extraName: String = "",
+    val cid: String? = null,
+    val gcid: String? = null,
+    val url: String? = null,
+    val ext: String? = null,
+    val name: String? = null,
+    val duration: Long? = null,
+    val languages: List<String?>? = null,
+    val source: Int? = null,
+    val score: Int? = null,
+    @SerialName("fingerprintf_score") val fingerprintScore: Int? = null,
+    @SerialName("extra_name") val extraName: String? = null,
 )
 
 /**
@@ -132,33 +140,44 @@ object XunleiCidHasher {
  */
 class XunleiSubtitleClient(
     private val okHttpClient: OkHttpClient,
-    private val json: Json,
+    json: Json,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) {
+    private val lenientJson = Json(json) {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
     suspend fun search(
         query: String,
         cid: String? = null,
         fallbackQuery: String? = null,
-    ): Result<List<OnlineSubtitleCandidate>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmedQuery = query.trim()
-            val normalizedCid = cid?.trim()?.takeIf { it.length == 40 }
-            require(trimmedQuery.isNotBlank() || normalizedCid != null) { "请输入字幕搜索关键词" }
+    ): Result<List<OnlineSubtitleCandidate>> = try {
+        val trimmedQuery = query.trim()
+        val normalizedCid = cid?.trim()?.takeIf { it.length == 40 }
+        require(trimmedQuery.isNotBlank() || normalizedCid != null) { "请输入字幕搜索关键词" }
 
-            val primary = fetchCandidates(name = trimmedQuery, cid = normalizedCid)
-            if (primary.isNotEmpty()) return@runCatching primary
-
+        val primary = fetchCandidates(name = trimmedQuery, cid = normalizedCid)
+        if (primary.isNotEmpty()) {
+            Result.success(primary)
+        } else {
             val fallback = fallbackQuery?.trim()?.takeIf {
                 it.isNotBlank() && !it.equals(trimmedQuery, ignoreCase = true)
             }
             if (fallback != null) {
-                return@runCatching fetchCandidates(name = fallback, cid = null)
+                Result.success(fetchCandidates(name = fallback, cid = null))
+            } else {
+                Result.success(emptyList())
             }
-            emptyList()
         }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
-    private fun fetchCandidates(name: String, cid: String?): List<OnlineSubtitleCandidate> {
+    private suspend fun fetchCandidates(name: String, cid: String?): List<OnlineSubtitleCandidate> {
         val base = baseUrl.trimEnd('/').toHttpUrlOrNull()
             ?: error("无效的字幕服务地址")
         val url = base.newBuilder()
@@ -174,7 +193,7 @@ class XunleiSubtitleClient(
             .get()
             .build()
 
-        val bodyText = okHttpClient.newCall(request).execute().use { response ->
+        val bodyText = executeCancellable(request) { response ->
             if (!response.isSuccessful) {
                 error("字幕搜索失败：HTTP ${response.code}")
             }
@@ -182,38 +201,41 @@ class XunleiSubtitleClient(
             String(bytes, Charsets.UTF_8)
         }
 
-        val parsed = json.decodeFromString<XunleiSubtitleResponse>(bodyText)
-        if (parsed.code != 0 && parsed.data.isEmpty()) {
-            error("字幕接口返回错误 (${parsed.code})")
+        val parsed = lenientJson.decodeFromString<XunleiSubtitleResponse>(bodyText)
+        val items = parsed.data.orEmpty()
+        val code = parsed.code ?: -1
+        if (code != 0 && items.isEmpty()) {
+            error("字幕接口返回错误 ($code)")
         }
 
         val seenUrls = HashSet<String>()
-        return parsed.data.asSequence()
-            .filter { dto ->
-                val rawUrl = dto.url.trim()
-                val httpUrl = rawUrl.toHttpUrlOrNull() ?: return@filter false
-                val schemeOk = httpUrl.scheme == "http" || httpUrl.scheme == "https"
-                val ext = resolveExtension(dto.ext, dto.name, rawUrl)
-                val supported = ext in SUPPORTED_DOWNLOAD_EXTS
-                schemeOk && supported && seenUrls.add(rawUrl)
-            }
-            .map { dto ->
-                val rawUrl = dto.url.trim()
-                val ext = resolveExtension(dto.ext, dto.name, rawUrl)
-                val displayName = dto.name.trim().ifBlank {
+        val seenIds = HashSet<String>()
+        return items.asSequence()
+            .mapNotNull { dto ->
+                val rawUrl = dto.url?.trim().orEmpty()
+                val httpUrl = rawUrl.toHttpUrlOrNull() ?: return@mapNotNull null
+                if (httpUrl.scheme != "http" && httpUrl.scheme != "https") return@mapNotNull null
+                val rawName = dto.name?.trim().orEmpty()
+                val ext = resolveExtension(dto.ext.orEmpty(), rawName, rawUrl)
+                if (ext !in SUPPORTED_DOWNLOAD_EXTS) return@mapNotNull null
+                if (!seenUrls.add(rawUrl)) return@mapNotNull null
+                // Derive id from rawUrl (matching downloadToCache) so distinct URLs sharing a CID
+                // never produce duplicate LazyColumn keys.
+                val id = "online:${shortHash(rawUrl)}"
+                if (!seenIds.add(id)) return@mapNotNull null
+                val displayName = rawName.ifBlank {
                     rawUrl.substringAfterLast('/').substringBefore('?').ifBlank { "subtitle.$ext" }
                 }
-                val idSeed = dto.cid.trim().ifBlank { rawUrl }
                 OnlineSubtitleCandidate(
-                    id = "online:${shortHash(idSeed)}",
+                    id = id,
                     name = displayName,
                     url = rawUrl,
                     ext = ext,
-                    languages = dto.languages.filter { it.isNotBlank() },
-                    extraName = dto.extraName.trim(),
-                    score = dto.score,
-                    fingerprintScore = dto.fingerprintScore,
-                    durationMs = dto.duration.coerceAtLeast(0L),
+                    languages = dto.languages.orEmpty().mapNotNull { it?.trim()?.takeIf(String::isNotBlank) },
+                    extraName = dto.extraName?.trim().orEmpty(),
+                    score = dto.score ?: 0,
+                    fingerprintScore = dto.fingerprintScore ?: 0,
+                    durationMs = (dto.duration ?: 0L).coerceAtLeast(0L),
                 )
             }
             .sortedWith(
@@ -230,28 +252,28 @@ class XunleiSubtitleClient(
     suspend fun downloadToCache(
         candidate: OnlineSubtitleCandidate,
         cacheDir: File,
-    ): Result<PlayerSubtitleItem> = withContext(Dispatchers.IO) {
-        runCatching {
-            val httpUrl = candidate.url.toHttpUrlOrNull()
-                ?: error("无效的字幕下载链接")
-            require(httpUrl.scheme == "http" || httpUrl.scheme == "https") {
-                "不支持的字幕链接协议"
+    ): Result<PlayerSubtitleItem> = try {
+        val httpUrl = candidate.url.toHttpUrlOrNull()
+            ?: error("无效的字幕下载链接")
+        require(httpUrl.scheme == "http" || httpUrl.scheme == "https") {
+            "不支持的字幕链接协议"
+        }
+
+        val request = Request.Builder()
+            .url(httpUrl)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+
+        val rawBytes = executeCancellable(request) { response ->
+            if (!response.isSuccessful) {
+                error("下载字幕失败：HTTP ${response.code}")
             }
+            readBounded(response.body.byteStream(), MAX_SUBTITLE_BYTES)
+        }
+        require(rawBytes.isNotEmpty()) { "下载的字幕文件为空" }
 
-            val request = Request.Builder()
-                .url(httpUrl)
-                .header("User-Agent", USER_AGENT)
-                .get()
-                .build()
-
-            val rawBytes = okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("下载字幕失败：HTTP ${response.code}")
-                }
-                readBounded(response.body.byteStream(), MAX_SUBTITLE_BYTES)
-            }
-            require(rawBytes.isNotEmpty()) { "下载的字幕文件为空" }
-
+        val item = withContext(Dispatchers.IO) {
             val (resolvedName, contentBytes) = if (looksLikeZip(rawBytes) || candidate.ext.equals("zip", ignoreCase = true)) {
                 extractFirstSubtitleFromZip(rawBytes)
                     ?: error("压缩包内未找到支持的文本字幕")
@@ -285,6 +307,39 @@ class XunleiSubtitleClient(
                 isLocalFile = true,
             )
         }
+        Result.success(item)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
+    private suspend fun <T> executeCancellable(
+        request: Request,
+        onResponse: (Response) -> T,
+    ): T = suspendCancellableCoroutine { cont ->
+        val call = okHttpClient.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val value = response.use(onResponse)
+                    if (cont.isActive) {
+                        cont.resume(value)
+                    }
+                } catch (t: Throwable) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(t)
+                    }
+                }
+            }
+        })
     }
 
     private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray {
@@ -310,23 +365,28 @@ class XunleiSubtitleClient(
 
     private fun extractFirstSubtitleFromZip(zipBytes: ByteArray): Pair<String, ByteArray>? {
         var fallback: Pair<String, ByteArray>? = null
+        var entryCount = 0
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            while (true) {
+            while (entryCount < MAX_ZIP_ENTRIES) {
                 val entry = zis.nextEntry ?: break
+                entryCount++
                 if (entry.isDirectory) continue
                 val baseName = entry.name.replace('\\', '/').substringAfterLast('/')
                 if (baseName.isBlank() || baseName.contains("..") || !SubtitleSupport.isSupportedTextSubtitle(baseName)) {
                     continue
                 }
+                val lang = SubtitleSupport.guessSubtitleLanguage(baseName)
+                val isPreferredZh = lang == "zh-Hans" || lang == "zh"
+                // Skip decompressing non-Chinese entries once a fallback subtitle is already captured.
+                if (fallback != null && !isPreferredZh) {
+                    continue
+                }
                 val bytes = readBounded(zis, MAX_SUBTITLE_BYTES)
                 if (bytes.isEmpty()) continue
-                val lang = SubtitleSupport.guessSubtitleLanguage(baseName)
-                if (lang == "zh-Hans" || lang == "zh") {
+                if (isPreferredZh) {
                     return baseName to bytes
                 }
-                if (fallback == null) {
-                    fallback = baseName to bytes
-                }
+                fallback = baseName to bytes
             }
         }
         return fallback
@@ -363,6 +423,7 @@ class XunleiSubtitleClient(
         private const val USER_AGENT = "velaDL/1.0 (Android)"
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         private const val MAX_SUBTITLE_BYTES = MAX_AUTO_SUBTITLE_BYTES.toInt()
+        private const val MAX_ZIP_ENTRIES = 64
         private val SUPPORTED_DOWNLOAD_EXTS = setOf("srt", "ass", "ssa", "vtt", "zip")
 
         fun buildDefaultQuery(fileName: String, title: String): String {

@@ -250,6 +250,10 @@ fun PlayerScreen(
     val latestOnSetSpeed by rememberUpdatedState(onSetSpeed)
     val latestOnSetTempSpeed by rememberUpdatedState(onSetTemporarySpeed)
     val latestOnSetAspect by rememberUpdatedState(onSetAspectMode)
+    val handleSetLongPressDefaultSpeed: (Float) -> Unit = { speed ->
+        lastTemporarySpeed = null
+        onSetLongPressDefaultSpeed(speed)
+    }
 
     // Hide controls and reset active scrubbing when entering PiP.
     LaunchedEffect(state.isInPipMode) {
@@ -728,6 +732,7 @@ fun PlayerScreen(
             ) {
                 PlayerBottomBar(
                     state = state,
+                    isCompact = isCompactScreen,
                     isScrubbing = isScrubbingBar,
                     scrubRatio = scrubBarRatio,
                     onScrubStart = { ratio ->
@@ -1056,10 +1061,10 @@ fun PlayerScreen(
                     PlayerOverlayPanelContent(
                         sheet = sheet,
                         isSideDrawer = true,
-                        showAspectInMore = false,
+                        showAspectInMore = isCompactScreen,
                         state = state,
                         onSetSpeed = onSetSpeed,
-                        onSetLongPressDefaultSpeed = onSetLongPressDefaultSpeed,
+                        onSetLongPressDefaultSpeed = handleSetLongPressDefaultSpeed,
                         onSetAspectMode = onSetAspectMode,
                         onSetOrientationMode = onSetOrientationMode,
                         onSelectAudioTrack = onSelectAudioTrack,
@@ -1092,7 +1097,7 @@ fun PlayerScreen(
                         showAspectInMore = isCompactScreen,
                         state = state,
                         onSetSpeed = onSetSpeed,
-                        onSetLongPressDefaultSpeed = onSetLongPressDefaultSpeed,
+                        onSetLongPressDefaultSpeed = handleSetLongPressDefaultSpeed,
                         onSetAspectMode = onSetAspectMode,
                         onSetOrientationMode = onSetOrientationMode,
                         onSelectAudioTrack = onSelectAudioTrack,
@@ -1540,6 +1545,7 @@ private fun rememberSystemStatus(): SystemStatus {
 @Composable
 private fun PlayerBottomBar(
     state: PlayerUiState,
+    isCompact: Boolean,
     isScrubbing: Boolean,
     scrubRatio: Float,
     onScrubStart: (Float) -> Unit,
@@ -1628,8 +1634,7 @@ private fun PlayerBottomBar(
         }
 
         // Action row: left transport + lightweight streaming rate; right borderless text actions + rotate.
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val isCompact = maxWidth < 460.dp
+        Box(modifier = Modifier.fillMaxWidth()) {
             val epIndex = state.episodes.indexOfFirst { it.fileIndex == state.currentFileIndex }
             val speedModified = abs(state.playbackSpeed - 1.0f) > 0.01f
             val speedLabel = if (speedModified) PlayerGestures.formatSpeedLabel(state.playbackSpeed) else "倍速"

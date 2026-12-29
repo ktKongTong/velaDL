@@ -167,13 +167,21 @@ object SubtitleSupport {
      * Copies a local subtitle file into app-private cache while transcoding GB18030/UTF-16 into
      * UTF-8 so Media3 displays Chinese text cleanly.
      */
-    fun normalizeLocalFileToUtf8(context: Context, sourceFile: File, cacheKey: String): File {
+    fun normalizeLocalFileToUtf8(context: Context, sourceFile: File, cacheKey: String): File =
+        normalizeLocalFileIntoDir(sourceFile, subtitleCacheDir(context, cacheKey))
+
+    internal fun normalizeLocalFileIntoDir(sourceFile: File, targetDir: File): File {
         if (!sourceFile.isFile || sourceFile.length() <= 0L || sourceFile.length() > MAX_SUBTITLE_BYTES) {
             return sourceFile
         }
-        val dir = subtitleCacheDir(context, cacheKey)
+        val alreadyInCacheDir = runCatching {
+            sourceFile.parentFile?.canonicalFile == targetDir.canonicalFile
+        }.getOrDefault(false)
+        if (alreadyInCacheDir) {
+            return sourceFile
+        }
         val safeName = sanitizeFileName(sourceFile.name)
-        val outFile = File(dir, "utf8_$safeName")
+        val outFile = File(targetDir, "utf8_$safeName")
         if (outFile.exists() && outFile.lastModified() >= sourceFile.lastModified() && outFile.length() > 0L) {
             return outFile
         }

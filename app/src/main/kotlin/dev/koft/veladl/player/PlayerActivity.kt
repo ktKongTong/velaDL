@@ -628,7 +628,13 @@ class PlayerActivity : ComponentActivity() {
         val next = when (uiState.orientationMode) {
             PlayerOrientationMode.LANDSCAPE -> PlayerOrientationMode.PORTRAIT
             PlayerOrientationMode.PORTRAIT -> PlayerOrientationMode.LANDSCAPE
-            PlayerOrientationMode.AUTO -> PlayerOrientationMode.LANDSCAPE
+            PlayerOrientationMode.AUTO -> {
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    PlayerOrientationMode.PORTRAIT
+                } else {
+                    PlayerOrientationMode.LANDSCAPE
+                }
+            }
         }
         applyOrientationMode(next)
     }

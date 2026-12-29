@@ -112,6 +112,95 @@ class XunleiSubtitleClientTest {
     }
 
     @Test
+    fun `search keeps distinct urls sharing a cid with unique ids and deduplicates identical urls`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val sharedCid = "9".repeat(40)
+            val responseJson = """
+                {
+                  "code": 0,
+                  "data": [
+                    {
+                      "cid": "$sharedCid",
+                      "url": "$baseUrl/sub/a.srt",
+                      "ext": "srt",
+                      "name": "Show.A.srt"
+                    },
+                    {
+                      "cid": "$sharedCid",
+                      "url": "$baseUrl/sub/b.srt",
+                      "ext": "srt",
+                      "name": "Show.B.srt"
+                    },
+                    {
+                      "cid": "$sharedCid",
+                      "url": "$baseUrl/sub/a.srt",
+                      "ext": "srt",
+                      "name": "Show.A.duplicate.srt"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            server.enqueue(MockResponse.Builder().code(200).body(responseJson).build())
+
+            val client = XunleiSubtitleClient(OkHttpClient(), json, baseUrl = baseUrl)
+            val list = client.search(query = "Show").getOrThrow()
+            assertEquals(2, list.size)
+            assertEquals(2, list.map { it.id }.toSet().size)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `search tolerates explicit null json fields`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            server.enqueue(MockResponse.Builder().code(200).body("""{"code":0,"data":null}""").build())
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(
+                        """
+                        {
+                          "code": 0,
+                          "data": [
+                            {
+                              "cid": null,
+                              "url": "$baseUrl/sub/nullsafe.srt",
+                              "ext": null,
+                              "name": "NullSafe.srt",
+                              "duration": null,
+                              "languages": [null, "简体中文"],
+                              "score": null,
+                              "fingerprintf_score": null,
+                              "extra_name": null
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    .build(),
+            )
+
+            val client = XunleiSubtitleClient(OkHttpClient(), json, baseUrl = baseUrl)
+            assertTrue(client.search(query = "NullData").getOrThrow().isEmpty())
+            val list = client.search(query = "NullFields").getOrThrow()
+            assertEquals(1, list.size)
+            assertEquals("srt", list[0].ext)
+            assertEquals(listOf("简体中文"), list[0].languages)
+            assertEquals("", list[0].extraName)
+            assertEquals(0, list[0].score)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `downloadToCache normalizes gb18030 srt and extracts chinese subtitle from zip`() = runTest {
         val server = MockWebServer()
         server.start()

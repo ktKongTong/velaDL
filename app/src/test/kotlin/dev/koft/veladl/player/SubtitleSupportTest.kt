@@ -185,4 +185,36 @@ class SubtitleSupportTest {
         )
         assertTrue(subsNoFallback.isEmpty())
     }
+
+    @Test
+    fun `normalizeLocalFileIntoDir skips files already inside target cache dir`() {
+        val externalDir = File.createTempFile("vela_ext_sub", "").apply {
+            delete()
+            mkdirs()
+        }
+        val cacheDir = File.createTempFile("vela_cache_sub", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val sample = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
+            val externalFile = File(externalDir, "episode.srt").apply {
+                writeBytes(sample.toByteArray(Charset.forName("GB18030")))
+            }
+
+            // First call normalizes an external file into cacheDir with utf8_ prefix.
+            val normalized = SubtitleSupport.normalizeLocalFileIntoDir(externalFile, cacheDir)
+            assertEquals(cacheDir.canonicalFile, normalized.parentFile?.canonicalFile)
+            assertEquals("utf8_episode.srt", normalized.name)
+            assertEquals(sample, normalized.readText(StandardCharsets.UTF_8))
+
+            // Second call on the cached file must return it unchanged without utf8_utf8_ stacking.
+            val secondPass = SubtitleSupport.normalizeLocalFileIntoDir(normalized, cacheDir)
+            assertEquals(normalized.canonicalFile, secondPass.canonicalFile)
+            assertEquals(listOf("utf8_episode.srt"), cacheDir.list()?.toList())
+        } finally {
+            externalDir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
 }
