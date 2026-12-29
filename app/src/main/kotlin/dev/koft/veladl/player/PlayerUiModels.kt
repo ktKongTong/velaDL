@@ -19,6 +19,7 @@ data class PlayerTrackOption(
     val id: String,
     val label: String,
     val detail: String = "",
+    val sourceTag: String = "",
     val selected: Boolean = false,
     val isExternal: Boolean = false,
     val groupIndex: Int = -1,
@@ -65,7 +66,8 @@ data class PlayerUiState(
 )
 
 internal sealed interface PlayerOverlaySheet {
+    data object Subtitles : PlayerOverlaySheet
     data object Speed : PlayerOverlaySheet
-    data object Tracks : PlayerOverlaySheet
     data object Episodes : PlayerOverlaySheet
+    data object More : PlayerOverlaySheet
 }

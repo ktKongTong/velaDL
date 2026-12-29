@@ -21,15 +21,6 @@ class PlayerGesturesTest {
     }
 
     @Test
-    fun `shouldLockLongPressSpeed triggers past downward threshold`() {
-        assertFalse(PlayerGestures.shouldLockLongPressSpeed(0f, 90f))
-        assertFalse(PlayerGestures.shouldLockLongPressSpeed(-120f, 90f))
-        assertFalse(PlayerGestures.shouldLockLongPressSpeed(89.9f, 90f))
-        assertTrue(PlayerGestures.shouldLockLongPressSpeed(90f, 90f))
-        assertTrue(PlayerGestures.shouldLockLongPressSpeed(140f, 90f))
-    }
-
-    @Test
     fun `computeSeekDeltaMs scales with video duration and clamps safely`() {
         assertEquals(0L, PlayerGestures.computeSeekDeltaMs(200f, 0f, 100_000L))
         assertEquals(0L, PlayerGestures.computeSeekDeltaMs(200f, 1000f, 0L))

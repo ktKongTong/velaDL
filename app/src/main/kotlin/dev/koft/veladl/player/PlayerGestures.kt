@@ -55,15 +55,6 @@ object PlayerGestures {
         SPEED_PRESETS.indices.minByOrNull { abs(SPEED_PRESETS[it] - speed) } ?: 2
 
     /**
-     * Returns true when the user drags downward past [thresholdPx] during a long-press speed
-     * boost, signaling "release here to lock the chosen speed".
-     */
-    fun shouldLockLongPressSpeed(dragDeltaY: Float, thresholdPx: Float): Boolean {
-        if (thresholdPx <= 0f) return false
-        return dragDeltaY >= thresholdPx
-    }
-
-    /**
      * Converts a horizontal seek swipe delta to milliseconds. Full-screen width maps to a
      * bounded window (at most 180s, scaled gently for shorter videos) so scrubbing feels precise.
      */

@@ -213,8 +213,8 @@ class PlayerActivity : ComponentActivity() {
                     onTogglePlayPause = ::togglePlayPause,
                     onSeekTo = ::seekTo,
                     onSeekBy = ::seekBy,
-                    onSetSpeed = { speed, showLockedNotice ->
-                        setPlaybackSpeed(speed, showLockedNotice)
+                    onSetSpeed = { speed ->
+                        setPlaybackSpeed(speed)
                     },
                     onSetTemporarySpeed = { speed ->
                         player.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 4.0f))
@@ -226,7 +226,6 @@ class PlayerActivity : ComponentActivity() {
                             noticeMessage = "长按默认倍速：${PlayerGestures.formatSpeedLabel(speed)}",
                         )
                     },
-                    onCycleAspectMode = ::cycleAspectMode,
                     onSetAspectMode = { mode ->
                         uiState = uiState.copy(
                             aspectMode = mode,
@@ -248,6 +247,7 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onSelectAudioTrack = ::selectAudioTrack,
                     onSelectSubtitleTrack = ::selectSubtitleTrack,
+                    onSetSubtitlesEnabled = ::setSubtitlesEnabled,
                     onImportLocalSubtitle = {
                         runCatching {
                             openSubtitleLauncher.launch(arrayOf("*/*"))
@@ -590,29 +590,10 @@ class PlayerActivity : ComponentActivity() {
         seekTo(player.currentPosition + deltaMs)
     }
 
-    private fun setPlaybackSpeed(speed: Float, showLockedNotice: Boolean) {
+    private fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 4.0f)
         player.playbackParameters = PlaybackParameters(clamped)
-        uiState = uiState.copy(
-            playbackSpeed = clamped,
-            noticeMessage = if (showLockedNotice) {
-                "已锁定倍速 ${PlayerGestures.formatSpeedLabel(clamped)}"
-            } else {
-                uiState.noticeMessage
-            },
-        )
-    }
-
-    private fun cycleAspectMode() {
-        val next = when (uiState.aspectMode) {
-            PlayerAspectMode.FIT -> PlayerAspectMode.ZOOM
-            PlayerAspectMode.ZOOM -> PlayerAspectMode.FILL
-            PlayerAspectMode.FILL -> PlayerAspectMode.FIT
-        }
-        uiState = uiState.copy(
-            aspectMode = next,
-            noticeMessage = "画面比例：${next.label}",
-        )
+        uiState = uiState.copy(playbackSpeed = clamped)
     }
 
     private fun toggleOrientationMode() {
@@ -692,15 +673,29 @@ class PlayerActivity : ComponentActivity() {
                         trackIndex = trackIdx,
                     )
                 } else {
-                    val extMatch = externalSubtitles.firstOrNull { it.id == format.id }
-                    val detailParts = buildList {
-                        if (extMatch != null) add("外挂字幕") else add("内嵌")
-                        if (!lang.isNullOrBlank() && lang != label) add(lang)
+                    val extMatch = externalSubtitles.firstOrNull { ext ->
+                        format.id == ext.id || (format.id?.endsWith(":${ext.id}") == true)
                     }
+                    val sourceTag = when {
+                        extMatch == null -> "内嵌"
+                        extMatch.isLocalFile -> "本地"
+                        else -> "任务"
+                    }
+                    val langDisplay = SubtitleSupport.formatLanguageDisplayName(extMatch?.language ?: lang)
+                    val formatLabel = SubtitleSupport.formatSubtitleFormatLabel(
+                        mimeType = extMatch?.mimeType ?: format.sampleMimeType,
+                        fileName = extMatch?.label ?: format.label,
+                    )
+                    val detailParts = buildList {
+                        if (!langDisplay.isNullOrBlank()) add(langDisplay)
+                        if (!formatLabel.isNullOrBlank()) add(formatLabel)
+                    }
+                    val trackId = extMatch?.id ?: format.id ?: "text:$groupIdx:$trackIdx"
                     subtitleOptions += PlayerTrackOption(
-                        id = format.id ?: "text:$groupIdx:$trackIdx",
+                        id = trackId,
                         label = extMatch?.label ?: label,
                         detail = detailParts.joinToString(" · "),
+                        sourceTag = sourceTag,
                         selected = isSelected && !uiState.subtitlesDisabled,
                         isExternal = extMatch != null,
                         groupIndex = groupIdx,
@@ -714,10 +709,17 @@ class PlayerActivity : ComponentActivity() {
         // Also surface any external subtitle not yet reflected in currentTracks (e.g. during initial load).
         for (ext in externalSubtitles) {
             if (subtitleOptions.none { it.id == ext.id }) {
+                val langDisplay = SubtitleSupport.formatLanguageDisplayName(ext.language)
+                val formatLabel = SubtitleSupport.formatSubtitleFormatLabel(ext.mimeType, ext.label)
+                val detailParts = buildList {
+                    if (!langDisplay.isNullOrBlank()) add(langDisplay)
+                    if (!formatLabel.isNullOrBlank()) add(formatLabel)
+                }
                 subtitleOptions += PlayerTrackOption(
                     id = ext.id,
                     label = ext.label,
-                    detail = if (ext.isLocalFile) "外挂字幕" else "任务字幕",
+                    detail = detailParts.joinToString(" · "),
+                    sourceTag = if (ext.isLocalFile) "本地" else "任务",
                     selected = !uiState.subtitlesDisabled && uiState.selectedExternalSubtitleId == ext.id,
                     isExternal = true,
                     subtitleUri = ext.uri,
@@ -739,6 +741,26 @@ class PlayerActivity : ComponentActivity() {
             .setOverrideForType(override)
             .build()
         refreshTracks()
+    }
+
+    private fun setSubtitlesEnabled(enabled: Boolean) {
+        if (!enabled) {
+            selectSubtitleTrack(null)
+            return
+        }
+        val preferred = uiState.subtitleTracks.firstOrNull { it.selected }
+            ?: uiState.subtitleTracks.firstOrNull { it.id == uiState.selectedExternalSubtitleId }
+            ?: uiState.subtitleTracks.firstOrNull()
+        if (preferred != null) {
+            selectSubtitleTrack(preferred)
+        } else {
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+            uiState = uiState.copy(subtitlesDisabled = false)
+            refreshTracks()
+        }
     }
 
     private fun selectSubtitleTrack(option: PlayerTrackOption?) {

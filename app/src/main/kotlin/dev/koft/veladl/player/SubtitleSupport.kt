@@ -248,6 +248,40 @@ object SubtitleSupport {
         }
     }
 
+    fun formatLanguageDisplayName(langCode: String?): String? {
+        val code = langCode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "und" } ?: return null
+        return when {
+            code == "zh-hans" || code == "zh-cn" || code == "chs" || code == "sc" -> "简体中文"
+            code == "zh-hant" || code == "zh-tw" || code == "zh-hk" || code == "cht" || code == "tc" -> "繁体中文"
+            code.startsWith("zh") || code == "chi" || code == "zho" -> "中文"
+            code.startsWith("en") || code == "eng" -> "英语"
+            code.startsWith("ja") || code == "jpn" -> "日语"
+            code.startsWith("ko") || code == "kor" -> "韩语"
+            code.startsWith("fr") || code == "fra" || code == "fre" -> "法语"
+            code.startsWith("de") || code == "deu" || code == "ger" -> "德语"
+            code.startsWith("es") || code == "spa" -> "西班牙语"
+            code.startsWith("ru") || code == "rus" -> "俄语"
+            else -> code.uppercase()
+        }
+    }
+
+    fun formatSubtitleFormatLabel(mimeType: String?, fileName: String? = null): String? {
+        val fromExt = fileName?.substringAfterLast('.', "")?.trim()?.uppercase()
+            ?.takeIf { it in setOf("ASS", "SSA", "SRT", "VTT", "SUP", "PGS", "SUB", "IDX") }
+        if (fromExt != null) return fromExt
+        return when (mimeType?.lowercase()) {
+            MimeTypes.TEXT_SSA -> "ASS"
+            MimeTypes.APPLICATION_SUBRIP -> "SRT"
+            MimeTypes.TEXT_VTT -> "VTT"
+            MimeTypes.APPLICATION_PGS -> "PGS"
+            MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+            MimeTypes.APPLICATION_VOBSUB -> "VobSub"
+            MimeTypes.APPLICATION_TX3G -> "TX3G"
+            MimeTypes.APPLICATION_TTML -> "TTML"
+            else -> mimeType?.substringAfter('/')?.uppercase()?.takeIf { it.isNotBlank() }
+        }
+    }
+
     private fun subtitleCacheDir(context: Context, cacheKey: String): File {
         val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "misc" }
         return File(context.filesDir, "subtitles/$safeKey").apply { mkdirs() }
