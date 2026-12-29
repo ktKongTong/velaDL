@@ -9,6 +9,18 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ktKongTong/velaDL/releases/latest">
+    <img src="https://img.shields.io/github/v/release/ktKongTong/velaDL?label=Release" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/ktKongTong/velaDL/releases">
+    <img src="https://img.shields.io/github/downloads/ktKongTong/velaDL/total?label=Downloads" alt="GitHub Release Downloads" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/ktKongTong/velaDL?label=License" alt="GPL-3.0 License" />
+  </a>
+</p>
+
+<p align="center">
   <a href="https://veladl.koft.dev/docs">使用文档</a> ·
   <a href="https://github.com/ktkongtong/velaDL/releases">下载 APK</a>
 </p>
@@ -23,3 +35,7 @@
 ## 文档
 
 详细的使用说明、搜索源配置与自部署指引、元数据刮削设置、下载引擎介绍以及版本规划，请前往 [velaDL 文档](https://veladl.koft.dev/docs) 查看。
+
+## 许可证
+
+本项目基于 [GNU General Public License v3.0](LICENSE) 开源。
