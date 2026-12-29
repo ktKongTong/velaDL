@@ -34,7 +34,7 @@ const workerConfig = {
   compatibilityDate: "2026-12-01",
   assets: {
     notFoundHandling: "404-page",
-    runWorkerFirst: ["/releases/*"],
+    runWorkerFirst: ["/releases/latest", "/releases/*"],
   },
   env: {
     ASSETS: { type: "assets" },

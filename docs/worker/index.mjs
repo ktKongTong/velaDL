@@ -5,6 +5,7 @@ const CORS_HEADERS = {
 };
 
 const RELEASES_PREFIX = "releases/";
+const LATEST_POINTER_KEY = "releases/latest.json";
 
 function inferContentType(key) {
   const lower = key.toLowerCase();
@@ -16,6 +17,7 @@ function inferContentType(key) {
 
 function cacheControlFor(key) {
   const lower = key.toLowerCase();
+  if (lower === LATEST_POINTER_KEY) return "public, max-age=60, s-maxage=60";
   if (lower.endsWith(".apk")) return "public, max-age=86400, s-maxage=604800";
   if (lower.endsWith(".txt") || lower.endsWith(".json")) return "public, max-age=300, s-maxage=300";
   return "public, max-age=3600, s-maxage=3600";
@@ -170,9 +172,82 @@ async function handleReleaseRequest(request, env, ctx, url) {
   return response;
 }
 
+async function loadLatestPointer(env, ctx, origin) {
+  const cache = caches.default;
+  const cacheKey = new Request(`${origin}/${LATEST_POINTER_KEY}`, { method: "GET" });
+  let response = await cache.match(cacheKey);
+  if (!response) {
+    const object = await env.R2.get(LATEST_POINTER_KEY);
+    if (!object) return null;
+    const headers = buildObjectHeaders(object, LATEST_POINTER_KEY);
+    response = new Response(object.body, { status: 200, headers });
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function handleLatestAlias(request, env, ctx, url) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { ...CORS_HEADERS, Allow: "GET, HEAD, OPTIONS" },
+    });
+  }
+  if (!env.R2) {
+    return new Response("R2 binding not configured", {
+      status: 503,
+      headers: { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+
+  const latest = await loadLatestPointer(env, ctx, url.origin);
+  if (!latest || typeof latest.apkUrl !== "string" || !latest.apkUrl.startsWith("/releases/")) {
+    return new Response("Latest release not found", {
+      status: 404,
+      headers: { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+
+  const suffix = url.pathname.replace(/^\/releases\/latest\/?/, "");
+  let targetPath = null;
+  if (suffix === "" || suffix === "apk" || suffix.toLowerCase().endsWith(".apk")) {
+    targetPath = latest.apkUrl;
+  } else if (suffix === "sha256sums.txt" && typeof latest.sha256sumsUrl === "string" && latest.sha256sumsUrl.startsWith("/releases/")) {
+    targetPath = latest.sha256sumsUrl;
+  } else if (suffix === "latest.json") {
+    targetPath = `/${LATEST_POINTER_KEY}`;
+  }
+
+  if (!targetPath) {
+    return new Response("Not Found", {
+      status: 404,
+      headers: { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      ...CORS_HEADERS,
+      Location: `${url.origin}${targetPath}`,
+      "Cache-Control": "public, max-age=60, s-maxage=60",
+    },
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/releases/latest" || url.pathname.startsWith("/releases/latest/")) {
+      return handleLatestAlias(request, env, ctx, url);
+    }
     if (url.pathname.startsWith("/releases/")) {
       return handleReleaseRequest(request, env, ctx, url);
     }

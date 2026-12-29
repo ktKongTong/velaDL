@@ -13,6 +13,10 @@ on:
         description: 'Download existing GitHub Release assets and upload to R2 only'
         type: boolean
         default: false
+      update_latest:
+        description: 'Update releases/latest.json pointer when syncing R2 only'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -196,6 +200,10 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          MAKE_LATEST: ${{ steps.version.outputs.make_latest }}
+          SYNC_R2_ONLY: ${{ inputs.sync_r2_only }}
+          UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
           set -euo pipefail
           if [ -z "${CF_API_TOKEN}" ] || [ -z "${CF_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ]; then
@@ -203,9 +211,11 @@ jobs:
             exit 0
           fi
           API_BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects"
+          LATEST_APK=""
           for apk in release-assets/*.apk; do
             [ -f "$apk" ] || continue
             name="$(basename "$apk")"
+            if [ -z "$LATEST_APK" ]; then LATEST_APK="$name"; fi
             echo "Uploading releases/${TAG}/${name}..."
             curl -fsS --retry 3 -X PUT \
               -H "Authorization: Bearer ${CF_API_TOKEN}" \
@@ -213,11 +223,42 @@ jobs:
               --data-binary "@${apk}" \
               "${API_BASE}/releases/${TAG}/${name}" > /dev/null
           done
+          HAS_SHA="false"
           if [ -f release-assets/sha256sums.txt ]; then
+            HAS_SHA="true"
             echo "Uploading releases/${TAG}/sha256sums.txt..."
             curl -fsS --retry 3 -X PUT \
               -H "Authorization: Bearer ${CF_API_TOKEN}" \
               -H "Content-Type: text/plain; charset=utf-8" \
               --data-binary "@release-assets/sha256sums.txt" \
               "${API_BASE}/releases/${TAG}/sha256sums.txt" > /dev/null
+          fi
+          SHOULD_UPDATE_LATEST="false"
+          if [ "${MAKE_LATEST}" = "true" ] && [ -n "${LATEST_APK}" ]; then
+            if [ "${SYNC_R2_ONLY}" != "true" ] || [ "${UPDATE_LATEST}" = "true" ]; then
+              SHOULD_UPDATE_LATEST="true"
+            fi
+          fi
+          if [ "${SHOULD_UPDATE_LATEST}" = "true" ]; then
+            UPDATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            SHA_JSON="null"
+            if [ "${HAS_SHA}" = "true" ]; then
+              SHA_JSON="\"/releases/${TAG}/sha256sums.txt\""
+            fi
+            cat > release-assets/latest.json <<EOF
+          {
+            "tag": "${TAG}",
+            "version": "${VERSION_NAME}",
+            "apkFileName": "${LATEST_APK}",
+            "apkUrl": "/releases/${TAG}/${LATEST_APK}",
+            "sha256sumsUrl": ${SHA_JSON},
+            "updatedAt": "${UPDATED_AT}"
+          }
+          EOF
+            echo "Uploading releases/latest.json -> ${TAG} (${LATEST_APK})..."
+            curl -fsS --retry 3 -X PUT \
+              -H "Authorization: Bearer ${CF_API_TOKEN}" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary "@release-assets/latest.json" \
+              "${API_BASE}/releases/latest.json" > /dev/null
           fi
