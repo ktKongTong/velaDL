@@ -26,14 +26,26 @@ data class AppReleaseInfo(
     val releaseNotes: String,
     val htmlUrl: String,
     val apkDownloadUrl: String? = null,
+    val apkMirrorUrls: List<String> = emptyList(),
     val apkFileName: String? = null,
     val apkSizeBytes: Long? = null,
     val apkSha256: String? = null,
     val publishedAt: String? = null,
     val isPrerelease: Boolean = false,
 ) {
+    val apkDownloadUrls: List<String>
+        get() = buildList {
+            apkDownloadUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let(::add)
+            apkMirrorUrls.forEach { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.startsWith("https://", ignoreCase = true) && trimmed !in this) {
+                    add(trimmed)
+                }
+            }
+        }
+
     val preferredDownloadUrl: String
-        get() = apkDownloadUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: htmlUrl
+        get() = apkDownloadUrls.firstOrNull() ?: htmlUrl
 }
 
 sealed interface UpdateCheckResult {
@@ -166,6 +178,7 @@ class AppUpdateChecker(
     private val repo: String = BuildConfig.GITHUB_UPDATE_REPO,
     private val apiBaseUrl: String = "https://api.github.com",
     private val webBaseUrl: String = "https://github.com",
+    private val releaseMirrorBaseUrls: List<String> = listOf(BuildConfig.RELEASE_R2_BASE_URL),
     private val currentVersionName: String = BuildConfig.VERSION_NAME,
     private val currentReleaseTag: String = BuildConfig.RELEASE_TAG,
     private val supportedAbisProvider: () -> List<String> = { Build.SUPPORTED_ABIS.toList() },
@@ -335,14 +348,30 @@ class AppUpdateChecker(
                             }
                             val assetSha256 = extractAssetSha256(asset)
                                 ?: fetchSha256FromChecksumsAsset(dto.assets, asset.name)
+                            val resolvedTag = dto.tagName.trim()
+                            val resolvedFileName = asset.name.trim().takeIf { it.isNotEmpty() }
+                            val githubDownloadUrl = asset.browserDownloadUrl.trim().takeIf { it.isNotEmpty() }
+                            val mirrorUrls = if (resolvedFileName != null) {
+                                buildReleaseMirrorUrls(
+                                    baseUrls = releaseMirrorBaseUrls,
+                                    tagName = resolvedTag,
+                                    apkFileName = resolvedFileName,
+                                )
+                            } else {
+                                emptyList()
+                            }
+                            val orderedDownloadUrls = (mirrorUrls + listOfNotNull(githubDownloadUrl)).distinct()
+                            val primaryUrl = orderedDownloadUrls.firstOrNull()
+                            val fallbackUrls = orderedDownloadUrls.drop(1)
                             val release = AppReleaseInfo(
-                                tagName = dto.tagName.trim(),
-                                versionName = dto.tagName.trim().removePrefix("v").removePrefix("V"),
-                                title = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: dto.tagName.trim(),
+                                tagName = resolvedTag,
+                                versionName = resolvedTag.removePrefix("v").removePrefix("V"),
+                                title = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: resolvedTag,
                                 releaseNotes = dto.body.orEmpty().trim(),
                                 htmlUrl = dto.htmlUrl.trim(),
-                                apkDownloadUrl = asset.browserDownloadUrl.trim().takeIf { it.isNotEmpty() },
-                                apkFileName = asset.name.trim().takeIf { it.isNotEmpty() },
+                                apkDownloadUrl = primaryUrl,
+                                apkMirrorUrls = fallbackUrls,
+                                apkFileName = resolvedFileName,
                                 apkSizeBytes = asset.size.takeIf { it > 0L },
                                 apkSha256 = assetSha256,
                                 publishedAt = dto.publishedAt?.trim()?.takeIf { it.isNotEmpty() },
@@ -557,6 +586,21 @@ class AppUpdateChecker(
                 }
                 .distinct()
                 .toList()
+
+        internal fun buildReleaseMirrorUrls(
+            baseUrls: List<String>,
+            tagName: String,
+            apkFileName: String,
+        ): List<String> {
+            val tag = tagName.trim().trim('/')
+            val file = apkFileName.trim().trimStart('/')
+            if (tag.isEmpty() || file.isEmpty()) return emptyList()
+            return baseUrls.mapNotNull { raw ->
+                val base = raw.trim().trimEnd('/')
+                if (!base.startsWith("https://", ignoreCase = true)) return@mapNotNull null
+                "$base/$tag/$file"
+            }.distinct()
+        }
 
         internal fun parseSha256Sums(content: String, targetFileName: String): String? {
             val wanted = targetFileName.trim()

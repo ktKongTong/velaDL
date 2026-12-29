@@ -594,8 +594,7 @@ internal fun AppUpdateSheet(
             .onFailure { toast?.show("无法打开浏览器") }
     }
 
-    val hasApkUrl = !release.apkDownloadUrl.isNullOrBlank() &&
-        release.apkDownloadUrl.startsWith("https://", ignoreCase = true)
+    val hasApkUrl = release.apkDownloadUrls.isNotEmpty()
     val showReleasePageButton = release.htmlUrl.isNotBlank() &&
         release.htmlUrl != release.preferredDownloadUrl
 
@@ -696,10 +695,15 @@ internal fun AppUpdateSheet(
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
-                        val label = if (installState.totalBytes > 0L) {
+                        val baseLabel = if (installState.totalBytes > 0L) {
                             "正在下载 ${formatBytes(installState.downloadedBytes)} / ${formatBytes(installState.totalBytes)}"
                         } else {
                             "正在下载 ${formatBytes(installState.downloadedBytes)}"
+                        }
+                        val label = if (installState.sourceCount > 1 && !installState.sourceHost.isNullOrBlank()) {
+                            "$baseLabel · ${installState.sourceHost} (${installState.sourceIndex}/${installState.sourceCount})"
+                        } else {
+                            baseLabel
                         }
                         Text(
                             text = label,

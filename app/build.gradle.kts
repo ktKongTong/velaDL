@@ -55,6 +55,11 @@ android {
             .get()
         buildConfigField("String", "ENGINE_PLUGIN_INDEX_URL", "\"$enginePluginIndexUrl\"")
 
+        val releaseR2BaseUrl = providers.gradleProperty("vela.releaseR2BaseUrl")
+            .orElse("https://veladl.koft.dev/releases")
+            .get()
+        buildConfigField("String", "RELEASE_R2_BASE_URL", "\"$releaseR2BaseUrl\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {

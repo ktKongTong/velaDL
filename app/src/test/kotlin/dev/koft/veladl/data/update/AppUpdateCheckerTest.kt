@@ -46,6 +46,7 @@ class AppUpdateCheckerTest {
     private fun checker(
         repo: String = "acme/vela",
         settingsRepository: FakeSettingsRepository = FakeSettingsRepository(),
+        releaseMirrorBaseUrls: List<String> = emptyList(),
         currentVersionName: String = "0.1.0",
         currentReleaseTag: String = "",
         supportedAbis: List<String> = listOf("arm64-v8a"),
@@ -58,6 +59,7 @@ class AppUpdateCheckerTest {
         repo = repo,
         apiBaseUrl = server.url("/").toString(),
         webBaseUrl = server.url("/").toString(),
+        releaseMirrorBaseUrls = releaseMirrorBaseUrls,
         currentVersionName = currentVersionName,
         currentReleaseTag = currentReleaseTag,
         supportedAbisProvider = { supportedAbis },
@@ -438,6 +440,64 @@ class AppUpdateCheckerTest {
         val fallback = updateChecker.checkManually()
         assertTrue(fallback is UpdateCheckResult.UpdateAvailable)
         assertEquals("v0.2.0-nightly.3", (fallback as UpdateCheckResult.UpdateAvailable).release.tagName)
+    }
+
+    @Test
+    fun checkManually_buildsDeduplicatedHttpsMirrorUrlsAndDecodesLegacyCache() = runBlocking {
+        val updateChecker = checker(
+            releaseMirrorBaseUrls = listOf(
+                "https://veladl.koft.dev/releases/",
+                "http://insecure.example.com/releases",
+                "https://veladl.koft.dev/releases",
+                "https://mirror2.example.com/apk",
+            ),
+        )
+        val releaseJson = """
+            {
+              "tag_name": "v0.2.0",
+              "name": "Vela v0.2.0",
+              "body": "Notes",
+              "html_url": "https://github.com/acme/vela/releases/tag/v0.2.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "velaDL-v0.2.0-arm64-v8a.apk",
+                  "browser_download_url": "https://github.com/acme/vela/releases/download/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+                  "size": 1024
+                }
+              ]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse.Builder().code(200).body(releaseJson).build())
+
+        val result = updateChecker.checkManually() as UpdateCheckResult.UpdateAvailable
+        assertEquals(
+            "https://veladl.koft.dev/releases/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+            result.release.apkDownloadUrl,
+        )
+        assertEquals(
+            listOf(
+                "https://mirror2.example.com/apk/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+                "https://github.com/acme/vela/releases/download/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+            ),
+            result.release.apkMirrorUrls,
+        )
+        assertEquals(
+            listOf(
+                "https://veladl.koft.dev/releases/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+                "https://mirror2.example.com/apk/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+                "https://github.com/acme/vela/releases/download/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk",
+            ),
+            result.release.apkDownloadUrls,
+        )
+
+        val legacyCachedJson = """
+            {"tagName":"v0.2.0","versionName":"0.2.0","title":"v0.2.0","releaseNotes":"","htmlUrl":"https://github.com/acme/vela/releases/tag/v0.2.0","apkDownloadUrl":"https://github.com/acme/vela/releases/download/v0.2.0/velaDL-v0.2.0-arm64-v8a.apk"}
+        """.trimIndent()
+        val decoded = json.decodeFromString(AppReleaseInfo.serializer(), legacyCachedJson)
+        assertTrue(decoded.apkMirrorUrls.isEmpty())
+        assertEquals(1, decoded.apkDownloadUrls.size)
     }
 
     private class FakeSettingsRepository(
