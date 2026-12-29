@@ -76,6 +76,7 @@ data class AppSheetAction(
     val enabled: Boolean = true,
     val isLoading: Boolean = false,
     val highlighted: Boolean = false,
+    val label: String? = null,
 )
 
 /**
@@ -255,27 +256,49 @@ fun AppBottomSheet(
                                                                     ),
                                                             )
                                                         }
+                                                        val isTextAction = !action.label.isNullOrBlank()
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(36.dp)
-                                                                .clip(CircleShape)
-                                                                .clickable(enabled = action.enabled, onClick = action.onClick),
+                                                                .then(
+                                                                    if (isTextAction) {
+                                                                        Modifier
+                                                                            .height(36.dp)
+                                                                            .clip(CircleShape)
+                                                                            .clickable(enabled = action.enabled, onClick = action.onClick)
+                                                                            .padding(horizontal = 12.dp)
+                                                                    } else {
+                                                                        Modifier
+                                                                            .size(36.dp)
+                                                                            .clip(CircleShape)
+                                                                            .clickable(enabled = action.enabled, onClick = action.onClick)
+                                                                    },
+                                                                ),
                                                             contentAlignment = Alignment.Center,
                                                         ) {
+                                                            val actionTint = when {
+                                                                !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                                                                action.highlighted -> MaterialTheme.colorScheme.primary
+                                                                else -> MaterialTheme.colorScheme.onSurface
+                                                            }
                                                             if (action.isLoading) {
                                                                 CircularProgressIndicator(
                                                                     modifier = Modifier.size(18.dp),
                                                                     strokeWidth = 2.dp,
                                                                 )
+                                                            } else if (isTextAction) {
+                                                                Text(
+                                                                    text = action.label,
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = actionTint,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                )
                                                             } else {
                                                                 Icon(
                                                                     imageVector = action.icon,
                                                                     contentDescription = action.description,
-                                                                    tint = when {
-                                                                        !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                                                                        action.highlighted -> MaterialTheme.colorScheme.primary
-                                                                        else -> MaterialTheme.colorScheme.onSurface
-                                                                    },
+                                                                    tint = actionTint,
                                                                     modifier = Modifier.size(21.dp),
                                                                 )
                                                             }

@@ -50,6 +50,7 @@ fun PrismEmptyState(
     kind: EmptyIllustrationKind,
     label: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     fillAvailableHeight: Boolean = true,
     action: (@Composable () -> Unit)? = null,
 ) {
@@ -108,6 +109,16 @@ fun PrismEmptyState(
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
+
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
 
             if (action != null) {
                 Spacer(modifier = Modifier.height(20.dp))

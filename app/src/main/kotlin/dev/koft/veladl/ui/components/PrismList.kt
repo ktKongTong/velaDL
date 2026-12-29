@@ -338,7 +338,7 @@ fun PrismGroup(
                             val leadingContent: @Composable () -> Unit = {
                                 when {
                                     entry.leading != null -> Box(
-                                        modifier = Modifier.width(PrismSpacing.leadingSlot),
+                                        modifier = Modifier.widthIn(min = PrismSpacing.leadingSlot),
                                         contentAlignment = Alignment.Center,
                                     ) { entry.leading.invoke() }
                                     entry.icon != null -> Icon(

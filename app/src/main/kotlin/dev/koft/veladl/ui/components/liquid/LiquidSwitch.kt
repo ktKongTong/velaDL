@@ -109,7 +109,9 @@ fun LiquidSwitch(
         }
     }
 
-    val trackColorState = rememberUpdatedState(lerp(trackColor, accentColor, dampedDragAnimation.value))
+    val trackColorState = rememberUpdatedState(
+        lerp(trackColor, if (enabled) accentColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f), dampedDragAnimation.value),
+    )
     val trackBackdrop = rememberCanvasBackdrop {
         drawRect(trackColorState.value)
     }
@@ -154,6 +156,7 @@ fun LiquidSwitch(
     Box(
         modifier
             .size(width = 52.dp, height = 32.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.52f }
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
                 toggleableState = ToggleableState(selected())

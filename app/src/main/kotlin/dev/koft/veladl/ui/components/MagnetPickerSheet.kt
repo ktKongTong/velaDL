@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -147,13 +148,9 @@ fun MagnetPickerSheet(
     val sheetActions: List<AppSheetAction> = when (state) {
         is MagnetSheetState.InputMagnet -> listOf(
             AppSheetAction(
-                icon = Icons.Rounded.FolderOpen,
-                description = "导入种子",
-                onClick = onPickTorrentFile,
-            ),
-            AppSheetAction(
                 icon = Icons.Rounded.Download,
                 description = "下载",
+                label = "下载",
                 enabled = isMagnet || isHttp,
                 highlighted = isMagnet || isHttp,
                 onClick = ::submitInput,
@@ -236,6 +233,7 @@ fun MagnetPickerSheet(
                     input = input,
                     onInputChange = { input = it },
                     isError = hasInvalidInput,
+                    onPickTorrentFile = onPickTorrentFile,
                     onClear = { input = "" },
                     onPaste = ::pasteFromClipboard,
                     footerText = if (trimmed.startsWith("magnet:", ignoreCase = true)) {
@@ -304,6 +302,7 @@ private fun LinkInputCard(
     input: String,
     onInputChange: (String) -> Unit,
     isError: Boolean,
+    onPickTorrentFile: () -> Unit,
     onClear: () -> Unit,
     onPaste: () -> Unit,
     footerText: String,
@@ -356,28 +355,42 @@ private fun LinkInputCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (input.isNotEmpty()) {
-                TextButton(
-                    onClick = onClear,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("清空", style = MaterialTheme.typography.labelLarge)
-                }
-            }
             TextButton(
-                onClick = onPaste,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                onClick = onPickTorrentFile,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 Icon(
-                    Icons.Rounded.ContentPaste,
+                    Icons.Rounded.FolderOpen,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("粘贴", style = MaterialTheme.typography.labelLarge)
+                Text("导入种子", style = MaterialTheme.typography.labelLarge)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (input.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClear,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("清空", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                TextButton(
+                    onClick = onPaste,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("粘贴", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
