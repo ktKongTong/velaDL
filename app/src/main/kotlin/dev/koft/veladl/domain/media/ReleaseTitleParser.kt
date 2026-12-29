@@ -331,12 +331,12 @@ object ReleaseTitleParser {
         titleCandidate = cutAtFirstMatch(titleCandidate, EPISODE_RANGE_REGEX)
 
         // Cut trailing year ONLY if there is already meaningful title text before it.
-        YEAR_REGEX.findAll(titleCandidate).forEach { ym ->
+        for (ym in YEAR_REGEX.findAll(titleCandidate)) {
             if (ym.range.first >= 2) {
                 val before = titleCandidate.substring(0, ym.range.first).trim()
                 if (before.length >= 2) {
                     titleCandidate = before
-                    return@forEach
+                    break
                 }
             }
         }

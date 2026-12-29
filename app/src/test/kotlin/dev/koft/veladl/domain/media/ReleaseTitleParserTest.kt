@@ -254,4 +254,13 @@ class ReleaseTitleParserTest {
         )
         assertFalse(book.isBatch)
     }
+
+    @Test
+    fun parse_handlesMultipleYearTokensWithoutIndexOutOfBounds() {
+        val parsed = ReleaseTitleParser.parse(
+            "Sample 360 Pack With Long Description 2024 Update 2025 Edition",
+        )
+        assertEquals("Sample 360 Pack With Long Description", parsed.cleanTitle)
+        assertEquals(2024, parsed.year)
+    }
 }
