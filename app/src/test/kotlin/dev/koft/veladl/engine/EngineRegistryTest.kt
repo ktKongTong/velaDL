@@ -59,16 +59,16 @@ class EngineRegistryTest {
     fun `sticky binding resolves assigned engine even after default changes`() {
         val registry = EngineRegistry(initialDefaultTorrentEngineId = EngineId.LIBTORRENT_VALUE)
         val libtorrent = FakeDownloadEngine(EngineId.LIBTORRENT_VALUE)
-        val anacrolix = FakeDownloadEngine(EngineId.ANACROLIX_VALUE)
+        val altEngine = FakeDownloadEngine("alt_torrent")
         registry.register(libtorrent)
-        registry.register(anacrolix)
+        registry.register(altEngine)
 
-        assertTrue(registry.setDefaultEngine(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE))
-        assertEquals(EngineId.ANACROLIX_VALUE, registry.defaultTorrentEngineId)
+        assertTrue(registry.setDefaultEngine(ProtocolFamily.TORRENT, "alt_torrent"))
+        assertEquals("alt_torrent", registry.defaultTorrentEngineId)
 
         assertSame(libtorrent, registry.resolveForTask("  LibTorrent ", ProtocolFamily.TORRENT))
-        assertSame(anacrolix, registry.resolveForTask("", ProtocolFamily.TORRENT))
-        assertSame(anacrolix, registry.resolveForTask(null, ProtocolFamily.TORRENT))
+        assertSame(altEngine, registry.resolveForTask("", ProtocolFamily.TORRENT))
+        assertSame(altEngine, registry.resolveForTask(null, ProtocolFamily.TORRENT))
     }
 
     @Test
@@ -105,14 +105,14 @@ class EngineRegistryTest {
     fun `idleEngineIds never kills active, streaming, or default engines`() {
         val registry = EngineRegistry(initialDefaultTorrentEngineId = "libtorrent")
         registry.register(FakeDownloadEngine("libtorrent", running = true))
-        registry.register(FakeDownloadEngine("anacrolix", running = true))
+        registry.register(FakeDownloadEngine("alt_torrent", running = true))
         registry.register(FakeDownloadEngine("aria2", running = true))
         registry.register(FakeDownloadEngine("external", running = false))
         registry.register(FakeDownloadEngine("pan_engine", setOf(ProtocolFamily.HTTP), running = true))
 
         val idleAll = registry.idleEngineIds(
             activeTaskEngineIds = setOf("Aria2"),
-            streamingEngineIds = setOf("anacrolix"),
+            streamingEngineIds = setOf("alt_torrent"),
         )
         assertEquals(listOf("external", "pan_engine"), idleAll)
 
@@ -121,7 +121,7 @@ class EngineRegistryTest {
             streamingEngineIds = emptySet(),
             onlyRunning = true,
         )
-        assertEquals(listOf("anacrolix", "pan_engine"), idleRunning)
+        assertEquals(listOf("alt_torrent", "pan_engine"), idleRunning)
     }
 
     @Test

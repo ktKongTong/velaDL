@@ -16,7 +16,7 @@
 ## 核心特性
 
 - **多源插件化搜索**：内置搜索源管理，仓库维护了 ACG.RIP、Anime Garden、Bitsearch、EZTV、JavBus API、Knaben、蜜柑计划、Nyaa、Sukebei、The RarBg、Tokyo Toshokan、TorrentsCSV、Torznab、YTS 共 14 个搜索源插件。
-- **多种下载引擎**：内置 **libtorrent4j**（默认）与 **anacrolix**（实验性），并支持以插件形式按需安装 **迅雷** 等下载引擎。
+- **多种下载引擎**：内置 **libtorrent4j**（默认），并支持以插件形式按需安装 **迅雷** 等下载引擎。
 - **多源元数据刮削**：支持 **TMDB**、**IMDb**、**Bangumi**、**蜜柑计划** 与自部署 **MetaTube**，自动补充海报、评分、简介与剧集信息。
 - **边下边播与流式读取**：支持顺序下载与进度条快速拖动，兼顾下载与播放体验。
 

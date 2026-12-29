@@ -196,7 +196,6 @@ val appModule = module {
     single { TaskMediaScraper(get()) }
 
     single { TorrentEngineManager(androidContext(), get()) }
-    // anacrolix not registered until libgojni.so packages libc++_shared.so.
     single {
         EngineRegistry().apply {
             register(get<TorrentEngineManager>())

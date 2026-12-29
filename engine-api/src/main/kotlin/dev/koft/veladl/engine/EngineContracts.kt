@@ -25,10 +25,8 @@ value class EngineId(val value: String) {
 
     companion object {
         const val LIBTORRENT_VALUE: String = "libtorrent"
-        const val ANACROLIX_VALUE: String = "anacrolix"
 
         val LIBTORRENT: EngineId = EngineId(LIBTORRENT_VALUE)
-        val ANACROLIX: EngineId = EngineId(ANACROLIX_VALUE)
 
         fun normalizeRaw(raw: String): String = raw.trim().lowercase()
     }
@@ -175,7 +173,7 @@ sealed interface DownloadSpec {
 
 /**
  * Minimal, protocol-agnostic contract implemented by every download engine backend
- * (`libtorrent4j`, `anacrolix/torrent`, `OkHttp`, or future engines like `aria2`).
+ * (`libtorrent4j`, `OkHttp`, or future engines like `aria2`).
  *
  * Optional intrinsic engine capabilities are expressed via separate interfaces:
  * - [RangeReadable]: random-access byte-range reading while downloading (streaming/seek)
@@ -222,7 +220,7 @@ interface DownloadEngine {
  * Capability for engines that can serve arbitrary byte ranges while a task is still downloading.
  *
  * All engine-specific mechanics (manual piece-deadline scheduling + disk flush + file read in
- * `libtorrent4j`, responsive `Reader` cursors in `anacrolix`, HTTP `Range` fetch in `OkHttp`, etc.)
+ * `libtorrent4j`, HTTP `Range` fetch in `OkHttp`, etc.)
  * stay strictly encapsulated inside each engine implementation.
  */
 interface RangeReadable {

@@ -1,8 +1,5 @@
 -keep class org.libtorrent4j.** { *; }
 -dontwarn org.libtorrent4j.**
--keep class com.mgp.gotorrent.** { *; }
--keep class go.** { *; }
--dontwarn go.**
 
 # Dynamically loaded engine plugin API contracts (must not be obfuscated/shrunk)
 -keep interface dev.koft.veladl.engine.** { *; }

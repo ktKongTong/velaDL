@@ -68,7 +68,7 @@ internal fun remainingDownloadBytes(task: DownloadTask): Long =
 
 /**
  * Business-layer orchestrator for all download tasks regardless of engine backend
- * (registered in [EngineRegistry]: `libtorrent4j`, `anacrolix/torrent`, `OkHttp`, or future engines).
+ * (registered in [EngineRegistry]: `libtorrent4j`, `OkHttp`, or future engines).
  *
  * Owns deduplication, sticky task-to-engine binding, persistence, concurrency queue scheduling,
  * playback bandwidth preemption, restore, pause/resume, and race-free deletion.

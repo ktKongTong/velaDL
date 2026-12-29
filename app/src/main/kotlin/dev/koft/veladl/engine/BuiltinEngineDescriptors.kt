@@ -15,32 +15,4 @@ object BuiltinEngineDescriptors {
         isExperimental = false,
         capabilities = EngineCapability.entries.toSet(),
     )
-
-    val anacrolix: EngineDescriptor = EngineDescriptor(
-        id = EngineId.ANACROLIX,
-        supportedProtocols = setOf(ProtocolFamily.TORRENT),
-        displayName = "anacrolix",
-        shortLabel = "anacrolix",
-        description = "实验性引擎，拖动进度条更快",
-        badge = "实验",
-        isExperimental = true,
-        capabilities = setOf(
-            EngineCapability.CONCURRENT_LIMIT,
-            EngineCapability.SPEED_LIMIT,
-            EngineCapability.MAX_CONNECTIONS,
-            EngineCapability.RANGE_STREAMING,
-            EngineCapability.SEQUENTIAL_DOWNLOAD,
-            EngineCapability.WEB_SEED,
-            EngineCapability.CLOUD_MIRROR,
-            EngineCapability.CUSTOM_TRACKERS,
-            EngineCapability.TRACKER_SUBSCRIPTION,
-            EngineCapability.DHT,
-            EngineCapability.DHT_BOOTSTRAP,
-            EngineCapability.UTP,
-            EngineCapability.FORCE_ENCRYPTION,
-            EngineCapability.NETWORK_DIAGNOSTICS,
-            EngineCapability.METADATA_PREVIEW,
-            EngineCapability.TORRENT_FILE_PARSE,
-        ),
-    )
 }

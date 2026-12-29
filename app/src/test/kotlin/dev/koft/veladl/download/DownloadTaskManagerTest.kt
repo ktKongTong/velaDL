@@ -495,11 +495,11 @@ class DownloadTaskManagerTest {
     fun stickyEngineBinding_keepsOldTasksOnOriginalEngineAfterDefaultSwitch() = runTest {
         val repo = InMemoryTaskRepository()
         val libtorrent = FakeProvider(ProtocolFamily.TORRENT, EngineId.LIBTORRENT_VALUE)
-        val anacrolix = FakeProvider(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE)
+        val altEngine = FakeProvider(ProtocolFamily.TORRENT, "alt_torrent")
         val http = FakeProvider(ProtocolFamily.HTTP, "fake_http")
         val registry = EngineRegistry(initialDefaultTorrentEngineId = EngineId.LIBTORRENT_VALUE).apply {
             register(libtorrent)
-            register(anacrolix)
+            register(altEngine)
             register(http)
         }
         val manager = DownloadTaskManager(repo, registry, { tempFolder.root })
@@ -510,14 +510,14 @@ class DownloadTaskManagerTest {
         val t1 = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$h1")).getOrThrow().task
         assertEquals(EngineId.LIBTORRENT_VALUE, t1.engineId)
 
-        registry.setDefaultEngine(ProtocolFamily.TORRENT, EngineId.ANACROLIX_VALUE)
+        registry.setDefaultEngine(ProtocolFamily.TORRENT, "alt_torrent")
         val t2 = manager.enqueue(DownloadSpec.Magnet("magnet:?xt=urn:btih:$h2")).getOrThrow().task
-        assertEquals(EngineId.ANACROLIX_VALUE, t2.engineId)
+        assertEquals("alt_torrent", t2.engineId)
 
         manager.pauseTask(h1)
         manager.pauseTask(h2)
         assertEquals(listOf(h1), libtorrent.paused)
-        assertEquals(listOf(h2), anacrolix.paused)
+        assertEquals(listOf(h2), altEngine.paused)
     }
 
     @Test

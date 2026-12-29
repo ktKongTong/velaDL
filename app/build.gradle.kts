@@ -167,8 +167,6 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
 
-    implementation(files("libs/anacrolix_torrent.aar"))
-
     implementation(libs.libtorrent4j)
     implementation(libs.libtorrent4j.android.arm64)
 
