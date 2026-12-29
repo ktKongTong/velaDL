@@ -1,4 +1,4 @@
-name: Deploy Plugin Index (Pages)
+name: Deploy Plugin Index (R2)
 
 on:
   push:
@@ -15,19 +15,19 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: plugins-r2
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  publish-r2:
     runs-on: ubuntu-latest
+    env:
+      BASE_URL: https://veladl.koft.dev/plugins
+      CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,28 +54,6 @@ jobs:
       - name: Run plugin tests
         run: pnpm run test:plugins
 
-      - name: Generate static plugin site
-        run: ./gradlew :app:generatePluginIndex -Pvela.pluginSiteBaseUrl=https://ktkongtong.github.io/velaDL
-
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: app/build/outputs/plugin-site
-
-      - id: deployment
-        uses: actions/deploy-pages@v4
-
-  publish-r2:
-    runs-on: ubuntu-latest
-    env:
-      BASE_URL: https://veladl.koft.dev/plugins
-      CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
-    steps:
-      - uses: actions/checkout@v4
-
       - name: Check Cloudflare R2 secrets
         id: check
         run: |
@@ -85,28 +63,6 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / R2_BUCKET secrets not configured — skipping R2 search.json publish."
           fi
-
-      - uses: pnpm/action-setup@v4
-        if: steps.check.outputs.enabled == 'true'
-
-      - uses: actions/setup-node@v4
-        if: steps.check.outputs.enabled == 'true'
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: actions/setup-java@v4
-        if: steps.check.outputs.enabled == 'true'
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - uses: gradle/actions/setup-gradle@v4
-        if: steps.check.outputs.enabled == 'true'
-
-      - name: Install plugin workspace dependencies
-        if: steps.check.outputs.enabled == 'true'
-        run: pnpm install --frozen-lockfile
 
       - name: Generate plugin index for R2
         if: steps.check.outputs.enabled == 'true'

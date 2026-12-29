@@ -7,7 +7,7 @@ export default defineConfig({
     entrypoint: "./worker/index.mjs",
     assets: {
       notFoundHandling: "404-page",
-      runWorkerFirst: ["/releases/*"],
+      runWorkerFirst: ["/releases/*", "/plugins/*"],
     },
     env: {
       ASSETS: bindings.assets(),

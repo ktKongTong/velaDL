@@ -5,25 +5,41 @@ const CORS_HEADERS = {
 };
 
 const RELEASES_PREFIX = "releases/";
+const PLUGINS_PREFIX = "plugins/";
 const LATEST_POINTER_KEY = "releases/latest.json";
+const SHORT_CACHE_KEYS = new Set([
+  LATEST_POINTER_KEY,
+  "plugins/search.json",
+  "plugins/dlengine.json",
+]);
 
 function inferContentType(key) {
   const lower = key.toLowerCase();
   if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
-  if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  if (lower.endsWith(".zip")) return "application/zip";
   if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+  if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
   return "application/octet-stream";
 }
 
 function cacheControlFor(key) {
   const lower = key.toLowerCase();
-  if (lower === LATEST_POINTER_KEY) return "public, max-age=60, s-maxage=60";
-  if (lower.endsWith(".apk")) return "public, max-age=86400, s-maxage=604800";
+  if (SHORT_CACHE_KEYS.has(lower)) return "public, max-age=60, s-maxage=60";
+  if (lower.startsWith(RELEASES_PREFIX) && lower.endsWith(".apk")) {
+    return "public, max-age=86400, s-maxage=604800";
+  }
+  if (lower.startsWith(PLUGINS_PREFIX) && (lower.endsWith(".zip") || lower.includes("/icons/"))) {
+    return "public, max-age=86400, s-maxage=86400";
+  }
   if (lower.endsWith(".txt") || lower.endsWith(".json")) return "public, max-age=300, s-maxage=300";
   return "public, max-age=3600, s-maxage=3600";
 }
 
-function parseReleaseKey(pathname) {
+function parseObjectKey(pathname, prefix) {
   let decoded;
   try {
     decoded = decodeURIComponent(pathname);
@@ -31,7 +47,7 @@ function parseReleaseKey(pathname) {
     return null;
   }
   const key = decoded.replace(/^\/+/, "");
-  if (!key.startsWith(RELEASES_PREFIX) || key === RELEASES_PREFIX) return null;
+  if (!key.startsWith(prefix) || key === prefix) return null;
   if (key.includes("..") || key.includes("\\") || key.includes("\0")) return null;
   return key;
 }
@@ -77,7 +93,7 @@ function computeContentRange(range, totalSize) {
   return null;
 }
 
-async function handleReleaseRequest(request, env, ctx, url) {
+async function handleR2ObjectRequest(request, env, ctx, url, prefix) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -88,7 +104,7 @@ async function handleReleaseRequest(request, env, ctx, url) {
     });
   }
 
-  const key = parseReleaseKey(url.pathname);
+  const key = parseObjectKey(url.pathname, prefix);
   if (!key) {
     return new Response("Bad Request", {
       status: 400,
@@ -219,7 +235,11 @@ async function handleLatestAlias(request, env, ctx, url) {
   let targetPath = null;
   if (suffix === "" || suffix === "apk" || suffix.toLowerCase().endsWith(".apk")) {
     targetPath = latest.apkUrl;
-  } else if (suffix === "sha256sums.txt" && typeof latest.sha256sumsUrl === "string" && latest.sha256sumsUrl.startsWith("/releases/")) {
+  } else if (
+    suffix === "sha256sums.txt" &&
+    typeof latest.sha256sumsUrl === "string" &&
+    latest.sha256sumsUrl.startsWith("/releases/")
+  ) {
     targetPath = latest.sha256sumsUrl;
   } else if (suffix === "latest.json") {
     targetPath = `/${LATEST_POINTER_KEY}`;
@@ -249,7 +269,10 @@ export default {
       return handleLatestAlias(request, env, ctx, url);
     }
     if (url.pathname.startsWith("/releases/")) {
-      return handleReleaseRequest(request, env, ctx, url);
+      return handleR2ObjectRequest(request, env, ctx, url, RELEASES_PREFIX);
+    }
+    if (url.pathname.startsWith("/plugins/")) {
+      return handleR2ObjectRequest(request, env, ctx, url, PLUGINS_PREFIX);
     }
     return env.ASSETS.fetch(request);
   },

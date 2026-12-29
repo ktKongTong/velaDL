@@ -294,11 +294,11 @@ fun Project.registerVelaPluginTasks(): TaskProvider<CollectBuiltinPluginsTask> {
     }
 
     val pluginSiteBaseUrl = providers.gradleProperty("vela.pluginSiteBaseUrl")
-        .orElse("https://ktkongtong.github.io/velaDL")
+        .orElse("https://veladl.koft.dev/plugins")
 
     tasks.register<GeneratePluginIndexTask>("generatePluginIndex") {
         group = "distribution"
-        description = "Generates static Pages site (plugins-index.json, packages/, icons/) from manifest.json and packaged zips."
+        description = "Generates plugin index (plugins-index.json, packages/, icons/) from manifest.json and packaged zips."
         dependsOn(pluginPackageTasks.map { it.second })
         packageFiles.from(pluginPackageTasks.map { (_, task) -> task.flatMap { it.archiveFile } })
         manifestFiles.from(allPluginDirs.map { File(it, "manifest.json") })
