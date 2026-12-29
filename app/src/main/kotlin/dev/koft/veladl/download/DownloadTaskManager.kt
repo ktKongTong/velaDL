@@ -922,6 +922,18 @@ class DownloadTaskManager internal constructor(
                 engineFor(task)?.remove(task, deleteLocalFiles)
             }
         }
+        cleanupCachedSubtitlesForTask(id)
+    }
+
+    private fun cleanupCachedSubtitlesForTask(taskIdLower: String) {
+        val root = appContext?.let { File(it.filesDir, "subtitles") } ?: return
+        if (!root.isDirectory) return
+        val prefix = "${taskIdLower}_"
+        root.listFiles()?.forEach { dir ->
+            if (dir.isDirectory && (dir.name == taskIdLower || dir.name.startsWith(prefix))) {
+                runCatching { dir.deleteRecursively() }
+            }
+        }
     }
 
     suspend fun syncTasksToDatabase() = withContext(Dispatchers.IO) {

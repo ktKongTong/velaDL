@@ -36,6 +36,17 @@ data class PlayerStreamTelemetry(
 )
 
 @Immutable
+data class OnlineSubtitleUiState(
+    val query: String = "",
+    val hasSearched: Boolean = false,
+    val isSearching: Boolean = false,
+    val downloadingId: String? = null,
+    val results: List<OnlineSubtitleCandidate> = emptyList(),
+    val downloadedIds: Set<String> = emptySet(),
+    val errorMessage: String? = null,
+)
+
+@Immutable
 data class PlayerUiState(
     val title: String = "",
     val fileName: String = "",
@@ -57,6 +68,7 @@ data class PlayerUiState(
     val subtitleTracks: List<PlayerTrackOption> = emptyList(),
     val selectedExternalSubtitleId: String? = null,
     val subtitlesDisabled: Boolean = false,
+    val onlineSubtitles: OnlineSubtitleUiState = OnlineSubtitleUiState(),
     val episodes: List<PlayerEpisodeItem> = emptyList(),
     val currentFileIndex: Int = 0,
     val telemetry: PlayerStreamTelemetry = PlayerStreamTelemetry(),
@@ -68,6 +80,7 @@ data class PlayerUiState(
 internal sealed interface PlayerOverlaySheet {
     data object Subtitles : PlayerOverlaySheet
     data object Speed : PlayerOverlaySheet
+    data object Aspect : PlayerOverlaySheet
     data object Episodes : PlayerOverlaySheet
     data object More : PlayerOverlaySheet
 }

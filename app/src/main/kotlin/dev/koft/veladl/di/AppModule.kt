@@ -51,6 +51,7 @@ import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.network.AndroidNetworkMonitor
 import dev.koft.veladl.network.NetworkMonitor
+import dev.koft.veladl.player.XunleiSubtitleClient
 import dev.koft.veladl.resolver.DirectHttpLinkResolver
 import dev.koft.veladl.resolver.DownloadLinkResolverPipeline
 import dev.koft.veladl.resolver.LinkResolverRegistry
@@ -254,6 +255,7 @@ val appModule = module {
     single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
     single { DownloadTaskManager(androidContext(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
+    single { XunleiSubtitleClient(get(), get()) }
     single { AppToastController() }
     single { AppNoticeChannel() }
     single { CellularDownloadGuard(get(), get(), get(), get(), get()) }

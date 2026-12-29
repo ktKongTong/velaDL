@@ -65,6 +65,7 @@ class PlayerActivity : ComponentActivity() {
     private val downloadTaskManager: DownloadTaskManager by inject()
     private val localStreamServer: LocalStreamServer by inject()
     private val taskRepository: TaskRepository by inject()
+    private val xunleiSubtitleClient: XunleiSubtitleClient by inject()
 
     private lateinit var positionStore: PlayerPositionStore
     private lateinit var player: ExoPlayer
@@ -79,6 +80,8 @@ class PlayerActivity : ComponentActivity() {
     private var telemetryJob: Job? = null
     private var loadMediaJob: Job? = null
     private var switchEpisodeJob: Job? = null
+    private var onlineSubtitleSearchJob: Job? = null
+    private var onlineSubtitleDownloadJob: Job? = null
     private var hasAppliedResumePosition = false
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
@@ -195,6 +198,12 @@ class PlayerActivity : ComponentActivity() {
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
             orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
+            onlineSubtitles = OnlineSubtitleUiState(
+                query = XunleiSubtitleClient.buildDefaultQuery(
+                    fileName = initialRequest.fileName,
+                    title = initialRequest.title,
+                ),
+            ),
             episodes = initialRequest.episodes,
             currentFileIndex = initialRequest.fileIndex,
             telemetry = PlayerStreamTelemetry(isStreaming = !initialRequest.isLocalFile),
@@ -234,6 +243,10 @@ class PlayerActivity : ComponentActivity() {
                         )
                     },
                     onToggleOrientation = ::toggleOrientationMode,
+                    onSetOrientationMode = { mode ->
+                        isOrientationInitialized = true
+                        applyOrientationMode(mode)
+                    },
                     onToggleLock = {
                         val next = !uiState.isLocked
                         uiState = uiState.copy(isLocked = next)
@@ -256,6 +269,8 @@ class PlayerActivity : ComponentActivity() {
                             uiState = uiState.copy(noticeMessage = "无法打开文件选择器")
                         }
                     },
+                    onSearchOnlineSubtitles = ::searchOnlineSubtitles,
+                    onSelectOnlineSubtitle = ::selectOnlineSubtitle,
                     onSelectEpisode = ::switchEpisode,
                     onPreviousEpisode = { shiftEpisode(-1) },
                     onNextEpisode = { shiftEpisode(1) },
@@ -279,6 +294,8 @@ class PlayerActivity : ComponentActivity() {
         val previousReq = request
         saveCurrentPosition()
         switchEpisodeJob?.cancel()
+        onlineSubtitleSearchJob?.cancel()
+        onlineSubtitleDownloadJob?.cancel()
         releaseStreamingSessionIfNeeded(previousReq, nextReq)
         request = nextReq
         externalSubtitles = nextReq.subtitles.toMutableList()
@@ -293,6 +310,12 @@ class PlayerActivity : ComponentActivity() {
             errorMessage = null,
             selectedExternalSubtitleId = null,
             subtitlesDisabled = false,
+            onlineSubtitles = OnlineSubtitleUiState(
+                query = XunleiSubtitleClient.buildDefaultQuery(
+                    fileName = nextReq.fileName,
+                    title = nextReq.title,
+                ),
+            ),
             telemetry = PlayerStreamTelemetry(isStreaming = !nextReq.isLocalFile),
         )
         loadMedia(nextReq, preservePositionMs = null)
@@ -354,6 +377,8 @@ class PlayerActivity : ComponentActivity() {
         telemetryJob?.cancel()
         loadMediaJob?.cancel()
         switchEpisodeJob?.cancel()
+        onlineSubtitleSearchJob?.cancel()
+        onlineSubtitleDownloadJob?.cancel()
         saveCurrentPosition()
         unregisterPipReceiver()
         if (::player.isInitialized) {
@@ -680,6 +705,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     val sourceTag = when {
                         extMatch == null -> "内嵌"
+                        extMatch.id.startsWith("online:") -> "在线"
                         extMatch.isLocalFile -> "本地"
                         else -> "任务"
                     }
@@ -724,7 +750,11 @@ class PlayerActivity : ComponentActivity() {
                     id = ext.id,
                     label = ext.label,
                     detail = detailParts.joinToString(" · "),
-                    sourceTag = if (ext.isLocalFile) "本地" else "任务",
+                    sourceTag = when {
+                        ext.id.startsWith("online:") -> "在线"
+                        ext.isLocalFile -> "本地"
+                        else -> "任务"
+                    },
                     selected = !uiState.subtitlesDisabled && uiState.selectedExternalSubtitleId == ext.id,
                     isExternal = true,
                     subtitleUri = ext.uri,
@@ -845,6 +875,149 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun searchOnlineSubtitles(rawQuery: String) {
+        val req = request ?: return
+        val query = rawQuery.trim()
+            .ifBlank { XunleiSubtitleClient.buildDefaultQuery(req.fileName, req.title) }
+        val defaultQuery = XunleiSubtitleClient.buildDefaultQuery(req.fileName, req.title)
+        val fallbackQuery = if (query.equals(defaultQuery, ignoreCase = true)) {
+            XunleiSubtitleClient.buildFallbackQuery(req.fileName, req.title)
+        } else {
+            null
+        }
+
+        onlineSubtitleSearchJob?.cancel()
+        uiState = uiState.copy(
+            onlineSubtitles = uiState.onlineSubtitles.copy(
+                query = query,
+                hasSearched = true,
+                isSearching = true,
+                errorMessage = null,
+            ),
+        )
+
+        onlineSubtitleSearchJob = lifecycleScope.launch {
+            val cid = withContext(Dispatchers.IO) {
+                resolveXunleiCidIfReady(req)
+            }
+            if (isDestroyed || request?.positionKey != req.positionKey) return@launch
+
+            val result = xunleiSubtitleClient.search(
+                query = query,
+                cid = cid,
+                fallbackQuery = fallbackQuery,
+            )
+            if (isDestroyed || request?.positionKey != req.positionKey) return@launch
+
+            result.onSuccess { candidates ->
+                val mountedIds = externalSubtitles.mapTo(HashSet()) { it.id }
+                uiState = uiState.copy(
+                    onlineSubtitles = uiState.onlineSubtitles.copy(
+                        query = query,
+                        hasSearched = true,
+                        isSearching = false,
+                        results = candidates,
+                        downloadedIds = candidates.mapNotNull { c -> c.id.takeIf { it in mountedIds } }.toSet(),
+                        errorMessage = null,
+                    ),
+                )
+            }.onFailure { err ->
+                uiState = uiState.copy(
+                    onlineSubtitles = uiState.onlineSubtitles.copy(
+                        query = query,
+                        hasSearched = true,
+                        isSearching = false,
+                        errorMessage = err.message ?: "搜索字幕失败",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun selectOnlineSubtitle(candidate: OnlineSubtitleCandidate) {
+        val req = request ?: return
+        val existingTrack = uiState.subtitleTracks.firstOrNull { it.id == candidate.id }
+        if (existingTrack != null) {
+            selectSubtitleTrack(existingTrack)
+            uiState = uiState.copy(noticeMessage = "已切换字幕：${existingTrack.label}")
+            return
+        }
+
+        onlineSubtitleDownloadJob?.cancel()
+        uiState = uiState.copy(
+            onlineSubtitles = uiState.onlineSubtitles.copy(
+                downloadingId = candidate.id,
+                errorMessage = null,
+            ),
+        )
+
+        onlineSubtitleDownloadJob = lifecycleScope.launch {
+            val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
+            val result = xunleiSubtitleClient.downloadToCache(candidate, cacheDir)
+            if (isDestroyed || request?.positionKey != req.positionKey) return@launch
+
+            result.onSuccess { item ->
+                externalSubtitles.removeAll { it.id == item.id }
+                externalSubtitles.add(0, item)
+                lastSelectedSubtitleId = item.id
+                uiState = uiState.copy(
+                    subtitlesDisabled = false,
+                    selectedExternalSubtitleId = item.id,
+                    onlineSubtitles = uiState.onlineSubtitles.copy(
+                        downloadingId = null,
+                        downloadedIds = uiState.onlineSubtitles.downloadedIds + item.id,
+                    ),
+                    noticeMessage = "已挂载字幕：${item.label}",
+                )
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .build()
+                loadMedia(req, preservePositionMs = player.currentPosition.coerceAtLeast(0L))
+            }.onFailure { err ->
+                uiState = uiState.copy(
+                    onlineSubtitles = uiState.onlineSubtitles.copy(
+                        downloadingId = null,
+                    ),
+                    noticeMessage = err.message ?: "下载字幕失败",
+                )
+            }
+        }
+    }
+
+    private suspend fun resolveXunleiCidIfReady(req: PlayerRequest): String? {
+        if (req.isLocalFile) {
+            val file = runCatching { File(Uri.parse(req.sourceUri).path ?: "") }.getOrNull() ?: return null
+            return XunleiCidHasher.computeCidFromFile(file)
+        }
+        if (req.taskId.isBlank()) return null
+        val task = runCatching { taskRepository.getTask(req.taskId.lowercase()) }.getOrNull() ?: return null
+        val entry = task.files.firstOrNull { it.index == req.fileIndex } ?: return null
+        val localFile = downloadTaskManager.resolveCompletedLocalFile(task, entry)
+        if (localFile != null) {
+            return XunleiCidHasher.computeCidFromFile(localFile)
+        }
+        val size = entry.sizeBytes
+        if (size < XunleiCidHasher.CID_MIN_THREE_WINDOW_BYTES) return null
+        val window = XunleiCidHasher.CID_WINDOW_BYTES
+        val midOffset = size / 3L
+        val tailOffset = size - window
+        val headReady = downloadTaskManager.isRangeLocallyReady(task.infoHash, entry.index, 0L, window)
+        val midReady = downloadTaskManager.isRangeLocallyReady(task.infoHash, entry.index, midOffset, window)
+        val tailReady = downloadTaskManager.isRangeLocallyReady(task.infoHash, entry.index, tailOffset, window)
+        if (!headReady || !midReady || !tailReady) return null
+        val isStale = { isDestroyed || request?.positionKey != req.positionKey }
+        val head = downloadTaskManager.readRange(task.infoHash, entry.index, 0L, window, isStale, timeoutMs = 1_500L)
+            ?: return null
+        val mid = downloadTaskManager.readRange(task.infoHash, entry.index, midOffset, window, isStale, timeoutMs = 1_500L)
+            ?: return null
+        val tail = downloadTaskManager.readRange(task.infoHash, entry.index, tailOffset, window, isStale, timeoutMs = 1_500L)
+            ?: return null
+        if (head.size < window || mid.size < window || tail.size < window) return null
+        return XunleiCidHasher.computeCidFromWindows(head, mid, tail)
+    }
+
     private fun shiftEpisode(delta: Int) {
         val episodes = uiState.episodes
         val currentIdx = episodes.indexOfFirst { it.fileIndex == uiState.currentFileIndex }
@@ -926,6 +1099,8 @@ class PlayerActivity : ComponentActivity() {
                 subtitles = companionSubs,
             )
             releaseStreamingSessionIfNeeded(currentReq, nextReq)
+            onlineSubtitleSearchJob?.cancel()
+            onlineSubtitleDownloadJob?.cancel()
             request = nextReq
             externalSubtitles = companionSubs.toMutableList()
             lastSelectedSubtitleId = null
@@ -937,6 +1112,12 @@ class PlayerActivity : ComponentActivity() {
                 errorMessage = null,
                 selectedExternalSubtitleId = null,
                 subtitlesDisabled = false,
+                onlineSubtitles = OnlineSubtitleUiState(
+                    query = XunleiSubtitleClient.buildDefaultQuery(
+                        fileName = nextReq.fileName,
+                        title = nextReq.title,
+                    ),
+                ),
                 telemetry = PlayerStreamTelemetry(isStreaming = !isLocal),
             )
             loadMedia(nextReq, preservePositionMs = null)

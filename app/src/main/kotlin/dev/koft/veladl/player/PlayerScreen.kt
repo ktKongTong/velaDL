@@ -54,6 +54,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -61,12 +64,16 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
@@ -75,6 +82,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
@@ -118,6 +126,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -128,7 +137,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -184,6 +195,7 @@ fun PlayerScreen(
     onSetLongPressDefaultSpeed: (Float) -> Unit,
     onSetAspectMode: (PlayerAspectMode) -> Unit,
     onToggleOrientation: () -> Unit,
+    onSetOrientationMode: (PlayerOrientationMode) -> Unit,
     onToggleLock: () -> Unit,
     onEnterPip: () -> Unit,
     onOpenExternal: () -> Unit,
@@ -192,6 +204,8 @@ fun PlayerScreen(
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
+    onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
@@ -219,6 +233,12 @@ fun PlayerScreen(
     var volumeHud by remember { mutableStateOf<Float?>(null) }
     var longPressSpeedActive by remember { mutableStateOf(false) }
     var longPressSpeedValue by remember { mutableFloatStateOf(state.longPressDefaultSpeed) }
+    var longPressLockArmed by remember { mutableStateOf(false) }
+    var lastTemporarySpeed by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(state.longPressDefaultSpeed, state.fileName, state.currentFileIndex) {
+        lastTemporarySpeed = null
+    }
+    var transientNotice by remember { mutableStateOf<String?>(null) }
     var doubleTapFeedback by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var isScrubbingBar by remember { mutableStateOf(false) }
     var scrubBarRatio by remember { mutableFloatStateOf(0f) }
@@ -227,6 +247,7 @@ fun PlayerScreen(
     val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val latestOnSeekTo by rememberUpdatedState(onSeekTo)
     val latestOnSeekBy by rememberUpdatedState(onSeekBy)
+    val latestOnSetSpeed by rememberUpdatedState(onSetSpeed)
     val latestOnSetTempSpeed by rememberUpdatedState(onSetTemporarySpeed)
     val latestOnSetAspect by rememberUpdatedState(onSetAspectMode)
 
@@ -272,9 +293,16 @@ fun PlayerScreen(
             onClearNotice()
         }
     }
+    LaunchedEffect(transientNotice) {
+        if (transientNotice != null) {
+            delay(1_600L)
+            transientNotice = null
+        }
+    }
 
     val edgeGuardPx = with(density) { 24.dp.toPx() }
     val speedStepPx = with(density) { 46.dp.toPx() }
+    val lockDragThresholdPx = with(density) { 92.dp.toPx() }
     val touchSlopPx = with(density) { 12.dp.toPx() }
 
     val maxVolume = remember(audioManager) {
@@ -293,6 +321,7 @@ fun PlayerScreen(
             .background(Color.Black),
     ) {
         val isLandscape = maxWidth > maxHeight
+        val isCompactScreen = maxWidth < 460.dp
         val drawerWidth = (maxWidth * 0.39f).coerceIn(300.dp, 380.dp)
 
         // Intercept system back button/gesture while the landscape side drawer is open.
@@ -343,7 +372,7 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(state.isLocked, edgeGuardPx, speedStepPx) {
+                    .pointerInput(state.isLocked, edgeGuardPx, speedStepPx, lockDragThresholdPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             val w = size.width.toFloat()
@@ -375,13 +404,15 @@ fun PlayerScreen(
                             var lastPos = down.position
                             var longPressAnchor = down.position
                             var preBoostSpeed = latestState.playbackSpeed
-                            var activeBoostSpeed = latestState.longPressDefaultSpeed
+                            var longPressAnchorSpeed = latestState.longPressDefaultSpeed
+                            var activeBoostSpeed = longPressAnchorSpeed
                             var seekStartMs = latestState.positionMs
                             var startBrightness = getCurrentBrightness()
                             var startVolumeNorm = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
                             var pinchStartSpan = 0f
                             var pinchApplied = false
                             var enteredLongPress = false
+                            var committedLongPressLock = false
                             var committedNormalRelease = false
 
                             try {
@@ -398,8 +429,13 @@ fun PlayerScreen(
                                         enteredLongPress = true
                                         longPressAnchor = lastPos
                                         preBoostSpeed = latestState.playbackSpeed
-                                        activeBoostSpeed = latestState.longPressDefaultSpeed
+                                        longPressAnchorSpeed = PlayerGestures.resolveLongPressAnchorSpeed(
+                                            defaultSpeed = latestState.longPressDefaultSpeed,
+                                            lastTemporarySpeed = lastTemporarySpeed,
+                                        )
+                                        activeBoostSpeed = longPressAnchorSpeed
                                         longPressSpeedValue = activeBoostSpeed
+                                        longPressLockArmed = false
                                         longPressSpeedActive = true
                                         controlsVisible = false
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -417,8 +453,13 @@ fun PlayerScreen(
                                         enteredLongPress = true
                                         longPressAnchor = lastPos
                                         preBoostSpeed = latestState.playbackSpeed
-                                        activeBoostSpeed = latestState.longPressDefaultSpeed
+                                        longPressAnchorSpeed = PlayerGestures.resolveLongPressAnchorSpeed(
+                                            defaultSpeed = latestState.longPressDefaultSpeed,
+                                            lastTemporarySpeed = lastTemporarySpeed,
+                                        )
+                                        activeBoostSpeed = longPressAnchorSpeed
                                         longPressSpeedValue = activeBoostSpeed
+                                        longPressLockArmed = false
                                         longPressSpeedActive = true
                                         controlsVisible = false
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -541,8 +582,9 @@ fun PlayerScreen(
                                     when (dragMode) {
                                         ActiveDragMode.LONG_PRESS_SPEED -> {
                                             val dx = pos.x - longPressAnchor.x
+                                            val dy = pos.y - longPressAnchor.y
                                             val nextSpeed = PlayerGestures.computeLongPressDragSpeed(
-                                                anchorSpeed = latestState.longPressDefaultSpeed,
+                                                anchorSpeed = longPressAnchorSpeed,
                                                 dragDeltaX = dx,
                                                 stepPx = speedStepPx,
                                             )
@@ -551,6 +593,14 @@ fun PlayerScreen(
                                                 longPressSpeedValue = nextSpeed
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 latestOnSetTempSpeed(nextSpeed)
+                                            }
+                                            val nextLockArmed = PlayerGestures.shouldLockLongPressSpeed(
+                                                dragDeltaY = dy,
+                                                thresholdPx = lockDragThresholdPx,
+                                            )
+                                            if (nextLockArmed != longPressLockArmed) {
+                                                longPressLockArmed = nextLockArmed
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                         }
                                         ActiveDragMode.SEEK -> {
@@ -596,9 +646,19 @@ fun PlayerScreen(
                                         }
                                     }
                                     ActiveDragMode.LONG_PRESS_SPEED -> {
+                                        val locked = longPressLockArmed
+                                        val chosenSpeed = activeBoostSpeed
                                         longPressSpeedActive = false
-                                        // Always restore pre-hold speed on release; persistent speed is set via the speed panel.
-                                        latestOnSetTempSpeed(preBoostSpeed)
+                                        longPressLockArmed = false
+                                        if (locked) {
+                                            committedLongPressLock = true
+                                            lastTemporarySpeed = null
+                                            latestOnSetSpeed(chosenSpeed)
+                                            transientNotice = "已锁定 ${PlayerGestures.formatSpeedLabel(chosenSpeed)}"
+                                        } else {
+                                            lastTemporarySpeed = chosenSpeed
+                                            latestOnSetTempSpeed(preBoostSpeed)
+                                        }
                                     }
                                     ActiveDragMode.BRIGHTNESS -> {
                                         brightnessHideJob?.cancel()
@@ -628,7 +688,9 @@ fun PlayerScreen(
                                     brightnessHud = null
                                     volumeHud = null
                                     longPressSpeedActive = false
-                                    if (enteredLongPress) {
+                                    longPressLockArmed = false
+                                    if (enteredLongPress && !committedLongPressLock) {
+                                        lastTemporarySpeed = activeBoostSpeed
                                         latestOnSetTempSpeed(preBoostSpeed)
                                     }
                                 }
@@ -687,6 +749,7 @@ fun PlayerScreen(
                     onPreviousEpisode = onPreviousEpisode,
                     onNextEpisode = onNextEpisode,
                     onOpenSpeed = { activeSheet = PlayerOverlaySheet.Speed },
+                    onOpenAspect = { activeSheet = PlayerOverlaySheet.Aspect },
                     onOpenEpisodes = { activeSheet = PlayerOverlaySheet.Episodes },
                     onOpenMore = { activeSheet = PlayerOverlaySheet.More },
                     onToggleOrientation = onToggleOrientation,
@@ -724,7 +787,7 @@ fun PlayerScreen(
                 }
             }
 
-            // Long-press + slide temporary speed HUD capsule (always restores on release).
+            // Long-press + slide temporary speed HUD capsule.
             AnimatedVisibility(
                 visible = longPressSpeedActive,
                 enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f),
@@ -734,6 +797,22 @@ fun PlayerScreen(
                     .padding(top = 32.dp),
             ) {
                 LongPressSpeedHud(speed = longPressSpeedValue)
+            }
+
+            // Minimal downward lock target shown while long-pressing to adjust speed.
+            AnimatedVisibility(
+                visible = longPressSpeedActive,
+                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.92f),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 40.dp),
+            ) {
+                LongPressLockTarget(
+                    speed = longPressSpeedValue,
+                    lockArmed = longPressLockArmed,
+                )
             }
 
             // Seek preview HUD pill.
@@ -889,9 +968,10 @@ fun PlayerScreen(
                 }
             }
 
-            // Notice pill (e.g. subtitle imported, aspect changed, resumed position).
+            // Notice pill (e.g. subtitle imported, aspect changed, speed locked, resumed position).
+            val activeNotice = transientNotice ?: state.noticeMessage
             AnimatedVisibility(
-                visible = state.noticeMessage != null && !longPressSpeedActive,
+                visible = activeNotice != null && !longPressSpeedActive,
                 enter = fadeIn(tween(140)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier
@@ -899,7 +979,7 @@ fun PlayerScreen(
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                     .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
             ) {
-                state.noticeMessage?.let { msg ->
+                activeNotice?.let { msg ->
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.64f),
@@ -976,10 +1056,12 @@ fun PlayerScreen(
                     PlayerOverlayPanelContent(
                         sheet = sheet,
                         isSideDrawer = true,
+                        showAspectInMore = false,
                         state = state,
                         onSetSpeed = onSetSpeed,
                         onSetLongPressDefaultSpeed = onSetLongPressDefaultSpeed,
                         onSetAspectMode = onSetAspectMode,
+                        onSetOrientationMode = onSetOrientationMode,
                         onSelectAudioTrack = onSelectAudioTrack,
                         onSelectSubtitleTrack = onSelectSubtitleTrack,
                         onSetSubtitlesEnabled = onSetSubtitlesEnabled,
@@ -987,6 +1069,8 @@ fun PlayerScreen(
                             activeSheet = null
                             onImportLocalSubtitle()
                         },
+                        onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                        onSelectOnlineSubtitle = onSelectOnlineSubtitle,
                         onSelectEpisode = { ep ->
                             activeSheet = null
                             onSelectEpisode(ep)
@@ -1005,10 +1089,12 @@ fun PlayerScreen(
                     PlayerOverlayPanelContent(
                         sheet = sheet,
                         isSideDrawer = false,
+                        showAspectInMore = isCompactScreen,
                         state = state,
                         onSetSpeed = onSetSpeed,
                         onSetLongPressDefaultSpeed = onSetLongPressDefaultSpeed,
                         onSetAspectMode = onSetAspectMode,
+                        onSetOrientationMode = onSetOrientationMode,
                         onSelectAudioTrack = onSelectAudioTrack,
                         onSelectSubtitleTrack = onSelectSubtitleTrack,
                         onSetSubtitlesEnabled = onSetSubtitlesEnabled,
@@ -1016,6 +1102,8 @@ fun PlayerScreen(
                             activeSheet = null
                             onImportLocalSubtitle()
                         },
+                        onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                        onSelectOnlineSubtitle = onSelectOnlineSubtitle,
                         onSelectEpisode = { ep ->
                             activeSheet = null
                             onSelectEpisode(ep)
@@ -1104,22 +1192,28 @@ private fun PlayerSideDrawerHost(
 private fun PlayerOverlayPanelContent(
     sheet: PlayerOverlaySheet,
     isSideDrawer: Boolean,
+    showAspectInMore: Boolean,
     state: PlayerUiState,
     onSetSpeed: (Float) -> Unit,
     onSetLongPressDefaultSpeed: (Float) -> Unit,
     onSetAspectMode: (PlayerAspectMode) -> Unit,
+    onSetOrientationMode: (PlayerOrientationMode) -> Unit,
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
+    onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
     onClosePanel: () -> Unit,
 ) {
     when (sheet) {
         PlayerOverlaySheet.Subtitles -> {
             SubtitlesPanelContent(
+                sessionKey = "${state.fileName}:${state.currentFileIndex}",
                 subtitleTracks = state.subtitleTracks,
                 subtitlesDisabled = state.subtitlesDisabled,
+                onlineSubtitles = state.onlineSubtitles,
                 isSideDrawer = isSideDrawer,
                 onToggleEnabled = onSetSubtitlesEnabled,
                 onSelectSubtitle = { track ->
@@ -1127,6 +1221,8 @@ private fun PlayerOverlayPanelContent(
                     if (!isSideDrawer) onClosePanel()
                 },
                 onImportSubtitle = onImportLocalSubtitle,
+                onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                onSelectOnlineSubtitle = onSelectOnlineSubtitle,
             )
         }
         PlayerOverlaySheet.Speed -> {
@@ -1136,6 +1232,16 @@ private fun PlayerOverlayPanelContent(
                 isSideDrawer = isSideDrawer,
                 onSelectSpeed = onSetSpeed,
                 onSelectLongPressDefault = onSetLongPressDefaultSpeed,
+            )
+        }
+        PlayerOverlaySheet.Aspect -> {
+            AspectPanelContent(
+                aspectMode = state.aspectMode,
+                isSideDrawer = isSideDrawer,
+                onSelectAspectMode = { mode ->
+                    onSetAspectMode(mode)
+                    if (!isSideDrawer) onClosePanel()
+                },
             )
         }
         PlayerOverlaySheet.Episodes -> {
@@ -1150,9 +1256,12 @@ private fun PlayerOverlayPanelContent(
             MorePanelContent(
                 audioTracks = state.audioTracks,
                 aspectMode = state.aspectMode,
+                orientationMode = state.orientationMode,
                 longPressDefaultSpeed = state.longPressDefaultSpeed,
+                showAspectSection = showAspectInMore,
                 isSideDrawer = isSideDrawer,
                 onSelectAspectMode = onSetAspectMode,
+                onSelectOrientationMode = onSetOrientationMode,
                 onSelectLongPressDefaultSpeed = onSetLongPressDefaultSpeed,
                 onSelectAudioTrack = { track ->
                     onSelectAudioTrack(track)
@@ -1441,6 +1550,7 @@ private fun PlayerBottomBar(
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onOpenSpeed: () -> Unit,
+    onOpenAspect: () -> Unit,
     onOpenEpisodes: () -> Unit,
     onOpenMore: () -> Unit,
     onToggleOrientation: () -> Unit,
@@ -1628,7 +1738,7 @@ private fun PlayerBottomBar(
                             BottomTextAction(
                                 label = state.aspectMode.label,
                                 active = state.aspectMode != PlayerAspectMode.FIT,
-                                onClick = onOpenMore,
+                                onClick = onOpenAspect,
                             )
                         }
                     }
@@ -1840,18 +1950,18 @@ private fun BottomTextAction(
 @Composable
 private fun LongPressSpeedHud(speed: Float) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color.Black.copy(alpha = 0.72f),
-        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp)),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.7f),
+        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.FastForward,
@@ -1860,10 +1970,10 @@ private fun LongPressSpeedHud(speed: Float) {
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "临时倍速 ${PlayerGestures.formatSpeedLabel(speed)}",
+                    text = PlayerGestures.formatSpeedLabel(speed),
                     color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
             Row(
@@ -1874,16 +1984,58 @@ private fun LongPressSpeedHud(speed: Float) {
                     val selected = abs(preset - speed) < 0.01f
                     Text(
                         text = if (preset % 1f == 0f) "${preset.toInt()}x" else "${preset}x",
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f),
+                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.42f),
                         fontSize = if (selected) 11.sp else 10.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LongPressLockTarget(
+    speed: Float,
+    lockArmed: Boolean,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (lockArmed) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+        } else {
+            Color.Black.copy(alpha = 0.56f)
+        },
+        modifier = Modifier.border(
+            width = 0.5.dp,
+            color = if (lockArmed) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f),
+            shape = CircleShape,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!lockArmed) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Icon(
+                imageVector = if (lockArmed) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(15.dp),
+            )
             Text(
-                text = "左右滑调速 · 松手恢复",
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 10.sp,
+                text = if (lockArmed) PlayerGestures.formatSpeedLabel(speed) else "锁定",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = if (lockArmed) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     }
@@ -1937,23 +2089,48 @@ private fun VerticalValueHud(
     }
 }
 
+private enum class SubtitlePanelTab {
+    LOCAL,
+    ONLINE,
+}
+
 @Composable
 private fun SubtitlesPanelContent(
+    sessionKey: String,
     subtitleTracks: List<PlayerTrackOption>,
     subtitlesDisabled: Boolean,
+    onlineSubtitles: OnlineSubtitleUiState,
     isSideDrawer: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectSubtitle: (PlayerTrackOption) -> Unit,
     onImportSubtitle: () -> Unit,
+    onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
 ) {
     val enabled = !subtitlesDisabled
+    var activeTab by remember(sessionKey) { mutableStateOf(SubtitlePanelTab.LOCAL) }
+    var searchQuery by remember(sessionKey) { mutableStateOf(onlineSubtitles.query) }
+
+    LaunchedEffect(onlineSubtitles.query) {
+        if (searchQuery.isBlank() && onlineSubtitles.query.isNotBlank()) {
+            searchQuery = onlineSubtitles.query
+        }
+    }
+
+    val openOnlineTab = {
+        activeTab = SubtitlePanelTab.ONLINE
+        if (!onlineSubtitles.hasSearched && !onlineSubtitles.isSearching) {
+            onSearchOnlineSubtitles(searchQuery)
+        }
+    }
+
     Column(
         modifier = if (isSideDrawer) {
             Modifier.fillMaxSize()
         } else {
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = 500.dp)
                 .navigationBarsPadding()
         },
     ) {
@@ -1961,7 +2138,7 @@ private fun SubtitlesPanelContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1996,133 +2173,418 @@ private fun SubtitlesPanelContent(
             )
         }
 
+        // Compact segmented tab switcher: Loaded vs Online (Xunlei API).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SubtitleTabChip(
+                label = "已加载",
+                selected = activeTab == SubtitlePanelTab.LOCAL,
+                onClick = { activeTab = SubtitlePanelTab.LOCAL },
+                modifier = Modifier.weight(1f),
+            )
+            SubtitleTabChip(
+                label = "在线字幕",
+                selected = activeTab == SubtitlePanelTab.ONLINE,
+                onClick = openOnlineTab,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-        // Scrollable subtitle tracks list.
-        if (subtitleTracks.isEmpty()) {
-            Box(
-                modifier = if (isSideDrawer) {
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 32.dp)
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "暂无可用字幕\n点击下方按钮导入本地 .srt / .ass / .vtt 字幕",
-                    color = Color.White.copy(alpha = 0.52f),
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = if (isSideDrawer) {
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp)
-                },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(
-                    items = subtitleTracks,
-                    key = { "${it.id}:${it.groupIndex}:${it.trackIndex}" },
-                ) { track ->
-                    val selected = enabled && track.selected
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (enabled) 1f else 0.55f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                else Color.Transparent,
-                            )
-                            .clickable { onSelectSubtitle(track) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        when (activeTab) {
+            SubtitlePanelTab.LOCAL -> {
+                if (subtitleTracks.isEmpty()) {
+                    Box(
+                        modifier = if (isSideDrawer) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 32.dp)
+                        },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
+                        Text(
+                            text = "暂无可用字幕\n可搜索在线字幕或导入本地文件",
+                            color = Color.White.copy(alpha = 0.52f),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = if (isSideDrawer) {
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 290.dp)
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        items(
+                            items = subtitleTracks,
+                            key = { "${it.id}:${it.groupIndex}:${it.trackIndex}" },
+                        ) { track ->
+                            val selected = enabled && track.selected
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (enabled) 1f else 0.55f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                        else Color.Transparent,
+                                    )
+                                    .clickable { onSelectSubtitle(track) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                if (track.sourceTag.isNotBlank()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color.White.copy(alpha = 0.12f))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        if (track.sourceTag.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color.White.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            ) {
+                                                Text(
+                                                    text = track.sourceTag,
+                                                    color = Color.White.copy(alpha = 0.8f),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = track.sourceTag,
-                                            color = Color.White.copy(alpha = 0.8f),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            text = track.label,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (track.detail.isNotBlank()) {
+                                        Text(
+                                            text = track.detail,
+                                            color = Color.White.copy(alpha = 0.52f),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
-                                Text(
-                                    text = track.label,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (track.detail.isNotBlank()) {
-                                Text(
-                                    text = track.detail,
-                                    color = Color.White.copy(alpha = 0.52f),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已选中",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
                             }
                         }
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "已选中",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp),
+                    }
+                }
+            }
+
+            SubtitlePanelTab.ONLINE -> {
+                // Search bar for Xunlei subtitle API.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "片名 / 关键词",
+                                    color = Color.White.copy(alpha = 0.4f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { onSearchOnlineSubtitles(searchQuery) },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
                             )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清空",
+                                tint = Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable { searchQuery = "" },
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
+                            .clickable(enabled = !onlineSubtitles.isSearching) {
+                                onSearchOnlineSubtitles(searchQuery)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "搜索",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
+                when {
+                    onlineSubtitles.isSearching -> {
+                        Box(
+                            modifier = if (isSideDrawer) {
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.2.dp,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                    onlineSubtitles.errorMessage != null -> {
+                        Box(
+                            modifier = if (isSideDrawer) {
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 28.dp)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = onlineSubtitles.errorMessage,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { onSearchOnlineSubtitles(searchQuery) }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                ) {
+                                    Text("重试", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    onlineSubtitles.results.isEmpty() -> {
+                        Box(
+                            modifier = if (isSideDrawer) {
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 28.dp)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (onlineSubtitles.hasSearched) "未找到匹配字幕" else "输入关键词搜索迅雷字幕",
+                                color = Color.White.copy(alpha = 0.52f),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = if (isSideDrawer) {
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            items(
+                                items = onlineSubtitles.results,
+                                key = { it.id },
+                            ) { candidate ->
+                                val isDownloading = onlineSubtitles.downloadingId == candidate.id
+                                val isDownloaded = candidate.id in onlineSubtitles.downloadedIds
+                                val isSelected = enabled && subtitleTracks.any { it.id == candidate.id && it.selected }
+                                val detail = candidate.displayDetail()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                            else Color.Transparent,
+                                        )
+                                        .clickable(enabled = onlineSubtitles.downloadingId == null) {
+                                            onSelectOnlineSubtitle(candidate)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = candidate.name,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (detail.isNotBlank()) {
+                                            Text(
+                                                text = detail,
+                                                color = if (candidate.isExactMatch) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.52f)
+                                                },
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    when {
+                                        isDownloading -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        isSelected -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "已选中",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                        isDownloaded -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "已下载",
+                                                tint = Color.White.copy(alpha = 0.55f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = "下载并挂载",
+                                                tint = Color.White.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Sticky bottom action bar for local subtitle import (future online search sits right beside it).
+        // Sticky bottom action bar for local subtitle import and online subtitle search.
         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.White.copy(alpha = 0.1f))
                     .clickable(onClick = onImportSubtitle)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -2130,17 +2592,69 @@ private fun SubtitlesPanelContent(
                     imageVector = Icons.Rounded.FolderOpen,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(16.dp),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = "导入本地字幕",
+                    text = "本地字幕",
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
                 )
             }
+            if (activeTab == SubtitlePanelTab.LOCAL) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                        .clickable(onClick = openOnlineTab)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "在线字幕",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SubtitleTabChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.58f),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
 
@@ -2230,7 +2744,7 @@ private fun SpeedPanelContent(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("长按默认倍速", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White)
             Text(
-                text = "按住屏幕临时倍速，左右滑调速，松手恢复",
+                text = "长按调速 · 下滑锁定",
                 fontSize = 11.sp,
                 color = Color.White.copy(alpha = 0.56f),
             )
@@ -2340,12 +2854,91 @@ private fun EpisodesPanelContent(
 }
 
 @Composable
+private fun AspectPanelContent(
+    aspectMode: PlayerAspectMode,
+    isSideDrawer: Boolean,
+    onSelectAspectMode: (PlayerAspectMode) -> Unit,
+) {
+    Column(
+        modifier = (if (isSideDrawer) Modifier.fillMaxSize() else Modifier.fillMaxWidth().navigationBarsPadding())
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AspectRatio,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text("画面比例", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (mode in PlayerAspectMode.entries) {
+                val selected = mode == aspectMode
+                val desc = when (mode) {
+                    PlayerAspectMode.FIT -> "保持原始比例完整显示"
+                    PlayerAspectMode.ZOOM -> "等比放大填满屏幕"
+                    PlayerAspectMode.FILL -> "拉伸铺满整个画面"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                            else Color.White.copy(alpha = 0.06f),
+                        )
+                        .clickable { onSelectAspectMode(mode) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                        Text(
+                            text = desc,
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "已选中",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MorePanelContent(
     audioTracks: List<PlayerTrackOption>,
     aspectMode: PlayerAspectMode,
+    orientationMode: PlayerOrientationMode,
     longPressDefaultSpeed: Float,
+    showAspectSection: Boolean,
     isSideDrawer: Boolean,
     onSelectAspectMode: (PlayerAspectMode) -> Unit,
+    onSelectOrientationMode: (PlayerOrientationMode) -> Unit,
     onSelectLongPressDefaultSpeed: (Float) -> Unit,
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
 ) {
@@ -2357,15 +2950,15 @@ private fun MorePanelContent(
     ) {
         Text("更多设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
 
-        // Aspect ratio.
+        // Screen orientation mode.
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("画面比例", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
+            Text("屏幕方向", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for (mode in PlayerAspectMode.entries) {
-                    val selected = mode == aspectMode
+                for (mode in PlayerOrientationMode.entries) {
+                    val selected = mode == orientationMode
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2374,7 +2967,7 @@ private fun MorePanelContent(
                                 if (selected) MaterialTheme.colorScheme.primary
                                 else Color.White.copy(alpha = 0.08f),
                             )
-                            .clickable { onSelectAspectMode(mode) }
+                            .clickable { onSelectOrientationMode(mode) }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2385,6 +2978,41 @@ private fun MorePanelContent(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                         )
+                    }
+                }
+            }
+        }
+
+        // Compact portrait screens hide the bottom aspect button, so expose it here as a fallback.
+        if (showAspectSection) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("画面比例", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (mode in PlayerAspectMode.entries) {
+                        val selected = mode == aspectMode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.08f),
+                                )
+                                .clickable { onSelectAspectMode(mode) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

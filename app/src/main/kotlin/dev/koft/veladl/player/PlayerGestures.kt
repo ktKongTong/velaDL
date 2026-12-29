@@ -55,6 +55,24 @@ object PlayerGestures {
         SPEED_PRESETS.indices.minByOrNull { abs(SPEED_PRESETS[it] - speed) } ?: 2
 
     /**
+     * Resolves the starting temporary speed when a long press begins: prefers the last cancelled
+     * temporary speed in the current session, falling back to [defaultSpeed] (2.0x by default).
+     */
+    fun resolveLongPressAnchorSpeed(defaultSpeed: Float, lastTemporarySpeed: Float?): Float {
+        val candidate = lastTemporarySpeed ?: defaultSpeed
+        return candidate.coerceIn(SPEED_PRESETS.first(), SPEED_PRESETS.last())
+    }
+
+    /**
+     * Returns true when the user drags downward past [thresholdPx] during a long-press speed
+     * boost, signaling "release here to lock the chosen speed".
+     */
+    fun shouldLockLongPressSpeed(dragDeltaY: Float, thresholdPx: Float): Boolean {
+        if (thresholdPx <= 0f) return false
+        return dragDeltaY >= thresholdPx
+    }
+
+    /**
      * Converts a horizontal seek swipe delta to milliseconds. Full-screen width maps to a
      * bounded window (at most 180s, scaled gently for shorter videos) so scrubbing feels precise.
      */
