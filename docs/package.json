@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "build:cf": "astro build && node scripts/build-cf-output.mjs",
     "preview": "astro preview",
     "types:check": "astro sync && tsc --noEmit"
   },
