@@ -9,12 +9,40 @@ import dev.koft.veladl.domain.model.guessVideoMimeType
 import dev.koft.veladl.domain.model.isVideoFileName
 import java.io.File
 
+data class InstalledVideoPlayer(
+    val packageName: String,
+    val label: String,
+)
+
 sealed interface PlayerLaunchResult {
     data object Launched : PlayerLaunchResult
     data class NotFound(val message: String = "未找到可用的外置播放器") : PlayerLaunchResult
 }
 
 object ExternalPlayerLauncher {
+
+    fun listInstalledVideoPlayers(context: Context): List<InstalledVideoPlayer> {
+        val pm = context.packageManager
+        val probe = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse("http://127.0.0.1/probe.mp4"), "video/mp4")
+        }
+        val selfPkg = context.packageName
+        return runCatching {
+            pm.queryIntentActivities(probe, 0)
+                .asSequence()
+                .mapNotNull { info ->
+                    val pkg = info.activityInfo?.packageName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    if (pkg == selfPkg) return@mapNotNull null
+                    val label = runCatching { info.loadLabel(pm).toString() }
+                        .getOrDefault(pkg)
+                        .ifBlank { pkg }
+                    InstalledVideoPlayer(packageName = pkg, label = label)
+                }
+                .distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase() }
+                .toList()
+        }.getOrDefault(emptyList())
+    }
 
     fun launchStream(
         context: Context,

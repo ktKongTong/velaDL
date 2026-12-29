@@ -18,6 +18,7 @@ import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.model.TorrentFileEntry
+import dev.koft.veladl.domain.model.isSubtitleFileName
 import dev.koft.veladl.domain.model.isVideoFileName
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.BuiltinEngineDescriptors
@@ -2231,16 +2232,19 @@ class TorrentEngineManager(
         val hash = handle.infoHash().toHex().lowercase()
         val ti = handle.torrentFile() ?: return
         val desired = desiredSelectionMap[hash] ?: run {
-            val videoIndices = (0 until ti.numFiles())
-                .filter { isVideoFileName(ti.files().filePath(it)) }
+            val defaultIndices = (0 until ti.numFiles())
+                .filter { idx ->
+                    val path = ti.files().filePath(idx)
+                    isVideoFileName(path) || isSubtitleFileName(path)
+                }
                 .toSet()
                 .ifEmpty {
                     listOfNotNull(
                         (0 until ti.numFiles()).maxByOrNull { ti.files().fileSize(it) },
                     ).toSet()
                 }
-            desiredSelectionMap[hash] = videoIndices
-            videoIndices
+            desiredSelectionMap[hash] = defaultIndices
+            defaultIndices
         }
 
         val priorities = buildPriorityArray(ti, desired)
@@ -2288,11 +2292,12 @@ class TorrentEngineManager(
             val path = ti.files().filePath(idx)
             val size = ti.files().fileSize(idx)
             val video = isVideoFileName(path)
+            val subtitle = isSubtitleFileName(path)
             TorrentFileEntry(
                 index = idx,
                 path = path,
                 sizeBytes = size,
-                selected = video,
+                selected = video || subtitle,
                 isVideo = video,
             )
         }

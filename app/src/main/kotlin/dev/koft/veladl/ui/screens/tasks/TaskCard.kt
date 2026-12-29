@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -102,6 +103,7 @@ internal fun TaskCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onPlayFile: (TorrentFileEntry?) -> Unit,
+    onPlayExternal: (() -> Unit)? = null,
     onCopyLink: () -> Unit,
     onEditFiles: () -> Unit,
     onRequestDelete: () -> Unit,
@@ -612,6 +614,15 @@ internal fun TaskCard(
                                                         onClick = onOpenDetail,
                                                     ),
                                                 )
+                                                if (showPlayButton && onPlayExternal != null) {
+                                                    add(
+                                                        LiquidMenuItem(
+                                                            label = "用外置播放器打开",
+                                                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                            onClick = onPlayExternal,
+                                                        ),
+                                                    )
+                                                }
                                                 if (task.files.size > 1) {
                                                     add(
                                                         LiquidMenuItem(

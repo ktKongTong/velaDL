@@ -18,8 +18,12 @@ import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.download.resolveToSpec
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
+import dev.koft.veladl.player.ActivePlaybackState
 import dev.koft.veladl.player.ExternalPlayerLauncher
+import dev.koft.veladl.player.PlayerEpisodeItem
 import dev.koft.veladl.player.PlayerLaunchResult
+import dev.koft.veladl.player.PlayerRequest
+import dev.koft.veladl.player.SubtitleSupport
 import dev.koft.veladl.resolver.DownloadLinkResolverPipeline
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.service.TorrentForegroundService
@@ -109,6 +113,13 @@ class TasksViewModel(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = "",
+        )
+    private val useBuiltinPlayerFlow = settingsRepository.settings
+        .map { it.useBuiltinPlayer }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = true,
         )
 
     private val uiFlagsFlow = combine(
@@ -284,7 +295,7 @@ class TasksViewModel(
     }
 
     fun onAppForegroundResumed() {
-        if (playPrepJob?.isActive == true) return
+        if (playPrepJob?.isActive == true || ActivePlaybackState.isInAppPlaybackActive()) return
         viewModelScope.launch {
             downloadTaskManager.clearPlaybackPriority()
         }
@@ -383,7 +394,11 @@ class TasksViewModel(
         }
     }
 
-    fun playTaskFile(task: DownloadTask, fileEntry: TorrentFileEntry? = null) {
+    fun playTaskFile(
+        task: DownloadTask,
+        fileEntry: TorrentFileEntry? = null,
+        forceExternal: Boolean = false,
+    ) {
         playPrepJob?.cancel()
         playPrepJob = viewModelScope.launch {
             val targetFile = fileEntry ?: task.files
@@ -403,6 +418,92 @@ class TasksViewModel(
                     downloadTaskManager.resolveCompletedLocalFile(task, targetFile)
                 }
                 val preferredPkg = preferredPlayerFlow.value
+                val shouldUseBuiltin = useBuiltinPlayerFlow.value && !forceExternal && targetFile.isVideo
+                val seq = settingsRepository.settings.first().sequentialStreaming
+
+                if (shouldUseBuiltin) {
+                    val (sourceUri, isLocalFile) = if (completedLocalFile != null) {
+                        Uri.fromFile(completedLocalFile).toString() to true
+                    } else {
+                        val url = withContext(Dispatchers.IO) {
+                            TorrentForegroundService.ensureRunning(appContext)
+                            downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
+                            downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
+                                ?: localStreamServer.buildStreamUrl(
+                                    infoHash = task.infoHash,
+                                    fileIndex = targetFile.index,
+                                    fileName = targetFile.name,
+                                )
+                        }
+                        url to false
+                    }
+
+                    val companionSubtitles = withContext(Dispatchers.IO) {
+                        val diskSubs = if (completedLocalFile != null) {
+                            SubtitleSupport.discoverCompanionSubtitles(completedLocalFile)
+                        } else {
+                            emptyList()
+                        }
+                        if (diskSubs.isNotEmpty()) {
+                            diskSubs
+                        } else {
+                            SubtitleSupport.discoverTaskCompanionSubtitles(
+                                task = task,
+                                targetVideo = targetFile,
+                                resolveLocalFile = { null },
+                                buildStreamUrl = { subEntry ->
+                                    if (!isLocalFile || subEntry.downloadedBytes > 0L) {
+                                        localStreamServer.buildStreamUrl(
+                                            infoHash = task.infoHash,
+                                            fileIndex = subEntry.index,
+                                            fileName = subEntry.name,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    val episodes = task.files
+                        .filter { it.isVideo }
+                        .sortedBy { it.path.lowercase() }
+                        .map { video ->
+                            PlayerEpisodeItem(
+                                fileIndex = video.index,
+                                fileName = video.name,
+                                title = video.name.substringBeforeLast('.').ifBlank { video.name },
+                                sizeBytes = video.sizeBytes,
+                            )
+                        }
+
+                    val req = PlayerRequest(
+                        taskId = task.infoHash,
+                        fileIndex = targetFile.index,
+                        title = targetFile.name.substringBeforeLast('.').ifBlank { task.title },
+                        fileName = targetFile.name,
+                        sourceUri = sourceUri,
+                        isLocalFile = isLocalFile,
+                        sequentialStreaming = seq,
+                        preferredExternalPackage = preferredPkg,
+                        subtitles = companionSubtitles,
+                        episodes = episodes,
+                    )
+                    ActivePlaybackState.markActive(task.infoHash, targetFile.index)
+                    val launched = runCatching {
+                        appContext.startActivity(req.toIntent(appContext))
+                    }.isSuccess
+                    if (!launched) {
+                        ActivePlaybackState.clear(task.infoHash, targetFile.index)
+                        if (!isLocalFile) {
+                            downloadTaskManager.clearPlaybackPriority()
+                        }
+                        showNotice("启动内置播放器失败", autoDismissMs = 2_500L)
+                    }
+                    return@launch
+                }
+
                 val result = if (completedLocalFile != null) {
                     ExternalPlayerLauncher.launchFile(
                         context = appContext,
@@ -411,7 +512,6 @@ class TasksViewModel(
                         preferredPackage = preferredPkg,
                     )
                 } else {
-                    val seq = settingsRepository.settings.first().sequentialStreaming
                     val streamUrl = withContext(Dispatchers.IO) {
                         TorrentForegroundService.ensureRunning(appContext)
                         downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)

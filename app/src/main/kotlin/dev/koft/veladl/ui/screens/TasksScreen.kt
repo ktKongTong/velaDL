@@ -244,6 +244,7 @@ fun TasksScreen(
                             onPause = { viewModel.pauseTask(task.infoHash) },
                             onResume = { viewModel.resumeTask(task.infoHash) },
                             onPlayFile = { file -> viewModel.playTaskFile(task, file) },
+                            onPlayExternal = { viewModel.playTaskFile(task, null, forceExternal = true) },
                             onCopyLink = {
                                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("vela_link", task.magnetUri))

@@ -47,6 +47,7 @@ class SettingsDataStore(
         val enableUtp = booleanPreferencesKey("enable_utp")
         val forceEncryption = booleanPreferencesKey("force_encryption")
         val ipv6Mode = stringPreferencesKey("ipv6_mode")
+        val useBuiltinPlayer = booleanPreferencesKey("use_builtin_player")
         val preferredPlayer = stringPreferencesKey("preferred_player")
         val searchHistoryJson = stringPreferencesKey("search_history_json")
         val dhtEnabled = booleanPreferencesKey("dht_enabled")
@@ -141,6 +142,7 @@ class SettingsDataStore(
             ipv6Mode = prefs[Keys.ipv6Mode]
                 ?.let { raw -> runCatching { Ipv6Mode.valueOf(raw) }.getOrNull() }
                 ?: Ipv6Mode.AUTO,
+            useBuiltinPlayer = prefs[Keys.useBuiltinPlayer] ?: true,
             preferredPlayerPackage = prefs[Keys.preferredPlayer] ?: "",
             dhtEnabled = prefs[Keys.dhtEnabled] ?: true,
             dhtBootstrapNodes = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES,
@@ -251,6 +253,10 @@ class SettingsDataStore(
             prefs[Keys.forceEncryption] = false
             prefs[Keys.ipv6Mode] = Ipv6Mode.AUTO.name
         }
+    }
+
+    suspend fun setUseBuiltinPlayer(enabled: Boolean) {
+        context.velaDataStore.edit { it[Keys.useBuiltinPlayer] = enabled }
     }
 
     suspend fun setPreferredPlayerPackage(packageName: String) {
@@ -376,6 +382,7 @@ class SettingsDataStore(
             runCatching { DownloadStorageMode.valueOf(backup.storageMode) }
                 .getOrNull()?.let { prefs[Keys.storageMode] = it.name }
             prefs[Keys.dynamicColor] = backup.dynamicColorEnabled
+            prefs[Keys.useBuiltinPlayer] = backup.useBuiltinPlayer
             prefs[Keys.preferredPlayer] = backup.preferredPlayerPackage
             EngineId.normalizeRaw(backup.torrentEngineId)
                 .takeIf { it.isNotEmpty() }

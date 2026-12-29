@@ -53,6 +53,7 @@ data class MagnetResult(
 data class AppSettings(
     val storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
     val dynamicColorEnabled: Boolean = true,
+    val useBuiltinPlayer: Boolean = true,
     val preferredPlayerPackage: String = "",
     val torrentEngineId: String = EngineId.LIBTORRENT_VALUE,
     val sequentialStreaming: Boolean = false,
@@ -125,6 +126,11 @@ private val MULTI_PART_ARCHIVE_REGEX = Regex(
 )
 
 private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx")
+
+fun isSubtitleFileName(path: String): Boolean {
+    val ext = path.trim().substringAfterLast('.', "").lowercase()
+    return ext in SUBTITLE_EXTENSIONS
+}
 
 fun isArchiveFileName(path: String): Boolean {
     val trimmed = path.trim()

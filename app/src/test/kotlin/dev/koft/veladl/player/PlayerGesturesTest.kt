@@ -1,0 +1,90 @@
+package dev.koft.veladl.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerGesturesTest {
+
+    @Test
+    fun `long press drag adjusts speed across presets and clamps bounds`() {
+        val stepPx = 50f
+        assertEquals(2.0f, PlayerGestures.computeLongPressDragSpeed(2.0f, 0f, stepPx), 0.001f)
+        assertEquals(2.5f, PlayerGestures.computeLongPressDragSpeed(2.0f, 50f, stepPx), 0.001f)
+        assertEquals(3.0f, PlayerGestures.computeLongPressDragSpeed(2.0f, 100f, stepPx), 0.001f)
+        assertEquals(4.0f, PlayerGestures.computeLongPressDragSpeed(2.0f, 500f, stepPx), 0.001f)
+
+        assertEquals(1.5f, PlayerGestures.computeLongPressDragSpeed(2.0f, -50f, stepPx), 0.001f)
+        assertEquals(1.0f, PlayerGestures.computeLongPressDragSpeed(2.0f, -150f, stepPx), 0.001f)
+        assertEquals(0.5f, PlayerGestures.computeLongPressDragSpeed(2.0f, -600f, stepPx), 0.001f)
+    }
+
+    @Test
+    fun `shouldLockLongPressSpeed triggers past downward threshold`() {
+        assertFalse(PlayerGestures.shouldLockLongPressSpeed(0f, 90f))
+        assertFalse(PlayerGestures.shouldLockLongPressSpeed(-120f, 90f))
+        assertFalse(PlayerGestures.shouldLockLongPressSpeed(89.9f, 90f))
+        assertTrue(PlayerGestures.shouldLockLongPressSpeed(90f, 90f))
+        assertTrue(PlayerGestures.shouldLockLongPressSpeed(140f, 90f))
+    }
+
+    @Test
+    fun `computeSeekDeltaMs scales with video duration and clamps safely`() {
+        assertEquals(0L, PlayerGestures.computeSeekDeltaMs(200f, 0f, 100_000L))
+        assertEquals(0L, PlayerGestures.computeSeekDeltaMs(200f, 1000f, 0L))
+
+        // Short 60s video -> full width window clamped to minimum 30s
+        assertEquals(15_000L, PlayerGestures.computeSeekDeltaMs(500f, 1000f, 60_000L))
+        assertEquals(-15_000L, PlayerGestures.computeSeekDeltaMs(-500f, 1000f, 60_000L))
+
+        // Long 2h video -> full width window clamped to maximum 180s
+        assertEquals(90_000L, PlayerGestures.computeSeekDeltaMs(500f, 1000f, 7_200_000L))
+    }
+
+    @Test
+    fun `computeVerticalDelta maps drag up positive and clamps unit interval`() {
+        assertTrue(PlayerGestures.computeVerticalDelta(-100f, 1000f) > 0f)
+        assertTrue(PlayerGestures.computeVerticalDelta(100f, 1000f) < 0f)
+        assertEquals(1f, PlayerGestures.computeVerticalDelta(-2000f, 1000f), 0.001f)
+        assertEquals(-1f, PlayerGestures.computeVerticalDelta(2000f, 1000f), 0.001f)
+    }
+
+    @Test
+    fun `clampPipAspectRatio stays strictly inside android pip bounds`() {
+        val wide = PlayerGestures.clampPipAspectRatioFloat(4000, 1000)
+        assertEquals(2.39f, wide, 0.005f)
+
+        val tall = PlayerGestures.clampPipAspectRatioFloat(1000, 4000)
+        assertEquals(0.418f, tall, 0.005f)
+
+        val hd = PlayerGestures.clampPipAspectRatioFloat(1920, 1080)
+        assertEquals(16f / 9f, hd, 0.01f)
+
+        val fallback = PlayerGestures.clampPipAspectRatioFloat(0, 0)
+        assertEquals(16f / 9f, fallback, 0.001f)
+    }
+
+    @Test
+    fun `edge guard and double tap zones behave accurately`() {
+        assertTrue(PlayerGestures.isInEdgeGuardZone(10f, 1000f, 24f))
+        assertTrue(PlayerGestures.isInEdgeGuardZone(980f, 1000f, 24f))
+        assertFalse(PlayerGestures.isInEdgeGuardZone(500f, 1000f, 24f))
+
+        assertEquals(-1, PlayerGestures.resolveDoubleTapZone(100f, 1000f))
+        assertEquals(0, PlayerGestures.resolveDoubleTapZone(500f, 1000f))
+        assertEquals(1, PlayerGestures.resolveDoubleTapZone(900f, 1000f))
+    }
+
+    @Test
+    fun `formatting helpers output clean readable strings`() {
+        assertEquals("00:00", PlayerGestures.formatPlayerTime(0L))
+        assertEquals("01:05", PlayerGestures.formatPlayerTime(65_000L))
+        assertEquals("1:02:03", PlayerGestures.formatPlayerTime(3_723_000L))
+        assertEquals("+00:15", PlayerGestures.formatSignedDeltaTime(15_000L))
+        assertEquals("-01:00", PlayerGestures.formatSignedDeltaTime(-60_000L))
+        assertEquals("2.0x", PlayerGestures.formatSpeedLabel(2.0f))
+        assertEquals("1.5x", PlayerGestures.formatSpeedLabel(1.5f))
+        assertEquals("1.25x", PlayerGestures.formatSpeedLabel(1.25f))
+    }
+}

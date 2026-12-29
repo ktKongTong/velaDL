@@ -60,6 +60,9 @@ class SettingsRepositoryImpl(
     override suspend fun resetDownloadParameters() =
         dataStore.resetDownloadParameters()
 
+    override suspend fun setUseBuiltinPlayer(enabled: Boolean) =
+        dataStore.setUseBuiltinPlayer(enabled)
+
     override suspend fun setPreferredPlayerPackage(packageName: String) =
         dataStore.setPreferredPlayerPackage(packageName)
 

@@ -54,6 +54,9 @@ import dev.koft.veladl.ui.screens.settings.ThemeColorSheet
 import dev.koft.veladl.ui.screens.settings.DhtBootstrapSheet
 import dev.koft.veladl.ui.screens.settings.DownloadSectionCard
 import dev.koft.veladl.ui.screens.settings.GeneralSectionCard
+import dev.koft.veladl.ui.screens.settings.PlaybackSectionCard
+import dev.koft.veladl.ui.screens.settings.PreferredPlayerSheet
+import dev.koft.veladl.player.ExternalPlayerLauncher
 import dev.koft.veladl.ui.screens.settings.ScraperSectionCard
 import dev.koft.veladl.ui.screens.settings.ScraperProviderSheet
 import dev.koft.veladl.domain.model.ScraperProviderKey
@@ -149,6 +152,7 @@ fun SettingsScreen(
     val enginePlugins by viewModel.enginePlugins.collectAsStateWithLifecycle()
     val enginePluginRestartRequired by viewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
     var showSearchProxySheet by remember { mutableStateOf(false) }
+    var showPreferredPlayerSheet by remember { mutableStateOf(false) }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
     var showThemeColorSheet by remember { mutableStateOf(false) }
@@ -202,6 +206,26 @@ fun SettingsScreen(
                 ScraperSectionCard(
                     settings = settings,
                     onEditProvider = { provider -> editingScraperProvider = provider },
+                )
+            }
+
+            item { SettingsSectionHeader(title = "播放") }
+            item {
+                val installedPlayers = remember(context) {
+                    ExternalPlayerLauncher.listInstalledVideoPlayers(context)
+                }
+                val preferredLabel = remember(settings.preferredPlayerPackage, installedPlayers) {
+                    val pkg = settings.preferredPlayerPackage
+                    when {
+                        pkg.isBlank() -> "每次询问"
+                        else -> installedPlayers.firstOrNull { it.packageName == pkg }?.label ?: pkg
+                    }
+                }
+                PlaybackSectionCard(
+                    settings = settings,
+                    preferredPlayerLabel = preferredLabel,
+                    onToggleUseBuiltinPlayer = viewModel::setUseBuiltinPlayer,
+                    onEditPreferredPlayer = { showPreferredPlayerSheet = true },
                 )
             }
 
@@ -455,6 +479,20 @@ fun SettingsScreen(
                 viewModel.updateDhtBootstrapNodes(AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES)
             },
             onDismiss = { showDhtBootstrapSheet = false },
+        )
+    }
+    if (showPreferredPlayerSheet) {
+        val installedPlayers = remember(context) {
+            ExternalPlayerLauncher.listInstalledVideoPlayers(context)
+        }
+        PreferredPlayerSheet(
+            currentPackage = settings.preferredPlayerPackage,
+            installedPlayers = installedPlayers,
+            onSelect = { pkg ->
+                viewModel.setPreferredPlayerPackage(pkg)
+                showPreferredPlayerSheet = false
+            },
+            onDismiss = { showPreferredPlayerSheet = false },
         )
     }
     if (showSearchProxySheet) {

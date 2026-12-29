@@ -1,0 +1,257 @@
+package dev.koft.veladl.player
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.media3.common.MimeTypes
+import dev.koft.veladl.domain.model.DownloadTask
+import dev.koft.veladl.domain.model.TorrentFileEntry
+import dev.koft.veladl.domain.model.isSubtitleFileName
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+object SubtitleDecoder {
+    private val GB18030: Charset = runCatching { Charset.forName("GB18030") }
+        .getOrDefault(StandardCharsets.UTF_8)
+
+    /**
+     * Decodes subtitle bytes into UTF-8 text: respects UTF-8 / UTF-16 BOMs, validates strict
+     * UTF-8 next, and falls back to GB18030 for legacy Chinese `.srt`/`.ass` files so Media3
+     * renders them without mojibake.
+     */
+    fun normalizeToUtf8(rawBytes: ByteArray): ByteArray {
+        if (rawBytes.isEmpty()) return rawBytes
+
+        val decoded = when {
+            hasPrefix(rawBytes, 0xEF, 0xBB, 0xBF) -> {
+                String(rawBytes, 3, rawBytes.size - 3, StandardCharsets.UTF_8)
+            }
+            hasPrefix(rawBytes, 0xFF, 0xFE) -> {
+                String(rawBytes, 2, rawBytes.size - 2, StandardCharsets.UTF_16LE)
+            }
+            hasPrefix(rawBytes, 0xFE, 0xFF) -> {
+                String(rawBytes, 2, rawBytes.size - 2, StandardCharsets.UTF_16BE)
+            }
+            isValidUtf8(rawBytes) -> {
+                String(rawBytes, StandardCharsets.UTF_8)
+            }
+            else -> {
+                String(rawBytes, GB18030)
+            }
+        }
+        return decoded.toByteArray(StandardCharsets.UTF_8)
+    }
+
+    private fun hasPrefix(bytes: ByteArray, vararg prefix: Int): Boolean {
+        if (bytes.size < prefix.size) return false
+        return prefix.indices.all { (bytes[it].toInt() and 0xFF) == prefix[it] }
+    }
+
+    internal fun isValidUtf8(bytes: ByteArray): Boolean {
+        val decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(ByteBuffer.wrap(bytes))
+            true
+        } catch (_: CharacterCodingException) {
+            false
+        }
+    }
+}
+
+object SubtitleSupport {
+    private const val MAX_SUBTITLE_BYTES = 10 * 1024 * 1024
+
+    private val SUPPORTED_SUBTITLE_EXTS = setOf("srt", "ass", "ssa", "vtt")
+
+    fun isSupportedTextSubtitle(pathOrName: String): Boolean {
+        val ext = pathOrName.trim().substringAfterLast('.', "").lowercase()
+        return ext in SUPPORTED_SUBTITLE_EXTS
+    }
+
+    fun guessSubtitleMimeType(pathOrName: String): String =
+        when (pathOrName.trim().substringAfterLast('.', "").lowercase()) {
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "vtt" -> MimeTypes.TEXT_VTT
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+
+    /**
+     * Scans the video file's parent directory for companion `.srt`/`.ass`/`.ssa`/`.vtt` files
+     * matching the video's base name (or any subtitle when the directory contains a single video).
+     */
+    fun discoverCompanionSubtitles(videoFile: File): List<PlayerSubtitleItem> {
+        val parent = videoFile.parentFile ?: return emptyList()
+        if (!parent.isDirectory) return emptyList()
+        val entries = parent.listFiles() ?: return emptyList()
+        val videoStem = videoFile.nameWithoutExtension.lowercase()
+        val singleVideoDir = entries.count {
+            it.isFile && dev.koft.veladl.domain.model.isVideoFileName(it.name)
+        } <= 1
+
+        return entries.asSequence()
+            .filter { it.isFile && isSupportedTextSubtitle(it.name) && it.length() in 1L..MAX_SUBTITLE_BYTES.toLong() }
+            .filter { sub ->
+                val subLower = sub.nameWithoutExtension.lowercase()
+                singleVideoDir || subLower == videoStem || subLower.startsWith("$videoStem.")
+            }
+            .sortedBy { it.name.lowercase() }
+            .map { sub ->
+                PlayerSubtitleItem(
+                    id = "companion:${sub.absolutePath}",
+                    label = buildSubtitleLabel(sub.name),
+                    uri = Uri.fromFile(sub).toString(),
+                    mimeType = guessSubtitleMimeType(sub.name),
+                    language = guessSubtitleLanguage(sub.name),
+                    isLocalFile = true,
+                )
+            }
+            .toList()
+    }
+
+    fun discoverTaskCompanionSubtitles(
+        task: DownloadTask,
+        targetVideo: TorrentFileEntry,
+        resolveLocalFile: (TorrentFileEntry) -> File?,
+        buildStreamUrl: (TorrentFileEntry) -> String?,
+    ): List<PlayerSubtitleItem> {
+        val videoStem = targetVideo.name.substringBeforeLast('.').lowercase()
+        val videoParent = targetVideo.path.replace('\\', '/').substringBeforeLast('/', "")
+        val sameDirVideos = task.files.count {
+            it.isVideo && it.path.replace('\\', '/').substringBeforeLast('/', "") == videoParent
+        }
+        val singleVideoDir = sameDirVideos <= 1
+
+        val taskSubs = task.files.asSequence()
+            .filter { entry ->
+                isSubtitleFileName(entry.path) &&
+                    isSupportedTextSubtitle(entry.name) &&
+                    entry.path.replace('\\', '/').substringBeforeLast('/', "") == videoParent
+            }
+            .filter { entry ->
+                val subStem = entry.name.substringBeforeLast('.').lowercase()
+                singleVideoDir || subStem == videoStem || subStem.startsWith("$videoStem.")
+            }
+            .mapNotNull { entry ->
+                val localFile = resolveLocalFile(entry)
+                val uri = if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                    Uri.fromFile(localFile).toString()
+                } else if (entry.selected || entry.downloadedBytes > 0L) {
+                    buildStreamUrl(entry)
+                } else {
+                    null
+                } ?: return@mapNotNull null
+
+                PlayerSubtitleItem(
+                    id = "task_sub:${task.infoHash}:${entry.index}",
+                    label = buildSubtitleLabel(entry.name),
+                    uri = uri,
+                    mimeType = guessSubtitleMimeType(entry.name),
+                    language = guessSubtitleLanguage(entry.name),
+                    isLocalFile = localFile != null,
+                )
+            }
+            .toList()
+
+        return taskSubs
+    }
+
+    /**
+     * Copies a local subtitle file into app-private cache while transcoding GB18030/UTF-16 into
+     * UTF-8 so Media3 displays Chinese text cleanly.
+     */
+    fun normalizeLocalFileToUtf8(context: Context, sourceFile: File, cacheKey: String): File {
+        if (!sourceFile.isFile || sourceFile.length() <= 0L || sourceFile.length() > MAX_SUBTITLE_BYTES) {
+            return sourceFile
+        }
+        val dir = subtitleCacheDir(context, cacheKey)
+        val safeName = sanitizeFileName(sourceFile.name)
+        val outFile = File(dir, "utf8_$safeName")
+        if (outFile.exists() && outFile.lastModified() >= sourceFile.lastModified() && outFile.length() > 0L) {
+            return outFile
+        }
+        return runCatching {
+            val normalized = SubtitleDecoder.normalizeToUtf8(sourceFile.readBytes())
+            outFile.writeBytes(normalized)
+            outFile
+        }.getOrDefault(sourceFile)
+    }
+
+    fun importLocalSubtitle(context: Context, uri: Uri, cacheKey: String): Result<PlayerSubtitleItem> = runCatching {
+        val resolver = context.contentResolver
+        val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            ?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "subtitle.srt"
+
+        require(isSupportedTextSubtitle(displayName)) {
+            "仅支持 .srt / .ass / .ssa / .vtt 字幕文件"
+        }
+
+        val rawBytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                require(total <= MAX_SUBTITLE_BYTES) { "字幕文件过大（上限 10 MB）" }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: error("无法读取所选字幕文件")
+
+        val utf8Bytes = SubtitleDecoder.normalizeToUtf8(rawBytes)
+        val dir = subtitleCacheDir(context, cacheKey)
+        val outFile = File(dir, "imported_${System.currentTimeMillis()}_${sanitizeFileName(displayName)}")
+        outFile.writeBytes(utf8Bytes)
+
+        PlayerSubtitleItem(
+            id = "imported:${outFile.name}",
+            label = buildSubtitleLabel(displayName),
+            uri = Uri.fromFile(outFile).toString(),
+            mimeType = guessSubtitleMimeType(displayName),
+            language = guessSubtitleLanguage(displayName),
+            isLocalFile = true,
+        )
+    }
+
+    fun buildSubtitleLabel(fileName: String): String {
+        val stem = fileName.substringBeforeLast('.')
+        val ext = fileName.substringAfterLast('.', "").uppercase()
+        val short = if (stem.length > 36) "…${stem.takeLast(32)}" else stem
+        return if (ext.isNotBlank()) "$short ($ext)" else short
+    }
+
+    fun guessSubtitleLanguage(fileName: String): String? {
+        val lower = fileName.lowercase()
+        return when {
+            lower.contains("chs") || lower.contains("sc.") || lower.contains(".sc") ||
+                lower.contains("jpsc") || lower.contains("zh-cn") || lower.contains("简") -> "zh-Hans"
+            lower.contains("cht") || lower.contains("tc.") || lower.contains(".tc") ||
+                lower.contains("jptc") || lower.contains("zh-tw") || lower.contains("繁") -> "zh-Hant"
+            lower.contains(".zh") || lower.contains("chi") -> "zh"
+            lower.contains(".en") || lower.contains("eng") -> "en"
+            lower.contains(".ja") || lower.contains("jpn") -> "ja"
+            else -> null
+        }
+    }
+
+    private fun subtitleCacheDir(context: Context, cacheKey: String): File {
+        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "misc" }
+        return File(context.filesDir, "subtitles/$safeKey").apply { mkdirs() }
+    }
+
+    private fun sanitizeFileName(name: String): String =
+        name.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_").take(120).ifBlank { "sub.srt" }
+}

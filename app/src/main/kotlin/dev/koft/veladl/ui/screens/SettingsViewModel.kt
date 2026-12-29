@@ -308,6 +308,18 @@ class SettingsViewModel(
         }
     }
 
+    fun setUseBuiltinPlayer(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setUseBuiltinPlayer(enabled)
+        }
+    }
+
+    fun setPreferredPlayerPackage(packageName: String) {
+        viewModelScope.launch {
+            settingsRepository.setPreferredPlayerPackage(packageName)
+        }
+    }
+
     fun setPreferTcpSpeed(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setPreferTcpSpeed(enabled)

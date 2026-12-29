@@ -26,6 +26,7 @@ interface SettingsRepository {
     suspend fun setForceEncryption(enabled: Boolean)
     suspend fun setIpv6Mode(mode: Ipv6Mode)
     suspend fun resetDownloadParameters()
+    suspend fun setUseBuiltinPlayer(enabled: Boolean) {}
     suspend fun setPreferredPlayerPackage(packageName: String)
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)

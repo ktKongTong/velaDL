@@ -1,14 +1,20 @@
 package dev.koft.veladl.ui.screens.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -16,9 +22,11 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -43,6 +51,10 @@ import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.engine.EngineCapability
 import dev.koft.veladl.engine.EngineDescriptor
+import dev.koft.veladl.player.InstalledVideoPlayer
+import dev.koft.veladl.ui.components.AppBottomSheet
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 internal fun GeneralSectionCard(
@@ -70,6 +82,113 @@ internal fun GeneralSectionCard(
             value = proxySummary,
             onClick = onEditSearchProxy,
         )
+    }
+}
+
+@Composable
+internal fun PlaybackSectionCard(
+    settings: AppSettings,
+    preferredPlayerLabel: String,
+    onToggleUseBuiltinPlayer: (Boolean) -> Unit,
+    onEditPreferredPlayer: () -> Unit,
+) {
+    SettingsTonalCard {
+        SettingsToggleRow(
+            title = "内置播放器",
+            icon = Icons.Rounded.SmartDisplay,
+            subtitle = "支持长按倍速、滑动变速、画中画与外挂字幕",
+            checked = settings.useBuiltinPlayer,
+            onCheckedChange = onToggleUseBuiltinPlayer,
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "默认外置播放器",
+            icon = Icons.Rounded.PlayCircle,
+            value = preferredPlayerLabel,
+            onClick = onEditPreferredPlayer,
+        )
+    }
+}
+
+@Composable
+internal fun PreferredPlayerSheet(
+    currentPackage: String,
+    installedPlayers: List<InstalledVideoPlayer>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "默认外置播放器",
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        ) {
+            item {
+                PreferredPlayerOptionRow(
+                    title = "每次询问",
+                    subtitle = "由系统选择器决定播放应用",
+                    selected = currentPackage.isBlank(),
+                    onClick = { onSelect("") },
+                )
+            }
+            itemsIndexed(installedPlayers, key = { _, item -> item.packageName }) { _, info ->
+                SettingsDivider(insetStartDp = 12)
+                PreferredPlayerOptionRow(
+                    title = info.label,
+                    subtitle = info.packageName,
+                    selected = currentPackage == info.packageName,
+                    onClick = { onSelect(info.packageName) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreferredPlayerOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "已选中",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

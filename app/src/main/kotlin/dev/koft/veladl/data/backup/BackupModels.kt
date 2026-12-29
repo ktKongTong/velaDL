@@ -36,6 +36,7 @@ data class BackupPayload(
 data class BackupSettings(
     val storageMode: String = DownloadStorageMode.PRIVATE.name,
     val dynamicColorEnabled: Boolean = true,
+    val useBuiltinPlayer: Boolean = true,
     val preferredPlayerPackage: String = "",
     val torrentEngineId: String = "",
     val sequentialStreaming: Boolean = false,
@@ -69,6 +70,7 @@ data class BackupSettings(
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             storageMode = settings.storageMode.name,
             dynamicColorEnabled = settings.dynamicColorEnabled,
+            useBuiltinPlayer = settings.useBuiltinPlayer,
             preferredPlayerPackage = settings.preferredPlayerPackage,
             torrentEngineId = settings.torrentEngineId,
             sequentialStreaming = settings.sequentialStreaming,
