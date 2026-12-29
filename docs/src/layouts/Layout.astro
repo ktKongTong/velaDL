@@ -18,6 +18,11 @@ const { title, description } = Astro.props;
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
     <ClientRouter />
+    <script
+      defer
+      src="https://cloud.umami.is/script.js"
+      data-website-id="7aa328d8-ef67-4cd8-95cd-9aa25d4d7392"
+    ></script>
   </head>
   <body class="flex flex-col min-h-screen">
     <slot />
