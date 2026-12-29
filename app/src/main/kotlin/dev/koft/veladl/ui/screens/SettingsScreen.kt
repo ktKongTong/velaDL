@@ -175,7 +175,7 @@ fun SettingsScreen(
                 .padding(horizontal = 20.dp),
             contentPadding = PaddingValues(
                 top = topInset + 8.dp,
-                bottom = contentPadding.calculateBottomPadding(),
+                bottom = contentPadding.calculateBottomPadding() + 32.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -342,14 +342,37 @@ fun SettingsScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(topInset + 16.dp)
+                .height(topInset + 28.dp)
                 .background(
                     Brush.verticalGradient(
                         colors = if (hasCustomBg) {
-                            listOf(backgroundColor.copy(alpha = 0.55f), Color.Transparent)
+                            listOf(
+                                backgroundColor.copy(alpha = 0.88f),
+                                backgroundColor.copy(alpha = 0.52f),
+                                Color.Transparent,
+                            )
                         } else {
-                            listOf(backgroundColor, backgroundColor.copy(alpha = 0.85f), Color.Transparent)
+                            listOf(
+                                backgroundColor,
+                                backgroundColor.copy(alpha = 0.85f),
+                                Color.Transparent,
+                            )
                         },
+                    ),
+                ),
+        )
+        // Soft bottom fade scrim so rows do not visually cut behind floating nav bar / FAB
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(contentPadding.calculateBottomPadding().coerceAtLeast(48.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            backgroundColor.copy(alpha = if (hasCustomBg) 0.52f else 0.78f),
+                        ),
                     ),
                 ),
         )

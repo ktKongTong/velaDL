@@ -945,7 +945,7 @@ private fun extractDominantSeedColor(filePath: String): Color? = runCatching {
     extractSeedFromBitmap(bmp)
 }.getOrNull()
 
-private fun extractDrawableSeedColor(context: Context, @DrawableRes resId: Int): Color? = runCatching {
+internal fun extractDrawableSeedColor(context: Context, @DrawableRes resId: Int): Color? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeResource(context.resources, resId, bounds)
     val maxSide = maxOf(bounds.outWidth, bounds.outHeight)

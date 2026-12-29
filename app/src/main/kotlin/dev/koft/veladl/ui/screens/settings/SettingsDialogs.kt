@@ -42,11 +42,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +79,7 @@ import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import dev.koft.veladl.ui.theme.VelaPresetBackground
 import dev.koft.veladl.ui.theme.VelaThemePreset
+import dev.koft.veladl.ui.theme.extractDrawableSeedColor
 import dev.koft.veladl.ui.theme.resolvePresetPrimaryForSwatch
 
 private enum class BackgroundSourceTab {
@@ -889,12 +893,29 @@ private fun PresetPortraitGrid(
                                     shape = tileShape,
                                 ),
                         ) {
+                            val tileContext = LocalContext.current
+                            val swatchColor by produceState<Color?>(initialValue = null, preset) {
+                                value = withContext(Dispatchers.IO) {
+                                    extractDrawableSeedColor(tileContext.applicationContext, preset.drawableRes)
+                                }
+                            }
                             Image(
                                 painter = painterResource(preset.drawableRes),
                                 contentDescription = preset.label,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            swatchColor?.let { color ->
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                                )
+                            }
                         }
                         Text(
                             text = preset.label,

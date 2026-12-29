@@ -279,7 +279,7 @@ internal fun BackupDetailScreen(
                     actionRow(
                         key = "webdav_config",
                         title = "WebDAV 服务器",
-                        value = if (webDavConfig.isConfigured) null else "去配置",
+                        value = if (webDavConfig.isConfigured) "已配置" else "去配置",
                         valueColor = onSurfaceVariant,
                         leading = {
                             BackupLeadingIcon(
@@ -298,7 +298,7 @@ internal fun BackupDetailScreen(
                             BackupLeadingIcon(Icons.Rounded.CloudUpload)
                         },
                         enabled = webDavConfig.isConfigured && !isBusy,
-                        showChevron = true,
+                        showChevron = false,
                         onClick = { passphraseDialog = PassphraseDialogState.BackupWebDav },
                     )
                     actionRow(
@@ -331,12 +331,17 @@ internal fun BackupDetailScreen(
             if (webDavConfig.isConfigured && remoteBackups.isNotEmpty()) {
                 item {
                     PrismSection(
-                        title = "云端快照",
+                        title = "云端快照 (${remoteBackups.size})",
                     ) {
                         remoteBackups.forEach { file ->
+                            val primaryTitle = if (file.lastModifiedMs > 0L) {
+                                formatBackupTime(file.lastModifiedMs)
+                            } else {
+                                file.name
+                            }
                             val subtitle = buildString {
                                 if (file.lastModifiedMs > 0L) {
-                                    append(formatBackupTime(file.lastModifiedMs))
+                                    append(file.name)
                                 }
                                 if (file.sizeBytes > 0L) {
                                     if (isNotEmpty()) append(" · ")
@@ -346,7 +351,7 @@ internal fun BackupDetailScreen(
                             var rowBounds = Rect.Zero
                             actionRow(
                                 key = file.remoteUrl,
-                                title = file.name,
+                                title = primaryTitle,
                                 subtitle = subtitle,
                                 leading = {
                                     BackupLeadingIcon(Icons.Rounded.Restore)

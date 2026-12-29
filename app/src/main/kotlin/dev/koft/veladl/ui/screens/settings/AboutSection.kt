@@ -169,7 +169,7 @@ internal fun AboutDetailScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = topContentPadding + 12.dp,
-                bottom = navBottom + 32.dp,
+                bottom = navBottom + 48.dp,
             ),
         ) {
             item(key = "hero") {

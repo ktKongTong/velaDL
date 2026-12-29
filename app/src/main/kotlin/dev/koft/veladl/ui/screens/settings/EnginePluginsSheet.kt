@@ -347,7 +347,7 @@ internal fun EnginePluginsDetailScreen(
                                     leading = {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(36.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     if (plugin.loadError != null) {
@@ -366,7 +366,7 @@ internal fun EnginePluginsDetailScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.onPrimaryContainer
                                                 },
-                                                modifier = Modifier.size(19.dp),
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         }
                                     },
@@ -399,7 +399,7 @@ internal fun EnginePluginsDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (indexItems.isNotEmpty()) "插件列表（${indexItems.size}）" else "插件列表",
+                            text = if (indexItems.isNotEmpty()) "插件列表 (${indexItems.size})" else "插件列表",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -650,18 +650,21 @@ private fun EngineIndexCard(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         },
                         maxLines = 1,
+                        softWrap = false,
                     )
-                }
-                val subtitle = buildString {
-                    if (entry.description.isNotBlank()) append(entry.description)
                     if (entry.size > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append(formatBytes(entry.size))
+                        Text(
+                            text = formatBytes(entry.size),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
-                if (subtitle.isNotBlank()) {
+                if (entry.description.isNotBlank()) {
                     Text(
-                        text = subtitle,
+                        text = entry.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -730,7 +733,7 @@ private fun EngineIndexCard(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = "已装",
+                        text = "已安装",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         maxLines = 1,

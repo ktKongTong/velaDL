@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material.icons.rounded.VpnKey
 import dev.koft.veladl.data.remote.AppProxyConfig
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +66,7 @@ internal fun GeneralSectionCard(
 
         SettingsValueRow(
             title = "代理",
-            icon = Icons.Rounded.VpnKey,
+            icon = Icons.Rounded.Public,
             value = proxySummary,
             onClick = onEditSearchProxy,
         )

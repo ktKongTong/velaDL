@@ -324,7 +324,7 @@ internal fun PluginStoreDetailScreen(
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     top = topContentPadding + 4.dp,
-                    bottom = 32.dp,
+                    bottom = 48.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -917,7 +917,7 @@ private fun PluginStoreActionPill(
                 modifier = Modifier.size(15.dp),
             )
             Text(
-                text = "已装",
+                text = "已安装",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 maxLines = 1,
