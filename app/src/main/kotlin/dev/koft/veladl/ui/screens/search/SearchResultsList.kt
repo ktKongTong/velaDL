@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -29,19 +32,29 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.model.MediaInfo
+import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginCardModel
 import dev.koft.veladl.domain.plugin.PluginSearchItem
 import dev.koft.veladl.ui.components.EmptyIllustrationKind
 import dev.koft.veladl.ui.components.PrismEmptyState
+import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
+import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 
 @Composable
 internal fun SearchInitialLoadingState(
@@ -70,6 +83,7 @@ internal fun SearchInitialLoadingState(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SearchResultsList(
     listState: LazyListState,
@@ -80,6 +94,7 @@ internal fun SearchResultsList(
     history: List<String>,
     hasSearched: Boolean,
     sourceErrors: List<String>,
+    alternativeSources: List<SearchSource> = emptyList(),
     results: List<MagnetResult>,
     resolvedMedia: Map<String, MediaInfo>,
     enqueuingResultIds: Set<String>,
@@ -88,6 +103,7 @@ internal fun SearchResultsList(
     loadMoreError: String?,
     isResultInTasks: (MagnetResult) -> Boolean,
     onNavigateToSettings: () -> Unit,
+    onSwitchSourceAndSearch: (String) -> Unit = {},
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -105,7 +121,7 @@ internal fun SearchResultsList(
             start = 20.dp,
             end = 20.dp,
             top = topPadding + 8.dp,
-            bottom = bottomPadding,
+            bottom = bottomPadding + 32.dp,
         ),
     ) {
         if (needsStoragePermChip) {
@@ -140,17 +156,86 @@ internal fun SearchResultsList(
                             hasSearched -> "未找到相关资源"
                             else -> "开始搜索"
                         },
-                        action = if (hasSourceErrors) {
-                            {
-                                FilledTonalButton(
-                                    onClick = onNavigateToSettings,
-                                    shape = CircleShape,
-                                ) {
-                                    Text("检查搜索源设置", maxLines = 1, softWrap = false)
+                        action = when {
+                            hasSourceErrors -> {
+                                {
+                                    FilledTonalButton(
+                                        onClick = onNavigateToSettings,
+                                        shape = CircleShape,
+                                    ) {
+                                        Text("检查搜索源设置", maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
-                        } else {
-                            null
+                            hasSearched && alternativeSources.isNotEmpty() -> {
+                                {
+                                    if (alternativeSources.size <= 4) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = "换个搜索源试试",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                alternativeSources.forEach { source ->
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .clickable { onSwitchSourceAndSearch(source.id) },
+                                                    ) {
+                                                        Text(
+                                                            text = source.name,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        val liquidMenu = LocalLiquidMenuController.current
+                                        var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                if (anchorBounds != Rect.Zero) {
+                                                    liquidMenu?.show(
+                                                        anchorBoundsInRoot = anchorBounds,
+                                                        alignEnd = false,
+                                                        items = alternativeSources.map { source ->
+                                                            LiquidMenuItem(
+                                                                label = source.name,
+                                                                onClick = { onSwitchSourceAndSearch(source.id) },
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier.onGloballyPositioned { anchorBounds = it.boundsInRoot() },
+                                        ) {
+                                            Text("换个搜索源试试", maxLines = 1, softWrap = false)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            else -> null
                         },
                     )
                 }

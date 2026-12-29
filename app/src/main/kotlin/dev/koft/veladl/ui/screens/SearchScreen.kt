@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -32,6 +33,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -273,6 +276,7 @@ fun SearchScreen(
                     history = state.history,
                     hasSearched = state.hasSearched,
                     sourceErrors = state.sourceErrors,
+                    alternativeSources = enabledSources.filter { it.id != activeSearchSource?.id },
                     results = sortedResults,
                     resolvedMedia = state.resolvedMedia,
                     enqueuingResultIds = state.enqueuingResultIds,
@@ -281,6 +285,13 @@ fun SearchScreen(
                     loadMoreError = state.loadMoreError,
                     isResultInTasks = ::isResultInTasks,
                     onNavigateToSettings = onNavigateToSettings,
+                    onSwitchSourceAndSearch = { sourceId ->
+                        viewModel.setSearchSource(sourceId)
+                        if (state.lastQuery.isNotBlank() && viewModel.queryState.text.toString().trim() != state.lastQuery) {
+                            viewModel.queryState.setTextAndPlaceCursorAtEnd(state.lastQuery)
+                            triggerSearch(state.lastQuery)
+                        }
+                    },
                     onSelectHistory = { item ->
                         viewModel.queryState.setTextAndPlaceCursorAtEnd(item)
                         triggerSearch(item)
@@ -338,6 +349,22 @@ fun SearchScreen(
                     },
             )
         }
+
+        // Soft bottom fade scrim so scrolling results fade smoothly above the floating nav bar / FAB
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(contentPadding.calculateBottomPadding().coerceAtLeast(48.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+                        ),
+                    ),
+                ),
+        )
 
         SearchFloatingBar(
             backdrop = resultsBackdrop,

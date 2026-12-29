@@ -1,5 +1,6 @@
 package dev.koft.veladl.ui.screens.search
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,10 +33,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,10 +118,44 @@ internal fun SearchInlineHistory(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val rowState = rememberLazyListState()
+    val leftFadeAlpha by animateFloatAsState(
+        targetValue = if (rowState.canScrollBackward) 1f else 0f,
+        label = "history_left_fade",
+    )
+    val rightFadeAlpha by animateFloatAsState(
+        targetValue = if (rowState.canScrollForward) 1f else 0f,
+        label = "history_right_fade",
+    )
     Column(modifier = modifier.fillMaxWidth()) {
         HistorySectionHeader(onClear = onClear)
         Spacer(modifier = Modifier.height(8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(
+            state = rowState,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    val fadePx = 28.dp.toPx().coerceAtMost(size.width / 2f)
+                    if (size.width > 0f && fadePx > 0f) {
+                        val fadeFraction = (fadePx / size.width).coerceIn(0f, 0.5f)
+                        val startEdgeColor = Color.Black.copy(alpha = 1f - leftFadeAlpha)
+                        val endEdgeColor = Color.Black.copy(alpha = 1f - rightFadeAlpha)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to startEdgeColor,
+                                fadeFraction to Color.Black,
+                                (1f - fadeFraction) to Color.Black,
+                                1f to endEdgeColor,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        ) {
             items(history, key = { it }) { item ->
                 Surface(
                     shape = CircleShape,

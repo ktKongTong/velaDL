@@ -560,7 +560,6 @@ class SearchViewModel(
                 pluginManager.resolveForSource(it)?.manifest?.mediaEnrich?.strategy == "mikan"
             }?.baseUrl
             addedIdsFlow.value = emptySet()
-            settingsRepository.addSearchHistory(query)
             val remoteFilters = pluginManager.resolveForSource(targetSource)?.manifest
                 ?.let { pluginFilterFlow.value.toRemoteFiltersMap(it.filters) }
                 .orEmpty()
@@ -571,6 +570,9 @@ class SearchViewModel(
                 filters = remoteFilters,
             )
             outcome.onSuccess {
+                if (it.results.isNotEmpty()) {
+                    settingsRepository.addSearchHistory(query)
+                }
                 val parsed = it.results.associate { r -> r.id to ReleaseTitleParser.parse(r.title) }
                 val immediateMedia = LinkedHashMap<String, MediaInfo>()
                 for (r in it.results) {

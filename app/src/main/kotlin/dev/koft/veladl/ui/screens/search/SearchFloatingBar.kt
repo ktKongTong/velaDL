@@ -361,6 +361,16 @@ internal fun SearchFloatingBar(
                             },
                             modifier = Modifier.size(20.dp),
                         )
+                        if (sortOrder != SearchSortOrder.DEFAULT) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 8.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
                     }
                 }
 

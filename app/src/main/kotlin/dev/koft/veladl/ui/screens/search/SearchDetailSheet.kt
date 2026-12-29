@@ -289,17 +289,16 @@ internal fun SearchDetailBottomSheet(
                                     )
                                 }
                             }
-                        } else {
-                            item.publishedAtEpochMs?.let { ts ->
-                                add {
-                                    Text(
-                                        text = formatPublishedDateTime(ts),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
+                        }
+                        item.publishedAtEpochMs?.let { ts ->
+                            add {
+                                Text(
+                                    text = formatPublishedDateTime(ts),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                         if (item.sourceName.isNotBlank()) {
@@ -370,7 +369,7 @@ internal fun SearchDetailBottomSheet(
                                 ) { onCopyText(shareableLink, "已复制磁力链接") },
                         ) {
                             Text(
-                                text = shareableLink,
+                                text = shareableLink.replaceFirst("magnet:?", "magnet:?\u2060"),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,

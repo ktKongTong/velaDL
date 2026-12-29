@@ -156,6 +156,11 @@ fun TasksScreen(
                         EmptyIllustrationKind.Filter
                     },
                     label = emptyTitle,
+                    subtitle = if (selectedFilter == TaskFilter.ALL) {
+                        "点击右下角 + 添加磁力或种子，或切换到「搜索」查找资源"
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = floatingTopPadding, bottom = contentPadding.calculateBottomPadding()),
