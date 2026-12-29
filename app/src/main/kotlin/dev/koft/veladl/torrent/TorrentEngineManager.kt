@@ -18,7 +18,7 @@ import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.model.TorrentFileEntry
-import dev.koft.veladl.domain.model.isSubtitleFileName
+import dev.koft.veladl.domain.model.isAutoSelectableSubtitle
 import dev.koft.veladl.domain.model.isVideoFileName
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.BuiltinEngineDescriptors
@@ -2235,7 +2235,8 @@ class TorrentEngineManager(
             val defaultIndices = (0 until ti.numFiles())
                 .filter { idx ->
                     val path = ti.files().filePath(idx)
-                    isVideoFileName(path) || isSubtitleFileName(path)
+                    val size = ti.files().fileSize(idx)
+                    isVideoFileName(path) || isAutoSelectableSubtitle(path, size)
                 }
                 .toSet()
                 .ifEmpty {
@@ -2292,7 +2293,7 @@ class TorrentEngineManager(
             val path = ti.files().filePath(idx)
             val size = ti.files().fileSize(idx)
             val video = isVideoFileName(path)
-            val subtitle = isSubtitleFileName(path)
+            val subtitle = isAutoSelectableSubtitle(path, size)
             TorrentFileEntry(
                 index = idx,
                 path = path,

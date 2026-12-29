@@ -1,10 +1,18 @@
 package dev.koft.veladl.player
 
 import androidx.media3.common.MimeTypes
+import dev.koft.veladl.domain.model.DownloadTask
+import dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES
+import dev.koft.veladl.domain.model.TaskStatus
+import dev.koft.veladl.domain.model.TorrentFileEntry
+import dev.koft.veladl.domain.model.isAutoSelectableSubtitle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 
@@ -72,5 +80,74 @@ class SubtitleSupportTest {
         // Matching key clears cleanly
         ActivePlaybackState.clear("ABC123", 2)
         assertFalse(ActivePlaybackState.isInAppPlaybackActive())
+    }
+
+    @Test
+    fun `isAutoSelectableSubtitle restricts to text subtitles within size cap`() {
+        assertTrue(isAutoSelectableSubtitle("ep01.srt", 45_000L))
+        assertTrue(isAutoSelectableSubtitle("ep01.ASS", MAX_AUTO_SUBTITLE_BYTES))
+        assertTrue(isAutoSelectableSubtitle("ep01.ssa", 120_000L))
+        assertTrue(isAutoSelectableSubtitle("ep01.vtt", 80_000L))
+
+        assertFalse(isAutoSelectableSubtitle("ep01.srt", 0L))
+        assertFalse(isAutoSelectableSubtitle("ep01.ass", MAX_AUTO_SUBTITLE_BYTES + 1L))
+        assertFalse(isAutoSelectableSubtitle("ep01.sub", 1024L))
+        assertFalse(isAutoSelectableSubtitle("ep01.idx", 1024L))
+        assertFalse(isAutoSelectableSubtitle("ep01.mkv", 1024L))
+    }
+
+    @Test
+    fun `BufferingRetryPolicy parses Retry-After case insensitively and clamps range`() {
+        assertEquals(3_000L, BufferingRetryPolicy.parseRetryAfterMs(mapOf("retry-after" to listOf("3"))))
+        assertEquals(5_000L, BufferingRetryPolicy.parseRetryAfterMs(mapOf("RETRY-AFTER" to listOf(" 5 "))))
+        assertEquals(1_000L, BufferingRetryPolicy.parseRetryAfterMs(mapOf("Retry-After" to listOf("0"))))
+        assertEquals(10_000L, BufferingRetryPolicy.parseRetryAfterMs(mapOf("Retry-After" to listOf("99"))))
+        assertNull(BufferingRetryPolicy.parseRetryAfterMs(mapOf("Retry-After" to listOf("not-a-number"))))
+        assertNull(BufferingRetryPolicy.parseRetryAfterMs(emptyMap()))
+    }
+
+    @Test
+    fun `discoverTaskCompanionSubtitles skips incomplete stream subs and uses local files first`() = runTest {
+        val tempSub = File.createTempFile("vela_sub_test", ".srt").apply {
+            writeText("1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+            deleteOnExit()
+        }
+        val video = TorrentFileEntry(index = 0, path = "show/ep01.mkv", sizeBytes = 500_000_000L, selected = true, isVideo = true)
+        val localSub = TorrentFileEntry(index = 1, path = "show/ep01.chs.srt", sizeBytes = 100L, downloadedBytes = 100L, selected = true, isVideo = false)
+        val zeroByteSub = TorrentFileEntry(index = 2, path = "show/ep01.eng.srt", sizeBytes = 200L, downloadedBytes = 0L, selected = true, isVideo = false)
+        val task = DownloadTask(
+            infoHash = "deadbeef",
+            title = "show",
+            magnetUri = "magnet:?xt=urn:btih:deadbeef",
+            savePath = tempSub.parent ?: ".",
+            totalBytes = 500_000_300L,
+            downloadedBytes = 100L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 1,
+            status = TaskStatus.PLAYABLE,
+            files = listOf(video, localSub, zeroByteSub),
+        )
+
+        val subsWithLocal = SubtitleSupport.discoverTaskCompanionSubtitles(
+            task = task,
+            targetVideo = video,
+            allowStreamFallback = true,
+            resolveLocalFile = { entry -> if (entry.index == 1) tempSub else null },
+            buildStreamUrl = { entry -> "http://127.0.0.1:18080/stream/${entry.index}" },
+        )
+        assertEquals(1, subsWithLocal.size)
+        assertTrue(subsWithLocal.first().isLocalFile)
+        assertEquals("task_sub:deadbeef:1", subsWithLocal.first().id)
+
+        // When allowStreamFallback=false (direct StreamUrlProvider), completed non-local sub is skipped.
+        val subsNoFallback = SubtitleSupport.discoverTaskCompanionSubtitles(
+            task = task,
+            targetVideo = video,
+            allowStreamFallback = false,
+            resolveLocalFile = { null },
+            buildStreamUrl = { entry -> "http://127.0.0.1:18080/stream/${entry.index}" },
+        )
+        assertTrue(subsNoFallback.isEmpty())
     }
 }

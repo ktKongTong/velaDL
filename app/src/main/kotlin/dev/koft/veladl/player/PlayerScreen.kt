@@ -19,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -130,6 +131,7 @@ import kotlin.math.roundToLong
 
 private enum class ActiveDragMode {
     NONE,
+    IGNORED,
     SEEK,
     BRIGHTNESS,
     VOLUME,
@@ -239,6 +241,8 @@ fun PlayerScreen(
     }
 
     var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
+    var brightnessHideJob by remember { mutableStateOf<Job?>(null) }
+    var volumeHideJob by remember { mutableStateOf<Job?>(null) }
     var lastTapTimeMs by remember { mutableLongStateOf(0L) }
     var lastTapZone by remember { mutableIntStateOf(Int.MIN_VALUE) }
 
@@ -315,221 +319,277 @@ fun PlayerScreen(
                             var startVolumeNorm = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
                             var pinchStartSpan = 0f
                             var pinchApplied = false
+                            var enteredLongPress = false
+                            var committedLongPressLock = false
+                            var committedNormalRelease = false
 
-                            // Phase 1: wait up to 320ms for either long press activation, drag past slop, or tap up.
-                            val downTimeMs = System.currentTimeMillis()
-                            var pointerEnded = false
+                            try {
+                                // Phase 1: wait up to 320ms for either long press activation, drag past slop, or tap up.
+                                val downTimeMs = System.currentTimeMillis()
+                                var pointerEnded = false
 
-                            while (!pointerEnded && dragMode == ActiveDragMode.NONE) {
-                                val elapsed = System.currentTimeMillis() - downTimeMs
-                                val remaining = (LONG_PRESS_TIMEOUT_MS - elapsed).coerceAtLeast(1L)
-                                val ev = withTimeoutOrNull(remaining) {
-                                    awaitPointerEvent(PointerEventPass.Main)
+                                while (!pointerEnded && dragMode == ActiveDragMode.NONE) {
+                                    val elapsed = System.currentTimeMillis() - downTimeMs
+                                    if (elapsed >= LONG_PRESS_TIMEOUT_MS) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        dragMode = ActiveDragMode.LONG_PRESS_SPEED
+                                        enteredLongPress = true
+                                        longPressAnchor = lastPos
+                                        preBoostSpeed = latestState.playbackSpeed
+                                        activeBoostSpeed = latestState.longPressDefaultSpeed
+                                        longPressSpeedValue = activeBoostSpeed
+                                        longPressLockArmed = false
+                                        longPressSpeedActive = true
+                                        controlsVisible = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        latestOnSetTempSpeed(activeBoostSpeed)
+                                        break
+                                    }
+                                    val remaining = LONG_PRESS_TIMEOUT_MS - elapsed
+                                    val ev = withTimeoutOrNull(remaining) {
+                                        awaitPointerEvent(PointerEventPass.Main)
+                                    }
+                                    if (ev == null) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        dragMode = ActiveDragMode.LONG_PRESS_SPEED
+                                        enteredLongPress = true
+                                        longPressAnchor = lastPos
+                                        preBoostSpeed = latestState.playbackSpeed
+                                        activeBoostSpeed = latestState.longPressDefaultSpeed
+                                        longPressSpeedValue = activeBoostSpeed
+                                        longPressLockArmed = false
+                                        longPressSpeedActive = true
+                                        controlsVisible = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        latestOnSetTempSpeed(activeBoostSpeed)
+                                        break
+                                    }
+
+                                    if (ev.changes.count { it.pressed } >= 2) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        dragMode = ActiveDragMode.PINCH
+                                        pinchStartSpan = ev.calculateCentroidSize(useCurrent = true)
+                                        pinchApplied = false
+                                        break
+                                    }
+
+                                    val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    lastPos = change.position
+                                    if (!change.pressed) {
+                                        pointerEnded = true
+                                        break
+                                    }
+
+                                    val dx = change.position.x - down.position.x
+                                    val dy = change.position.y - down.position.y
+                                    if (hypot(dx, dy) > touchSlopPx) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        change.consume()
+                                        if (abs(dx) >= abs(dy)) {
+                                            if (latestState.durationMs > 0L) {
+                                                dragMode = ActiveDragMode.SEEK
+                                                seekStartMs = latestState.positionMs
+                                                dragSeekPreviewMs = seekStartMs
+                                                dragSeekDeltaMs = 0L
+                                            } else {
+                                                // Prevent falling through into LONG_PRESS_SPEED when swiping a live/unknown-duration stream.
+                                                dragMode = ActiveDragMode.IGNORED
+                                            }
+                                        } else {
+                                            if (down.position.x < w * 0.5f) {
+                                                dragMode = ActiveDragMode.BRIGHTNESS
+                                                brightnessHideJob?.cancel()
+                                                brightnessHideJob = null
+                                                startBrightness = getCurrentBrightness()
+                                                brightnessHud = startBrightness
+                                            } else {
+                                                dragMode = ActiveDragMode.VOLUME
+                                                volumeHideJob?.cancel()
+                                                volumeHideJob = null
+                                                startVolumeNorm = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                                                volumeHud = startVolumeNorm
+                                            }
+                                        }
+                                    }
                                 }
-                                if (ev == null) {
-                                    // Long press triggered while finger stayed still!
-                                    dragMode = ActiveDragMode.LONG_PRESS_SPEED
-                                    longPressAnchor = lastPos
-                                    preBoostSpeed = latestState.playbackSpeed
-                                    activeBoostSpeed = latestState.longPressDefaultSpeed
-                                    longPressSpeedValue = activeBoostSpeed
-                                    longPressLockArmed = false
-                                    longPressSpeedActive = true
-                                    controlsVisible = false
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    latestOnSetTempSpeed(activeBoostSpeed)
-                                    break
-                                }
 
-                                if (ev.changes.count { it.pressed } >= 2) {
-                                    dragMode = ActiveDragMode.PINCH
-                                    pinchStartSpan = ev.calculateCentroidSize(useCurrent = true)
-                                    pinchApplied = false
-                                    break
-                                }
-
-                                val change = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                lastPos = change.position
-                                if (!change.pressed) {
-                                    pointerEnded = true
-                                    break
-                                }
-
-                                val dx = change.position.x - down.position.x
-                                val dy = change.position.y - down.position.y
-                                if (hypot(dx, dy) > touchSlopPx) {
-                                    change.consume()
-                                    if (abs(dx) >= abs(dy)) {
-                                        if (latestState.durationMs > 0L) {
-                                            dragMode = ActiveDragMode.SEEK
-                                            seekStartMs = latestState.positionMs
-                                            dragSeekPreviewMs = seekStartMs
-                                            dragSeekDeltaMs = 0L
+                                // Handle quick tap (single vs double tap).
+                                if (pointerEnded && dragMode == ActiveDragMode.NONE) {
+                                    committedNormalRelease = true
+                                    val now = System.currentTimeMillis()
+                                    val zone = PlayerGestures.resolveDoubleTapZone(down.position.x, w)
+                                    if (zone == lastTapZone && (now - lastTapTimeMs) <= DOUBLE_TAP_WINDOW_MS) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        lastTapTimeMs = 0L
+                                        lastTapZone = Int.MIN_VALUE
+                                        when (zone) {
+                                            -1 -> {
+                                                latestOnSeekBy(-10_000L)
+                                                doubleTapFeedback = -1 to now
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            1 -> {
+                                                latestOnSeekBy(10_000L)
+                                                doubleTapFeedback = 1 to now
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            else -> {
+                                                latestOnTogglePlayPause()
+                                                doubleTapFeedback = 0 to now
+                                            }
                                         }
                                     } else {
-                                        if (down.position.x < w * 0.5f) {
-                                            dragMode = ActiveDragMode.BRIGHTNESS
-                                            startBrightness = getCurrentBrightness()
-                                            brightnessHud = startBrightness
-                                        } else {
-                                            dragMode = ActiveDragMode.VOLUME
-                                            startVolumeNorm = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
-                                            volumeHud = startVolumeNorm
+                                        lastTapTimeMs = now
+                                        lastTapZone = zone
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = scope.launch {
+                                            delay(DOUBLE_TAP_WINDOW_MS)
+                                            controlsVisible = !controlsVisible
                                         }
                                     }
-                                }
-                            }
-
-                            // Handle quick tap (single vs double tap).
-                            if (pointerEnded && dragMode == ActiveDragMode.NONE) {
-                                val now = System.currentTimeMillis()
-                                val zone = PlayerGestures.resolveDoubleTapZone(down.position.x, w)
-                                if (zone == lastTapZone && (now - lastTapTimeMs) <= DOUBLE_TAP_WINDOW_MS) {
-                                    pendingSingleTapJob?.cancel()
-                                    pendingSingleTapJob = null
-                                    lastTapTimeMs = 0L
-                                    lastTapZone = Int.MIN_VALUE
-                                    when (zone) {
-                                        -1 -> {
-                                            latestOnSeekBy(-10_000L)
-                                            doubleTapFeedback = -1 to now
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        1 -> {
-                                            latestOnSeekBy(10_000L)
-                                            doubleTapFeedback = 1 to now
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        else -> {
-                                            latestOnTogglePlayPause()
-                                            doubleTapFeedback = 0 to now
-                                        }
-                                    }
-                                } else {
-                                    lastTapTimeMs = now
-                                    lastTapZone = zone
-                                    pendingSingleTapJob?.cancel()
-                                    pendingSingleTapJob = scope.launch {
-                                        delay(DOUBLE_TAP_WINDOW_MS)
-                                        controlsVisible = !controlsVisible
-                                    }
-                                }
-                                return@awaitEachGesture
-                            }
-
-                            // Phase 2: track active drag until pointer release.
-                            while (!pointerEnded) {
-                                val ev = awaitPointerEvent(PointerEventPass.Main)
-                                if (dragMode == ActiveDragMode.PINCH) {
-                                    val pressedCount = ev.changes.count { it.pressed }
-                                    if (pressedCount >= 2 && pinchStartSpan > 0f && !pinchApplied) {
-                                        val span = ev.calculateCentroidSize(useCurrent = true)
-                                        val ratio = span / pinchStartSpan
-                                        if (ratio > 1.18f) {
-                                            latestOnSetAspect(PlayerAspectMode.ZOOM)
-                                            pinchApplied = true
-                                        } else if (ratio < 0.82f) {
-                                            latestOnSetAspect(PlayerAspectMode.FIT)
-                                            pinchApplied = true
-                                        }
-                                        ev.changes.forEach { it.consume() }
-                                    }
-                                    if (pressedCount == 0) pointerEnded = true
-                                    continue
+                                    return@awaitEachGesture
                                 }
 
-                                val change = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                change.consume()
-                                val pos = change.position
+                                // Phase 2: track active drag until pointer release.
+                                while (!pointerEnded) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                                    if (dragMode == ActiveDragMode.PINCH) {
+                                        val pressedCount = ev.changes.count { it.pressed }
+                                        if (pressedCount >= 2 && pinchStartSpan > 0f && !pinchApplied) {
+                                            val span = ev.calculateCentroidSize(useCurrent = true)
+                                            val ratio = span / pinchStartSpan
+                                            if (ratio > 1.18f) {
+                                                latestOnSetAspect(PlayerAspectMode.ZOOM)
+                                                pinchApplied = true
+                                            } else if (ratio < 0.82f) {
+                                                latestOnSetAspect(PlayerAspectMode.FIT)
+                                                pinchApplied = true
+                                            }
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                        if (pressedCount == 0) pointerEnded = true
+                                        continue
+                                    }
+
+                                    val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    val pos = change.position
+                                    when (dragMode) {
+                                        ActiveDragMode.LONG_PRESS_SPEED -> {
+                                            val dx = pos.x - longPressAnchor.x
+                                            val dy = pos.y - longPressAnchor.y
+                                            val nextSpeed = PlayerGestures.computeLongPressDragSpeed(
+                                                anchorSpeed = latestState.longPressDefaultSpeed,
+                                                dragDeltaX = dx,
+                                                stepPx = speedStepPx,
+                                            )
+                                            if (nextSpeed != activeBoostSpeed) {
+                                                activeBoostSpeed = nextSpeed
+                                                longPressSpeedValue = nextSpeed
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                latestOnSetTempSpeed(nextSpeed)
+                                            }
+                                            val nextLockArmed = PlayerGestures.shouldLockLongPressSpeed(
+                                                dragDeltaY = dy,
+                                                thresholdPx = lockDragThresholdPx,
+                                            )
+                                            if (nextLockArmed != longPressLockArmed) {
+                                                longPressLockArmed = nextLockArmed
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                        ActiveDragMode.SEEK -> {
+                                            val dx = pos.x - down.position.x
+                                            val deltaMs = PlayerGestures.computeSeekDeltaMs(
+                                                dragDeltaX = dx,
+                                                widthPx = w,
+                                                durationMs = latestState.durationMs,
+                                            )
+                                            val targetMs = (seekStartMs + deltaMs).coerceIn(0L, latestState.durationMs)
+                                            dragSeekDeltaMs = targetMs - seekStartMs
+                                            dragSeekPreviewMs = targetMs
+                                        }
+                                        ActiveDragMode.BRIGHTNESS -> {
+                                            val dy = pos.y - down.position.y
+                                            val next = (startBrightness + PlayerGestures.computeVerticalDelta(dy, h))
+                                                .coerceIn(0.02f, 1.0f)
+                                            setCurrentBrightness(next)
+                                            brightnessHud = next
+                                        }
+                                        ActiveDragMode.VOLUME -> {
+                                            val dy = pos.y - down.position.y
+                                            val nextNorm = (startVolumeNorm + PlayerGestures.computeVerticalDelta(dy, h))
+                                                .coerceIn(0f, 1f)
+                                            val targetVol = (nextNorm * maxVolume).roundToInt().coerceIn(0, maxVolume)
+                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                            volumeHud = nextNorm
+                                        }
+                                        else -> Unit
+                                    }
+                                    if (!change.pressed) pointerEnded = true
+                                }
+
+                                // Commit / clean up on normal release.
+                                committedNormalRelease = true
                                 when (dragMode) {
-                                    ActiveDragMode.LONG_PRESS_SPEED -> {
-                                        val dx = pos.x - longPressAnchor.x
-                                        val dy = pos.y - longPressAnchor.y
-                                        val nextSpeed = PlayerGestures.computeLongPressDragSpeed(
-                                            anchorSpeed = latestState.longPressDefaultSpeed,
-                                            dragDeltaX = dx,
-                                            stepPx = speedStepPx,
-                                        )
-                                        if (nextSpeed != activeBoostSpeed) {
-                                            activeBoostSpeed = nextSpeed
-                                            longPressSpeedValue = nextSpeed
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            latestOnSetTempSpeed(nextSpeed)
-                                        }
-                                        val nextLockArmed = PlayerGestures.shouldLockLongPressSpeed(
-                                            dragDeltaY = dy,
-                                            thresholdPx = lockDragThresholdPx,
-                                        )
-                                        if (nextLockArmed != longPressLockArmed) {
-                                            longPressLockArmed = nextLockArmed
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    ActiveDragMode.SEEK -> {
+                                        val target = dragSeekPreviewMs
+                                        dragSeekPreviewMs = null
+                                        dragSeekDeltaMs = 0L
+                                        if (target != null) {
+                                            latestOnSeekTo(target)
                                         }
                                     }
-                                    ActiveDragMode.SEEK -> {
-                                        val dx = pos.x - down.position.x
-                                        val deltaMs = PlayerGestures.computeSeekDeltaMs(
-                                            dragDeltaX = dx,
-                                            widthPx = w,
-                                            durationMs = latestState.durationMs,
-                                        )
-                                        val targetMs = (seekStartMs + deltaMs).coerceIn(0L, latestState.durationMs)
-                                        dragSeekDeltaMs = targetMs - seekStartMs
-                                        dragSeekPreviewMs = targetMs
+                                    ActiveDragMode.LONG_PRESS_SPEED -> {
+                                        val locked = longPressLockArmed
+                                        val chosenSpeed = activeBoostSpeed
+                                        longPressSpeedActive = false
+                                        longPressLockArmed = false
+                                        if (locked) {
+                                            committedLongPressLock = true
+                                            latestOnSetSpeed(chosenSpeed, true)
+                                        } else {
+                                            latestOnSetTempSpeed(preBoostSpeed)
+                                        }
                                     }
                                     ActiveDragMode.BRIGHTNESS -> {
-                                        val dy = pos.y - down.position.y
-                                        val next = (startBrightness + PlayerGestures.computeVerticalDelta(dy, h))
-                                            .coerceIn(0.02f, 1.0f)
-                                        setCurrentBrightness(next)
-                                        brightnessHud = next
+                                        brightnessHideJob?.cancel()
+                                        brightnessHideJob = scope.launch {
+                                            delay(450L)
+                                            brightnessHud = null
+                                        }
                                     }
                                     ActiveDragMode.VOLUME -> {
-                                        val dy = pos.y - down.position.y
-                                        val nextNorm = (startVolumeNorm + PlayerGestures.computeVerticalDelta(dy, h))
-                                            .coerceIn(0f, 1f)
-                                        val targetVol = (nextNorm * maxVolume).roundToInt().coerceIn(0, maxVolume)
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                        volumeHud = nextNorm
+                                        volumeHideJob?.cancel()
+                                        volumeHideJob = scope.launch {
+                                            delay(450L)
+                                            volumeHud = null
+                                        }
                                     }
                                     else -> Unit
                                 }
-                                if (!change.pressed) pointerEnded = true
-                            }
-
-                            // Commit / clean up on release.
-                            when (dragMode) {
-                                ActiveDragMode.SEEK -> {
-                                    val target = dragSeekPreviewMs
+                            } finally {
+                                if (!committedNormalRelease) {
+                                    // Clean up HUDs and temporary speed if cancelled (e.g. entering PiP, locking, rotation).
                                     dragSeekPreviewMs = null
                                     dragSeekDeltaMs = 0L
-                                    if (target != null) {
-                                        latestOnSeekTo(target)
-                                    }
-                                }
-                                ActiveDragMode.LONG_PRESS_SPEED -> {
-                                    val locked = longPressLockArmed
-                                    val chosenSpeed = activeBoostSpeed
+                                    brightnessHideJob?.cancel()
+                                    brightnessHideJob = null
+                                    volumeHideJob?.cancel()
+                                    volumeHideJob = null
+                                    brightnessHud = null
+                                    volumeHud = null
                                     longPressSpeedActive = false
                                     longPressLockArmed = false
-                                    if (locked) {
-                                        latestOnSetSpeed(chosenSpeed, true)
-                                    } else {
+                                    if (enteredLongPress && !committedLongPressLock) {
                                         latestOnSetTempSpeed(preBoostSpeed)
                                     }
                                 }
-                                ActiveDragMode.BRIGHTNESS -> {
-                                    scope.launch {
-                                        delay(450L)
-                                        brightnessHud = null
-                                    }
-                                }
-                                ActiveDragMode.VOLUME -> {
-                                    scope.launch {
-                                        delay(450L)
-                                        volumeHud = null
-                                    }
-                                }
-                                else -> Unit
                             }
                         }
                     },
@@ -1191,85 +1251,103 @@ private fun PlayerBottomBar(
             )
         }
 
-        // Action buttons row.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        // Action buttons row (compact & scrollable on narrow portrait screens so Rotate is never clipped).
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompact = maxWidth < 460.dp
+            val epIndex = state.episodes.indexOfFirst { it.fileIndex == state.currentFileIndex }
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val epIndex = state.episodes.indexOfFirst { it.fileIndex == state.currentFileIndex }
-                if (state.episodes.size > 1) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 0.dp else 2.dp),
+                ) {
+                    if (state.episodes.size > 1) {
+                        IconButton(
+                            onClick = onPreviousEpisode,
+                            enabled = epIndex > 0,
+                            modifier = if (isCompact) Modifier.size(36.dp) else Modifier,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "上一集",
+                                tint = if (epIndex > 0) Color.White else Color.White.copy(alpha = 0.3f),
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = onPreviousEpisode,
-                        enabled = epIndex > 0,
+                        onClick = onTogglePlayPause,
+                        modifier = if (isCompact) Modifier.size(40.dp) else Modifier,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "上一集",
-                            tint = if (epIndex > 0) Color.White else Color.White.copy(alpha = 0.3f),
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    if (state.episodes.size > 1) {
+                        IconButton(
+                            onClick = onNextEpisode,
+                            enabled = epIndex in 0 until state.episodes.lastIndex,
+                            modifier = if (isCompact) Modifier.size(36.dp) else Modifier,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "下一集",
+                                tint = if (epIndex in 0 until state.episodes.lastIndex) {
+                                    Color.White
+                                } else {
+                                    Color.White.copy(alpha = 0.3f)
+                                },
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleLock,
+                        modifier = if (isCompact) Modifier.size(36.dp) else Modifier,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LockOpen,
+                            contentDescription = "锁屏",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                IconButton(onClick = onTogglePlayPause) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isPlaying) "暂停" else "播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-                if (state.episodes.size > 1) {
-                    IconButton(
-                        onClick = onNextEpisode,
-                        enabled = epIndex in 0 until state.episodes.lastIndex,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "下一集",
-                            tint = if (epIndex in 0 until state.episodes.lastIndex) {
-                                Color.White
-                            } else {
-                                Color.White.copy(alpha = 0.3f)
-                            },
-                        )
-                    }
-                }
-                IconButton(onClick = onToggleLock) {
-                    Icon(
-                        imageVector = Icons.Rounded.LockOpen,
-                        contentDescription = "锁屏",
-                        tint = Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                BottomChipButton(
-                    label = PlayerGestures.formatSpeedLabel(state.playbackSpeed),
-                    active = abs(state.playbackSpeed - 1.0f) > 0.01f,
-                    onClick = onOpenSpeed,
-                )
-                BottomChipButton(
-                    icon = Icons.Rounded.Subtitles,
-                    label = "音轨/字幕",
-                    active = !state.subtitlesDisabled && state.subtitleTracks.any { it.selected },
-                    onClick = onOpenTracks,
-                )
-                BottomChipButton(
-                    icon = Icons.Rounded.AspectRatio,
-                    label = state.aspectMode.label,
-                    active = state.aspectMode != PlayerAspectMode.FIT,
-                    onClick = onCycleAspect,
-                )
-                IconButton(onClick = onToggleOrientation) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 6.dp),
+                ) {
+                    BottomChipButton(
+                        label = PlayerGestures.formatSpeedLabel(state.playbackSpeed),
+                        active = abs(state.playbackSpeed - 1.0f) > 0.01f,
+                        onClick = onOpenSpeed,
+                    )
+                    BottomChipButton(
+                        icon = Icons.Rounded.Subtitles,
+                        label = if (isCompact) "字幕" else "音轨/字幕",
+                        active = !state.subtitlesDisabled && state.subtitleTracks.any { it.selected },
+                        onClick = onOpenTracks,
+                    )
+                    BottomChipButton(
+                        icon = Icons.Rounded.AspectRatio,
+                        label = state.aspectMode.label,
+                        active = state.aspectMode != PlayerAspectMode.FIT,
+                        onClick = onCycleAspect,
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleOrientation,
+                    modifier = if (isCompact) Modifier.size(36.dp) else Modifier,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.ScreenRotation,
                         contentDescription = "切换横竖屏",

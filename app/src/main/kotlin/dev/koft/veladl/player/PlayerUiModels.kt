@@ -47,7 +47,7 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val longPressDefaultSpeed: Float = 2.0f,
     val aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
-    val orientationMode: PlayerOrientationMode = PlayerOrientationMode.LANDSCAPE,
+    val orientationMode: PlayerOrientationMode = PlayerOrientationMode.AUTO,
     val isLocked: Boolean = false,
     val isInPipMode: Boolean = false,
     val isPipSupported: Boolean = true,

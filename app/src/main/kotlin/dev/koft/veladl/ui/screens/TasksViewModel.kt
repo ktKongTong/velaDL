@@ -296,6 +296,7 @@ class TasksViewModel(
 
     fun onAppForegroundResumed() {
         if (playPrepJob?.isActive == true || ActivePlaybackState.isInAppPlaybackActive()) return
+        localStreamServer.clearBannerOnly()
         viewModelScope.launch {
             downloadTaskManager.clearPlaybackPriority()
         }
@@ -422,18 +423,20 @@ class TasksViewModel(
                 val seq = settingsRepository.settings.first().sequentialStreaming
 
                 if (shouldUseBuiltin) {
+                    var directStreamUrl: String? = null
                     val (sourceUri, isLocalFile) = if (completedLocalFile != null) {
                         Uri.fromFile(completedLocalFile).toString() to true
                     } else {
                         val url = withContext(Dispatchers.IO) {
                             TorrentForegroundService.ensureRunning(appContext)
                             downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
-                            downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
-                                ?: localStreamServer.buildStreamUrl(
-                                    infoHash = task.infoHash,
-                                    fileIndex = targetFile.index,
-                                    fileName = targetFile.name,
-                                )
+                            val direct = downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
+                            directStreamUrl = direct
+                            direct ?: localStreamServer.buildStreamUrl(
+                                infoHash = task.infoHash,
+                                fileIndex = targetFile.index,
+                                fileName = targetFile.name,
+                            )
                         }
                         url to false
                     }
@@ -450,17 +453,16 @@ class TasksViewModel(
                             SubtitleSupport.discoverTaskCompanionSubtitles(
                                 task = task,
                                 targetVideo = targetFile,
-                                resolveLocalFile = { null },
+                                allowStreamFallback = !isLocalFile && directStreamUrl == null,
+                                resolveLocalFile = { subEntry ->
+                                    downloadTaskManager.resolveCompletedLocalFile(task, subEntry)
+                                },
                                 buildStreamUrl = { subEntry ->
-                                    if (!isLocalFile || subEntry.downloadedBytes > 0L) {
-                                        localStreamServer.buildStreamUrl(
-                                            infoHash = task.infoHash,
-                                            fileIndex = subEntry.index,
-                                            fileName = subEntry.name,
-                                        )
-                                    } else {
-                                        null
-                                    }
+                                    localStreamServer.buildStreamUrl(
+                                        infoHash = task.infoHash,
+                                        fileIndex = subEntry.index,
+                                        fileName = subEntry.name,
+                                    )
                                 },
                             )
                         }

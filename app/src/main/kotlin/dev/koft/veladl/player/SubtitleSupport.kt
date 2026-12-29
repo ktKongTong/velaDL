@@ -5,8 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.media3.common.MimeTypes
 import dev.koft.veladl.domain.model.DownloadTask
+import dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES
 import dev.koft.veladl.domain.model.TorrentFileEntry
-import dev.koft.veladl.domain.model.isSubtitleFileName
+import dev.koft.veladl.domain.model.isTextSubtitleFileName
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -65,14 +66,10 @@ object SubtitleDecoder {
 }
 
 object SubtitleSupport {
-    private const val MAX_SUBTITLE_BYTES = 10 * 1024 * 1024
+    private const val MAX_SUBTITLE_BYTES = MAX_AUTO_SUBTITLE_BYTES.toInt()
 
-    private val SUPPORTED_SUBTITLE_EXTS = setOf("srt", "ass", "ssa", "vtt")
-
-    fun isSupportedTextSubtitle(pathOrName: String): Boolean {
-        val ext = pathOrName.trim().substringAfterLast('.', "").lowercase()
-        return ext in SUPPORTED_SUBTITLE_EXTS
-    }
+    fun isSupportedTextSubtitle(pathOrName: String): Boolean =
+        isTextSubtitleFileName(pathOrName)
 
     fun guessSubtitleMimeType(pathOrName: String): String =
         when (pathOrName.trim().substringAfterLast('.', "").lowercase()) {
@@ -115,10 +112,11 @@ object SubtitleSupport {
             .toList()
     }
 
-    fun discoverTaskCompanionSubtitles(
+    suspend fun discoverTaskCompanionSubtitles(
         task: DownloadTask,
         targetVideo: TorrentFileEntry,
-        resolveLocalFile: (TorrentFileEntry) -> File?,
+        allowStreamFallback: Boolean,
+        resolveLocalFile: suspend (TorrentFileEntry) -> File?,
         buildStreamUrl: (TorrentFileEntry) -> String?,
     ): List<PlayerSubtitleItem> {
         val videoStem = targetVideo.name.substringBeforeLast('.').lowercase()
@@ -128,38 +126,41 @@ object SubtitleSupport {
         }
         val singleVideoDir = sameDirVideos <= 1
 
-        val taskSubs = task.files.asSequence()
+        val candidates = task.files.asSequence()
             .filter { entry ->
-                isSubtitleFileName(entry.path) &&
-                    isSupportedTextSubtitle(entry.name) &&
+                isTextSubtitleFileName(entry.path) &&
+                    entry.sizeBytes in 1L..MAX_AUTO_SUBTITLE_BYTES &&
                     entry.path.replace('\\', '/').substringBeforeLast('/', "") == videoParent
             }
             .filter { entry ->
                 val subStem = entry.name.substringBeforeLast('.').lowercase()
                 singleVideoDir || subStem == videoStem || subStem.startsWith("$videoStem.")
             }
-            .mapNotNull { entry ->
-                val localFile = resolveLocalFile(entry)
-                val uri = if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-                    Uri.fromFile(localFile).toString()
-                } else if (entry.selected || entry.downloadedBytes > 0L) {
-                    buildStreamUrl(entry)
-                } else {
-                    null
-                } ?: return@mapNotNull null
-
-                PlayerSubtitleItem(
-                    id = "task_sub:${task.infoHash}:${entry.index}",
-                    label = buildSubtitleLabel(entry.name),
-                    uri = uri,
-                    mimeType = guessSubtitleMimeType(entry.name),
-                    language = guessSubtitleLanguage(entry.name),
-                    isLocalFile = localFile != null,
-                )
-            }
+            .sortedBy { it.name.lowercase() }
             .toList()
 
-        return taskSubs
+        val result = ArrayList<PlayerSubtitleItem>(candidates.size)
+        for (entry in candidates) {
+            val localFile = resolveLocalFile(entry)
+            val isCompletedLocally = localFile != null && localFile.exists() && localFile.isFile && localFile.length() > 0L
+            val uri = when {
+                isCompletedLocally -> localFile.toURI().toString()
+                allowStreamFallback && entry.downloadedBytes >= entry.sizeBytes && entry.sizeBytes > 0L -> {
+                    buildStreamUrl(entry)
+                }
+                else -> null
+            } ?: continue
+
+            result += PlayerSubtitleItem(
+                id = "task_sub:${task.infoHash}:${entry.index}",
+                label = buildSubtitleLabel(entry.name),
+                uri = uri,
+                mimeType = guessSubtitleMimeType(entry.name),
+                language = guessSubtitleLanguage(entry.name),
+                isLocalFile = isCompletedLocally,
+            )
+        }
+        return result
     }
 
     /**

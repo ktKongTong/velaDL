@@ -14,12 +14,7 @@ class BufferingRetryPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         if (error is InvalidResponseCodeException && error.responseCode == 503) {
-            val retryAfterSec = error.headerFields["Retry-After"]
-                ?.firstOrNull()
-                ?.trim()
-                ?.toLongOrNull()
-                ?.coerceIn(1L, 10L)
-            return (retryAfterSec ?: 2L) * 1_000L
+            return parseRetryAfterMs(error.headerFields) ?: DEFAULT_503_RETRY_MS
         }
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
@@ -28,5 +23,17 @@ class BufferingRetryPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
 
     companion object {
         private const val MAX_RETRIES = 8
+        internal const val DEFAULT_503_RETRY_MS = 2_000L
+
+        internal fun parseRetryAfterMs(headerFields: Map<String, List<String>>): Long? {
+            val rawValue = headerFields.entries
+                .firstOrNull { (key, _) -> key.equals("Retry-After", ignoreCase = true) }
+                ?.value
+                ?.firstOrNull()
+                ?.trim()
+                ?: return null
+            val seconds = rawValue.toLongOrNull() ?: return null
+            return seconds.coerceIn(1L, 10L) * 1_000L
+        }
     }
 }

@@ -126,11 +126,21 @@ private val MULTI_PART_ARCHIVE_REGEX = Regex(
 )
 
 private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx")
+private val TEXT_SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
+const val MAX_AUTO_SUBTITLE_BYTES: Long = 10L * 1024L * 1024L
 
 fun isSubtitleFileName(path: String): Boolean {
     val ext = path.trim().substringAfterLast('.', "").lowercase()
     return ext in SUBTITLE_EXTENSIONS
 }
+
+fun isTextSubtitleFileName(path: String): Boolean {
+    val ext = path.trim().substringAfterLast('.', "").lowercase()
+    return ext in TEXT_SUBTITLE_EXTENSIONS
+}
+
+fun isAutoSelectableSubtitle(path: String, sizeBytes: Long): Boolean =
+    isTextSubtitleFileName(path) && sizeBytes in 1L..MAX_AUTO_SUBTITLE_BYTES
 
 fun isArchiveFileName(path: String): Boolean {
     val trimmed = path.trim()

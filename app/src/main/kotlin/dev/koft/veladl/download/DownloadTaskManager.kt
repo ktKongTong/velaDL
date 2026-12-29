@@ -13,6 +13,7 @@ import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.model.TorrentFileEntry
+import dev.koft.veladl.domain.model.isAutoSelectableSubtitle
 import dev.koft.veladl.domain.model.isVideoFileName
 import dev.koft.veladl.domain.model.sha256Hex
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -481,9 +482,12 @@ class DownloadTaskManager internal constructor(
         val hash = metadata.infoHash.lowercase()
         val saveDir = resolveDownloadDirectory()
         val chosenIndices = selectedIndices.ifEmpty {
-            metadata.files.filter { it.isVideo }.map { it.index }.ifEmpty {
-                listOfNotNull(metadata.files.maxByOrNull { it.sizeBytes }?.index)
-            }
+            metadata.files
+                .filter { it.isVideo || isAutoSelectableSubtitle(it.path, it.sizeBytes) }
+                .map { it.index }
+                .ifEmpty {
+                    listOfNotNull(metadata.files.maxByOrNull { it.sizeBytes }?.index)
+                }
         }
 
         val (result, pendingStart) = lockFor(hash).withLock {

@@ -76,6 +76,8 @@ class PlayerActivity : ComponentActivity() {
 
     private var progressJob: Job? = null
     private var telemetryJob: Job? = null
+    private var loadMediaJob: Job? = null
+    private var switchEpisodeJob: Job? = null
     private var hasAppliedResumePosition = false
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
@@ -143,6 +145,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            applySelectedExternalSubtitleOverrideIfNeeded(tracks)
             refreshTracks()
         }
 
@@ -180,10 +183,16 @@ class PlayerActivity : ComponentActivity() {
         player = createPlayer()
         player.addListener(playerListener)
 
+        val currentOrientationMode = when (resources.configuration.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> PlayerOrientationMode.LANDSCAPE
+            else -> PlayerOrientationMode.PORTRAIT
+        }
+
         uiState = PlayerUiState(
             title = initialRequest.title,
             fileName = initialRequest.fileName,
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
+            orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
             episodes = initialRequest.episodes,
             currentFileIndex = initialRequest.fileIndex,
@@ -265,7 +274,11 @@ class PlayerActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val nextReq = PlayerRequest.fromIntent(intent) ?: return
         setIntent(intent)
+        if (!::player.isInitialized) return
+        val previousReq = request
         saveCurrentPosition()
+        switchEpisodeJob?.cancel()
+        releaseStreamingSessionIfNeeded(previousReq, nextReq)
         request = nextReq
         externalSubtitles = nextReq.subtitles.toMutableList()
         hasAppliedResumePosition = false
@@ -292,25 +305,27 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (!::player.isInitialized) return
         saveCurrentPosition()
-        if (!isInPictureInPictureMode && !isChangingConfigurations) {
-            // Keep audio/video paused when backgrounding without PiP.
-            if (isFinishing) {
-                player.pause()
-            }
+        if (!isInPictureInPictureMode && !isChangingConfigurations && isFinishing) {
+            player.pause()
         }
     }
 
     override fun onStop() {
         super.onStop()
+        if (!::player.isInitialized) return
         saveCurrentPosition()
-        if (!isInPictureInPictureMode) {
-            player.pause()
-        }
+        // In Android PiP, the visible mini-window stays in STARTED; onStop() fires when the user
+        // closes PiP or locks the screen, so playback must always pause here to stop background audio.
+        player.pause()
+        updateKeepScreenOn(false)
+        updatePipParams()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (!::player.isInitialized) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             uiState.isPipSupported &&
             player.isPlaying &&
@@ -335,10 +350,14 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         progressJob?.cancel()
         telemetryJob?.cancel()
+        loadMediaJob?.cancel()
+        switchEpisodeJob?.cancel()
         saveCurrentPosition()
         unregisterPipReceiver()
-        player.removeListener(playerListener)
-        player.release()
+        if (::player.isInitialized) {
+            player.removeListener(playerListener)
+            player.release()
+        }
 
         val activeReq = request
         if (isFinishing && !handedOffToExternal && activeReq != null) {
@@ -353,6 +372,28 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         super.onDestroy()
+    }
+
+    private fun releaseStreamingSessionIfNeeded(
+        previousReq: PlayerRequest?,
+        nextReq: PlayerRequest?,
+    ) {
+        if (previousReq == null) return
+        val wasStreaming = !previousReq.isLocalFile && previousReq.taskId.isNotBlank()
+        if (!wasStreaming) return
+        val switchingToLocal = nextReq == null || nextReq.isLocalFile
+        val switchingTask = nextReq != null && !nextReq.taskId.equals(previousReq.taskId, ignoreCase = true)
+        val switchingFile = nextReq != null && nextReq.fileIndex != previousReq.fileIndex
+        if (switchingToLocal || switchingTask || switchingFile) {
+            ActivePlaybackState.clear(previousReq.taskId, previousReq.fileIndex)
+            localStreamServer.clearBannerOnly()
+        }
+        if (switchingToLocal || switchingTask) {
+            val manager = downloadTaskManager
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                manager.clearPlaybackPriority()
+            }
+        }
     }
 
     private fun createPlayer(): ExoPlayer {
@@ -396,11 +437,16 @@ class PlayerActivity : ComponentActivity() {
 
         val mediaUri = Uri.parse(req.sourceUri)
         val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
+        // Snapshot mutable subtitle list on the main thread before hopping to Dispatchers.IO.
+        val subsSnapshot = externalSubtitles.toList()
+        val selectedId = uiState.selectedExternalSubtitleId
+        val subsDisabled = uiState.subtitlesDisabled
 
         // Build Media3 subtitle configurations (UTF-8 normalized for local companion files).
-        lifecycleScope.launch {
+        loadMediaJob?.cancel()
+        loadMediaJob = lifecycleScope.launch {
             val normalizedSubs = withContext(Dispatchers.IO) {
-                externalSubtitles.map { sub ->
+                subsSnapshot.map { sub ->
                     if (sub.isLocalFile) {
                         val file = runCatching { File(Uri.parse(sub.uri).path ?: "") }.getOrNull()
                         if (file != null && file.isFile) {
@@ -420,7 +466,6 @@ class PlayerActivity : ComponentActivity() {
             }
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch
             externalSubtitles = normalizedSubs.toMutableList()
-            val selectedId = uiState.selectedExternalSubtitleId
             val configs = normalizedSubs.map { sub ->
                 MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.uri))
                     .setId(sub.id)
@@ -428,7 +473,7 @@ class PlayerActivity : ComponentActivity() {
                     .setLanguage(sub.language)
                     .setLabel(sub.label)
                     .setSelectionFlags(
-                        if (!uiState.subtitlesDisabled && sub.id == selectedId) {
+                        if (!subsDisabled && sub.id == selectedId) {
                             C.SELECTION_FLAG_DEFAULT
                         } else {
                             0
@@ -437,6 +482,11 @@ class PlayerActivity : ComponentActivity() {
                     .build()
             }
             mediaItemBuilder.setSubtitleConfigurations(configs)
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subsDisabled)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
             player.setMediaItem(mediaItemBuilder.build())
             player.playbackParameters = PlaybackParameters(uiState.playbackSpeed)
             if (preservePositionMs != null && preservePositionMs > 0L) {
@@ -445,6 +495,7 @@ class PlayerActivity : ComponentActivity() {
             }
             player.prepare()
             player.playWhenReady = true
+            applySelectedExternalSubtitleOverrideIfNeeded(player.currentTracks)
             refreshTracks()
         }
     }
@@ -565,12 +616,39 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun toggleOrientationMode() {
+        isOrientationInitialized = true
         val next = when (uiState.orientationMode) {
             PlayerOrientationMode.LANDSCAPE -> PlayerOrientationMode.PORTRAIT
             PlayerOrientationMode.PORTRAIT -> PlayerOrientationMode.LANDSCAPE
             PlayerOrientationMode.AUTO -> PlayerOrientationMode.LANDSCAPE
         }
         applyOrientationMode(next)
+    }
+
+    private fun applySelectedExternalSubtitleOverrideIfNeeded(tracks: Tracks) {
+        if (uiState.subtitlesDisabled) return
+        val targetId = uiState.selectedExternalSubtitleId?.takeIf { it.isNotBlank() } ?: return
+        val targetLabel = externalSubtitles.firstOrNull { it.id == targetId }?.label
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (trackIdx in 0 until group.length) {
+                if (!group.isTrackSupported(trackIdx)) continue
+                val format = group.getTrackFormat(trackIdx)
+                val matchesId = format.id == targetId || (format.id?.endsWith(":$targetId") == true)
+                val matchesLabel = targetLabel != null && format.label == targetLabel
+                if (matchesId || matchesLabel) {
+                    if (!group.isTrackSelected(trackIdx)) {
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
+                            .build()
+                    }
+                    return
+                }
+            }
+        }
     }
 
     private fun applyOrientationMode(mode: PlayerOrientationMode) {
@@ -681,6 +759,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
         if (group != null) {
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
             player.trackSelectionParameters = builder.build()
             uiState = uiState.copy(
@@ -689,6 +768,8 @@ class PlayerActivity : ComponentActivity() {
             )
             refreshTracks()
         } else if (option.isExternal) {
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            player.trackSelectionParameters = builder.build()
             uiState = uiState.copy(
                 subtitlesDisabled = false,
                 selectedExternalSubtitleId = option.id,
@@ -742,7 +823,8 @@ class PlayerActivity : ComponentActivity() {
         if (target.fileIndex == currentReq.fileIndex) return
         saveCurrentPosition()
 
-        lifecycleScope.launch {
+        switchEpisodeJob?.cancel()
+        switchEpisodeJob = lifecycleScope.launch {
             val task = withContext(Dispatchers.IO) {
                 runCatching { taskRepository.getTask(currentReq.taskId.lowercase()) }.getOrNull()
             } ?: return@launch
@@ -751,6 +833,7 @@ class PlayerActivity : ComponentActivity() {
             val localFile = withContext(Dispatchers.IO) {
                 downloadTaskManager.resolveCompletedLocalFile(task, entry)
             }
+            var directStreamUrl: String? = null
             val (sourceUri, isLocal) = if (localFile != null) {
                 Uri.fromFile(localFile).toString() to true
             } else {
@@ -762,6 +845,7 @@ class PlayerActivity : ComponentActivity() {
                         currentReq.sequentialStreaming,
                     )
                     val direct = downloadTaskManager.resolveDirectStreamUrl(task, entry.index)
+                    directStreamUrl = direct
                     val url = direct ?: localStreamServer.buildStreamUrl(
                         infoHash = task.infoHash,
                         fileIndex = entry.index,
@@ -771,13 +855,21 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             val companionSubs = withContext(Dispatchers.IO) {
-                if (localFile != null) {
+                val diskSubs = if (localFile != null) {
                     SubtitleSupport.discoverCompanionSubtitles(localFile)
+                } else {
+                    emptyList()
+                }
+                if (diskSubs.isNotEmpty()) {
+                    diskSubs
                 } else {
                     SubtitleSupport.discoverTaskCompanionSubtitles(
                         task = task,
                         targetVideo = entry,
-                        resolveLocalFile = { null },
+                        allowStreamFallback = !isLocal && directStreamUrl == null,
+                        resolveLocalFile = { subEntry ->
+                            downloadTaskManager.resolveCompletedLocalFile(task, subEntry)
+                        },
                         buildStreamUrl = { subEntry ->
                             localStreamServer.buildStreamUrl(
                                 infoHash = task.infoHash,
@@ -789,6 +881,7 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
+            if (isDestroyed || request?.fileIndex != currentReq.fileIndex) return@launch
             val nextReq = currentReq.copy(
                 fileIndex = entry.index,
                 fileName = entry.name,
@@ -797,6 +890,7 @@ class PlayerActivity : ComponentActivity() {
                 isLocalFile = isLocal,
                 subtitles = companionSubs,
             )
+            releaseStreamingSessionIfNeeded(currentReq, nextReq)
             request = nextReq
             externalSubtitles = companionSubs.toMutableList()
             hasAppliedResumePosition = false
@@ -862,7 +956,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(player.isPlaying && !uiState.isLocked && !handedOffToExternal)
+            val playing = ::player.isInitialized && player.isPlaying
+            builder.setAutoEnterEnabled(playing && !uiState.isLocked && !handedOffToExternal)
             builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()

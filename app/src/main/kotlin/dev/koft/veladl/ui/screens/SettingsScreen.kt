@@ -24,8 +24,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -153,6 +156,14 @@ fun SettingsScreen(
     val enginePluginRestartRequired by viewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
     var showSearchProxySheet by remember { mutableStateOf(false) }
     var showPreferredPlayerSheet by remember { mutableStateOf(false) }
+    val installedPlayers by produceState<List<dev.koft.veladl.player.InstalledVideoPlayer>>(
+        initialValue = emptyList(),
+        key1 = context,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ExternalPlayerLauncher.listInstalledVideoPlayers(context)
+        }
+    }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
     var showThemeColorSheet by remember { mutableStateOf(false) }
@@ -211,9 +222,6 @@ fun SettingsScreen(
 
             item { SettingsSectionHeader(title = "播放") }
             item {
-                val installedPlayers = remember(context) {
-                    ExternalPlayerLauncher.listInstalledVideoPlayers(context)
-                }
                 val preferredLabel = remember(settings.preferredPlayerPackage, installedPlayers) {
                     val pkg = settings.preferredPlayerPackage
                     when {
@@ -482,9 +490,6 @@ fun SettingsScreen(
         )
     }
     if (showPreferredPlayerSheet) {
-        val installedPlayers = remember(context) {
-            ExternalPlayerLauncher.listInstalledVideoPlayers(context)
-        }
         PreferredPlayerSheet(
             currentPackage = settings.preferredPlayerPackage,
             installedPlayers = installedPlayers,
