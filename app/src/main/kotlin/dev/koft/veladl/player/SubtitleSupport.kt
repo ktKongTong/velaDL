@@ -249,7 +249,12 @@ object SubtitleSupport {
     }
 
     fun formatLanguageDisplayName(langCode: String?): String? {
-        val code = langCode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "und" } ?: return null
+        val code = langCode
+            ?.trim()
+            ?.replace('_', '-')
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() && it != "und" }
+            ?: return null
         return when {
             code == "zh-hans" || code == "zh-cn" || code == "chs" || code == "sc" -> "简体中文"
             code == "zh-hant" || code == "zh-tw" || code == "zh-hk" || code == "cht" || code == "tc" -> "繁体中文"
@@ -265,11 +270,25 @@ object SubtitleSupport {
         }
     }
 
-    fun formatSubtitleFormatLabel(mimeType: String?, fileName: String? = null): String? {
+    fun formatSubtitleFormatLabel(
+        mimeType: String?,
+        fileName: String? = null,
+        codecs: String? = null,
+    ): String? {
         val fromExt = fileName?.substringAfterLast('.', "")?.trim()?.uppercase()
             ?.takeIf { it in setOf("ASS", "SSA", "SRT", "VTT", "SUP", "PGS", "SUB", "IDX") }
         if (fromExt != null) return fromExt
-        return when (mimeType?.lowercase()) {
+
+        // Media3 transcodes embedded subtitles during extraction into `application/x-media3-cues`
+        // and preserves the original subtitle MIME type in `format.codecs`.
+        val effectiveMime = mimeType
+            ?.trim()
+            ?.lowercase()
+            ?.takeUnless { it == MimeTypes.APPLICATION_MEDIA3_CUES }
+            ?: codecs?.trim()?.lowercase()
+            ?: return null
+
+        return when (effectiveMime) {
             MimeTypes.TEXT_SSA -> "ASS"
             MimeTypes.APPLICATION_SUBRIP -> "SRT"
             MimeTypes.TEXT_VTT -> "VTT"
@@ -278,7 +297,8 @@ object SubtitleSupport {
             MimeTypes.APPLICATION_VOBSUB -> "VobSub"
             MimeTypes.APPLICATION_TX3G -> "TX3G"
             MimeTypes.APPLICATION_TTML -> "TTML"
-            else -> mimeType?.substringAfter('/')?.uppercase()?.takeIf { it.isNotBlank() }
+            MimeTypes.APPLICATION_MEDIA3_CUES -> null
+            else -> effectiveMime.substringAfter('/').uppercase().takeIf { it.isNotBlank() && it != "X-MEDIA3-CUES" }
         }
     }
 

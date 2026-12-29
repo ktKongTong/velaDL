@@ -64,6 +64,8 @@ class SubtitleSupportTest {
         assertEquals("en", SubtitleSupport.guessSubtitleLanguage("Show.01.eng.srt"))
 
         assertEquals("简体中文", SubtitleSupport.formatLanguageDisplayName("zh-Hans"))
+        assertEquals("简体中文", SubtitleSupport.formatLanguageDisplayName("zh_CN"))
+        assertEquals("简体中文", SubtitleSupport.formatLanguageDisplayName("zh_Hans"))
         assertEquals("繁体中文", SubtitleSupport.formatLanguageDisplayName("zh-Hant"))
         assertEquals("英语", SubtitleSupport.formatLanguageDisplayName("eng"))
         assertEquals("日语", SubtitleSupport.formatLanguageDisplayName("ja"))
@@ -72,6 +74,29 @@ class SubtitleSupportTest {
         assertEquals("ASS", SubtitleSupport.formatSubtitleFormatLabel(MimeTypes.TEXT_SSA, "ep01 (ASS)"))
         assertEquals("SRT", SubtitleSupport.formatSubtitleFormatLabel(null, "ep01.srt"))
         assertEquals("PGS", SubtitleSupport.formatSubtitleFormatLabel(MimeTypes.APPLICATION_PGS))
+        assertEquals(
+            "ASS",
+            SubtitleSupport.formatSubtitleFormatLabel(
+                mimeType = MimeTypes.APPLICATION_MEDIA3_CUES,
+                fileName = "Dialogue",
+                codecs = MimeTypes.TEXT_SSA,
+            ),
+        )
+        assertEquals(
+            "SRT",
+            SubtitleSupport.formatSubtitleFormatLabel(
+                mimeType = MimeTypes.APPLICATION_MEDIA3_CUES,
+                fileName = "Sub",
+                codecs = MimeTypes.APPLICATION_SUBRIP,
+            ),
+        )
+        assertNull(
+            SubtitleSupport.formatSubtitleFormatLabel(
+                mimeType = MimeTypes.APPLICATION_MEDIA3_CUES,
+                fileName = "Unknown",
+                codecs = null,
+            ),
+        )
     }
 
     @Test

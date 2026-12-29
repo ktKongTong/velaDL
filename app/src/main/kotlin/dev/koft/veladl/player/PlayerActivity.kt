@@ -73,6 +73,7 @@ class PlayerActivity : ComponentActivity() {
     private var request: PlayerRequest? = null
     private var uiState by mutableStateOf(PlayerUiState())
     private var externalSubtitles: MutableList<PlayerSubtitleItem> = mutableListOf()
+    private var lastSelectedSubtitleId: String? = null
 
     private var progressJob: Job? = null
     private var telemetryJob: Job? = null
@@ -281,6 +282,7 @@ class PlayerActivity : ComponentActivity() {
         releaseStreamingSessionIfNeeded(previousReq, nextReq)
         request = nextReq
         externalSubtitles = nextReq.subtitles.toMutableList()
+        lastSelectedSubtitleId = null
         hasAppliedResumePosition = false
         isOrientationInitialized = false
         uiState = uiState.copy(
@@ -685,12 +687,15 @@ class PlayerActivity : ComponentActivity() {
                     val formatLabel = SubtitleSupport.formatSubtitleFormatLabel(
                         mimeType = extMatch?.mimeType ?: format.sampleMimeType,
                         fileName = extMatch?.label ?: format.label,
+                        codecs = if (extMatch == null) format.codecs else null,
                     )
                     val detailParts = buildList {
                         if (!langDisplay.isNullOrBlank()) add(langDisplay)
                         if (!formatLabel.isNullOrBlank()) add(formatLabel)
                     }
-                    val trackId = extMatch?.id ?: format.id ?: "text:$groupIdx:$trackIdx"
+                    val trackId = extMatch?.id
+                        ?: format.id?.takeIf { it.isNotBlank() }
+                        ?: "text:$groupIdx:$trackIdx"
                     subtitleOptions += PlayerTrackOption(
                         id = trackId,
                         label = extMatch?.label ?: label,
@@ -745,10 +750,16 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setSubtitlesEnabled(enabled: Boolean) {
         if (!enabled) {
+            lastSelectedSubtitleId = uiState.subtitleTracks.firstOrNull { it.selected }?.id
+                ?: uiState.selectedExternalSubtitleId
+                ?: lastSelectedSubtitleId
             selectSubtitleTrack(null)
             return
         }
-        val preferred = uiState.subtitleTracks.firstOrNull { it.selected }
+        val preferred = lastSelectedSubtitleId?.let { targetId ->
+            uiState.subtitleTracks.firstOrNull { it.id == targetId }
+        }
+            ?: uiState.subtitleTracks.firstOrNull { it.selected }
             ?: uiState.subtitleTracks.firstOrNull { it.id == uiState.selectedExternalSubtitleId }
             ?: uiState.subtitleTracks.firstOrNull()
         if (preferred != null) {
@@ -774,6 +785,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
+        lastSelectedSubtitleId = option.id
         builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         val group = if (option.groupIndex >= 0) {
             player.currentTracks.groups.getOrNull(option.groupIndex)
@@ -815,6 +827,7 @@ class PlayerActivity : ComponentActivity() {
             result.onSuccess { item ->
                 externalSubtitles.removeAll { it.id == item.id }
                 externalSubtitles.add(0, item)
+                lastSelectedSubtitleId = item.id
                 uiState = uiState.copy(
                     subtitlesDisabled = false,
                     selectedExternalSubtitleId = item.id,
@@ -915,6 +928,7 @@ class PlayerActivity : ComponentActivity() {
             releaseStreamingSessionIfNeeded(currentReq, nextReq)
             request = nextReq
             externalSubtitles = companionSubs.toMutableList()
+            lastSelectedSubtitleId = null
             hasAppliedResumePosition = false
             uiState = uiState.copy(
                 title = nextReq.title,

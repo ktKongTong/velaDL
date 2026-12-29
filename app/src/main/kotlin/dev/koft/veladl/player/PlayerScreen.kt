@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.view.LayoutInflater
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -128,10 +131,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -225,11 +230,19 @@ fun PlayerScreen(
     val latestOnSetTempSpeed by rememberUpdatedState(onSetTemporarySpeed)
     val latestOnSetAspect by rememberUpdatedState(onSetAspectMode)
 
-    // Hide controls when entering PiP.
+    // Hide controls and reset active scrubbing when entering PiP.
     LaunchedEffect(state.isInPipMode) {
         if (state.isInPipMode) {
             controlsVisible = false
             activeSheet = null
+            isScrubbingBar = false
+        }
+    }
+
+    // Cancel any in-progress bar scrub when locking the screen.
+    LaunchedEffect(state.isLocked) {
+        if (state.isLocked) {
+            isScrubbingBar = false
         }
     }
 
@@ -280,10 +293,17 @@ fun PlayerScreen(
             .background(Color.Black),
     ) {
         val isLandscape = maxWidth > maxHeight
+        val drawerWidth = (maxWidth * 0.39f).coerceIn(300.dp, 380.dp)
+
+        // Intercept system back button/gesture while the landscape side drawer is open.
+        BackHandler(enabled = isLandscape && activeSheet != null) {
+            activeSheet = null
+        }
+
         val targetSubtitlePaddingFraction = when {
             state.isInPipMode -> 0.06f
-            controlsVisible && !state.isLocked && isLandscape -> 0.24f
-            controlsVisible && !state.isLocked && !isLandscape -> 0.18f
+            controlsVisible && !state.isLocked && activeSheet == null && isLandscape -> 0.24f
+            controlsVisible && !state.isLocked && activeSheet == null && !isLandscape -> 0.18f
             else -> 0.08f
         }
         val subtitleBottomPaddingFraction by animateFloatAsState(
@@ -660,6 +680,9 @@ fun PlayerScreen(
                         isScrubbingBar = false
                         onSeekTo(target)
                     },
+                    onScrubCancel = {
+                        isScrubbingBar = false
+                    },
                     onTogglePlayPause = onTogglePlayPause,
                     onPreviousEpisode = onPreviousEpisode,
                     onNextEpisode = onNextEpisode,
@@ -873,6 +896,7 @@ fun PlayerScreen(
                 exit = fadeOut(tween(180)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                     .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
             ) {
                 state.noticeMessage?.let { msg ->
@@ -946,6 +970,7 @@ fun PlayerScreen(
             if (isLandscape) {
                 PlayerSideDrawerHost(
                     activeSheet = activeSheet,
+                    drawerWidth = drawerWidth,
                     onDismiss = { activeSheet = null },
                 ) { sheet ->
                     PlayerOverlayPanelContent(
@@ -1006,6 +1031,7 @@ fun PlayerScreen(
 @Composable
 private fun PlayerSideDrawerHost(
     activeSheet: PlayerOverlaySheet?,
+    drawerWidth: Dp,
     onDismiss: () -> Unit,
     content: @Composable (PlayerOverlaySheet) -> Unit,
 ) {
@@ -1045,8 +1071,7 @@ private fun PlayerSideDrawerHost(
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.39f)
-                    .widthIn(min = 300.dp, max = 380.dp)
+                    .width(drawerWidth)
                     .background(Color(0xDC0E1014))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1065,7 +1090,7 @@ private fun PlayerSideDrawerHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
                         .navigationBarsPadding(),
                 ) {
                     content(shownSheet)
@@ -1378,7 +1403,12 @@ private fun rememberSystemStatus(): SystemStatus {
             }
         }
         runCatching {
-            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
         }
         onDispose {
             runCatching { context.unregisterReceiver(receiver) }
@@ -1406,6 +1436,7 @@ private fun PlayerBottomBar(
     onScrubStart: (Float) -> Unit,
     onScrubChange: (Float) -> Unit,
     onScrubFinish: () -> Unit,
+    onScrubCancel: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
@@ -1473,6 +1504,7 @@ private fun PlayerBottomBar(
                 onScrubStart = onScrubStart,
                 onScrubChange = onScrubChange,
                 onScrubFinish = onScrubFinish,
+                onScrubCancel = onScrubCancel,
                 modifier = Modifier.weight(1f),
             )
 
@@ -1495,7 +1527,7 @@ private fun PlayerBottomBar(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1564,38 +1596,41 @@ private fun PlayerBottomBar(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp),
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    BottomTextAction(
-                        label = speedLabel,
-                        active = speedModified,
-                        onClick = onOpenSpeed,
-                    )
-                    if (state.episodes.size > 1) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp),
+                    ) {
                         BottomTextAction(
-                            label = "选集",
-                            active = false,
-                            onClick = onOpenEpisodes,
+                            label = speedLabel,
+                            active = speedModified,
+                            onClick = onOpenSpeed,
                         )
-                    }
-                    if (state.audioTracks.size > 1) {
-                        BottomTextAction(
-                            label = "音轨",
-                            active = false,
-                            onClick = onOpenMore,
-                        )
-                    }
-                    if (!isCompact) {
-                        BottomTextAction(
-                            label = state.aspectMode.label,
-                            active = state.aspectMode != PlayerAspectMode.FIT,
-                            onClick = onOpenMore,
-                        )
+                        if (state.episodes.size > 1) {
+                            BottomTextAction(
+                                label = "选集",
+                                active = false,
+                                onClick = onOpenEpisodes,
+                            )
+                        }
+                        if (state.audioTracks.size > 1) {
+                            BottomTextAction(
+                                label = "音轨",
+                                active = false,
+                                onClick = onOpenMore,
+                            )
+                        }
+                        if (!isCompact) {
+                            BottomTextAction(
+                                label = state.aspectMode.label,
+                                active = state.aspectMode != PlayerAspectMode.FIT,
+                                onClick = onOpenMore,
+                            )
+                        }
                     }
                 }
 
@@ -1626,6 +1661,7 @@ private fun PlayerProgressBar(
     onScrubStart: (Float) -> Unit,
     onScrubChange: (Float) -> Unit,
     onScrubFinish: () -> Unit,
+    onScrubCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
@@ -1639,6 +1675,7 @@ private fun PlayerProgressBar(
     val latestOnStart by rememberUpdatedState(onScrubStart)
     val latestOnChange by rememberUpdatedState(onScrubChange)
     val latestOnFinish by rememberUpdatedState(onScrubFinish)
+    val latestOnCancel by rememberUpdatedState(onScrubCancel)
 
     Box(
         modifier = modifier
@@ -1648,18 +1685,32 @@ private fun PlayerProgressBar(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!latestEnabled || barWidthPx <= 0f) return@awaitEachGesture
-                    down.consume()
-                    var currentRatio = (down.position.x / barWidthPx).coerceIn(0f, 1f)
-                    latestOnStart(currentRatio)
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        currentRatio = (change.position.x / barWidthPx).coerceIn(0f, 1f)
-                        latestOnChange(currentRatio)
-                        if (!change.pressed) break
+                    var completed = false
+                    var released = false
+                    try {
+                        down.consume()
+                        var currentRatio = (down.position.x / barWidthPx).coerceIn(0f, 1f)
+                        latestOnStart(currentRatio)
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            currentRatio = (change.position.x / barWidthPx).coerceIn(0f, 1f)
+                            latestOnChange(currentRatio)
+                            if (!change.pressed) {
+                                released = true
+                                break
+                            }
+                        }
+                        if (released) {
+                            completed = true
+                            latestOnFinish()
+                        }
+                    } finally {
+                        if (!completed) {
+                            latestOnCancel()
+                        }
                     }
-                    latestOnFinish()
                 }
             },
         contentAlignment = Alignment.Center,
@@ -1983,7 +2034,10 @@ private fun SubtitlesPanelContent(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(subtitleTracks, key = { it.id }) { track ->
+                items(
+                    items = subtitleTracks,
+                    key = { "${it.id}:${it.groupIndex}:${it.trackIndex}" },
+                ) { track ->
                     val selected = enabled && track.selected
                     Row(
                         modifier = Modifier
