@@ -25,6 +25,10 @@
   <a href="https://github.com/ktkongtong/velaDL/releases">下载 APK</a>
 </p>
 
+<p align="center">
+  <img src="assets/screenshots.jpg" width="820" alt="velaDL 界面预览" />
+</p>
+
 ## 核心特性
 
 - **多源插件化搜索**：内置搜索源管理，仓库维护了 ACG.RIP、Anime Garden、Bitsearch、EZTV、JavBus API、Knaben、蜜柑计划、Nyaa、Sukebei、The RarBg、Tokyo Toshokan、TorrentsCSV、Torznab、YTS 共 14 个搜索源插件。
