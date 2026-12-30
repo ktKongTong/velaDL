@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,14 +60,22 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
 import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.R
 import dev.koft.veladl.data.update.AppReleaseInfo
@@ -672,11 +681,65 @@ internal fun AppUpdateSheet(
                         color = onSurface,
                     )
                 }
-                Text(
-                    text = release.releaseNotes.ifBlank { "前往 GitHub Release 查看本次更新详情。" },
-                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                    color = onSurfaceVariant,
-                )
+                if (release.releaseNotes.isNotBlank()) {
+                    val safeUriHandler = remember(uriHandler, toast) {
+                        object : UriHandler {
+                            override fun openUri(uri: String) {
+                                openUrl(uri)
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
+                        Markdown(
+                            content = release.releaseNotes,
+                            colors = markdownColor(
+                                text = onSurfaceVariant,
+                                codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                dividerColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            typography = markdownTypography(
+                                h1 = MaterialTheme.typography.titleMedium.copy(
+                                    color = onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                h2 = MaterialTheme.typography.titleSmall.copy(
+                                    color = onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                h3 = MaterialTheme.typography.bodyLarge.copy(
+                                    color = onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                h4 = MaterialTheme.typography.bodyMedium.copy(
+                                    color = onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                paragraph = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                ordered = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                bullet = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                list = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                inlineCode = MaterialTheme.typography.bodySmall.copy(
+                                    color = onSurface,
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                textLink = TextLinkStyles(
+                                    style = SpanStyle(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textDecoration = TextDecoration.Underline,
+                                    ),
+                                ),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "前往 GitHub Release 查看本次更新详情。",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = onSurfaceVariant,
+                    )
+                }
             }
 
             when (installState) {

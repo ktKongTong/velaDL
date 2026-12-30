@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve version from tag
         id: version
@@ -171,6 +173,18 @@ jobs:
           (cd release-assets && sha256sum "$APK_NAME" > sha256sums.txt)
           cat release-assets/sha256sums.txt
 
+      - name: Generate release notes
+        if: inputs.sync_r2_only != true
+        env:
+          CHANGELOG_LLM_API_KEY: ${{ secrets.CHANGELOG_LLM_API_KEY }}
+          CHANGELOG_LLM_BASE_URL: ${{ vars.CHANGELOG_LLM_BASE_URL }}
+          CHANGELOG_LLM_MODEL: ${{ vars.CHANGELOG_LLM_MODEL }}
+        run: |
+          node scripts/generate-release-notes.mjs \
+            --tag "${{ steps.version.outputs.tag }}" \
+            --to HEAD \
+            --out release-assets/release-notes.md
+
       - name: Create GitHub Release
         if: inputs.sync_r2_only != true
         uses: softprops/action-gh-release@v2
@@ -179,7 +193,7 @@ jobs:
           name: velaDL ${{ steps.version.outputs.tag }}
           prerelease: ${{ steps.version.outputs.prerelease }}
           make_latest: ${{ steps.version.outputs.make_latest }}
-          generate_release_notes: true
+          body_path: release-assets/release-notes.md
           files: |
             release-assets/*.apk
             release-assets/sha256sums.txt
