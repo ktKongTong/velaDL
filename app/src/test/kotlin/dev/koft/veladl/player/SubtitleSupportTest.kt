@@ -386,4 +386,30 @@ class SubtitleSupportTest {
         assertEquals(exactEn, SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(exactEn, nonExactZh)))
         assertEquals(exactZh, SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(exactEn, exactZh)))
     }
+
+    @Test
+    fun `findMatchingTaskCompanionEntries includes incomplete same-folder subtitles and excludes other dirs`() {
+        val video1 = TorrentFileEntry(index = 0, path = "Show/Ep01.mkv", sizeBytes = 500_000_000L, downloadedBytes = 10_000_000L, selected = true, isVideo = true)
+        val video2 = TorrentFileEntry(index = 1, path = "Show/Ep02.mkv", sizeBytes = 500_000_000L, downloadedBytes = 0L, selected = true, isVideo = true)
+        val matchIncomplete = TorrentFileEntry(index = 2, path = "Show/Ep01.chs.ass", sizeBytes = 50_000L, downloadedBytes = 10_000L, selected = true, isVideo = false)
+        val otherEp = TorrentFileEntry(index = 3, path = "Show/Ep02.chs.ass", sizeBytes = 50_000L, downloadedBytes = 50_000L, selected = true, isVideo = false)
+        val otherDir = TorrentFileEntry(index = 4, path = "Other/Ep01.eng.srt", sizeBytes = 50_000L, downloadedBytes = 50_000L, selected = true, isVideo = false)
+        val oversized = TorrentFileEntry(index = 5, path = "Show/Ep01.huge.srt", sizeBytes = MAX_AUTO_SUBTITLE_BYTES + 1L, downloadedBytes = 0L, selected = true, isVideo = false)
+        val task = DownloadTask(
+            infoHash = "abcdef",
+            title = "Show",
+            magnetUri = "magnet:?xt=urn:btih:abcdef",
+            savePath = "/tmp",
+            totalBytes = 1_000_000_000L,
+            downloadedBytes = 10_010_000L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 1,
+            status = TaskStatus.PLAYABLE,
+            files = listOf(video1, video2, matchIncomplete, otherEp, otherDir, oversized),
+        )
+
+        val matched = SubtitleSupport.findMatchingTaskCompanionEntries(task, video1)
+        assertEquals(listOf(matchIncomplete), matched)
+    }
 }

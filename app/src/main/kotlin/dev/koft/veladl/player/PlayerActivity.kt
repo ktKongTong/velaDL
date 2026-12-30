@@ -91,6 +91,9 @@ class PlayerActivity : ComponentActivity() {
     private var pendingEmbeddedSubtitleId: String? = null
     private var hasEvaluatedAutoSubtitle = false
     private var userChangedSubtitleThisItem = false
+    private var hasAutoMountedOnlineFallback = false
+    private var boostedCompanionSourceKey: String? = null
+    private var pendingCompanionSubtitleIndices: Set<Int> = emptySet()
     private var onlineSubtitleMetaById: MutableMap<String, OnlineSubtitleCandidate> = mutableMapOf()
     private var heatmapJob: Job? = null
     private var activeHeatmapSourceKey: String? = null
@@ -628,10 +631,107 @@ class PlayerActivity : ComponentActivity() {
                                 isCompleted = completed,
                             ),
                         )
+                        if (fileEntry != null) {
+                            checkAndMountReadyCompanionSubtitles(req, task, fileEntry)
+                        }
                     }
                 }
                 delay(750L)
             }
+        }
+    }
+
+    private suspend fun checkAndMountReadyCompanionSubtitles(
+        req: PlayerRequest,
+        task: dev.koft.veladl.domain.model.DownloadTask,
+        videoEntry: dev.koft.veladl.domain.model.TorrentFileEntry,
+    ) {
+        val sourceKey = "${req.positionKey}|${req.sourceUri}"
+        val matchedEntries = SubtitleSupport.findMatchingTaskCompanionEntries(task, videoEntry)
+        if (matchedEntries.isEmpty()) {
+            pendingCompanionSubtitleIndices = emptySet()
+            return
+        }
+
+        val existingIds = externalSubtitles.mapTo(HashSet()) { it.id }
+        val allowStreamFallback = !XunleiHeatmapClient.isRemoteHttpUrl(req.sourceUri)
+
+        // Boost missing pieces for companion subtitles once per streaming item so they finish quickly.
+        if (boostedCompanionSourceKey != sourceKey) {
+            boostedCompanionSourceKey = sourceKey
+            val incompleteIndices = matchedEntries.asSequence()
+                .filter { sub ->
+                    val subId = "task_sub:${task.infoHash}:${sub.index}"
+                    subId !in existingIds &&
+                        (sub.sizeBytes <= 0L || sub.downloadedBytes < sub.sizeBytes)
+                }
+                .map { it.index }
+                .toList()
+            pendingCompanionSubtitleIndices = incompleteIndices.toSet()
+            if (incompleteIndices.isNotEmpty()) {
+                downloadTaskManager.boostCompanionSubtitles(task.infoHash, incompleteIndices)
+            }
+        }
+
+        // Fast-exit when all matching companion subtitles are already mounted.
+        val unmounted = matchedEntries.filter { "task_sub:${task.infoHash}:${it.index}" !in existingIds }
+        if (unmounted.isEmpty()) {
+            pendingCompanionSubtitleIndices = emptySet()
+            return
+        }
+
+        val newlyReady = withContext(Dispatchers.IO) {
+            SubtitleSupport.discoverTaskCompanionSubtitles(
+                task = task,
+                targetVideo = videoEntry,
+                allowStreamFallback = allowStreamFallback,
+                resolveLocalFile = { subEntry ->
+                    downloadTaskManager.resolveCompletedLocalFile(task, subEntry)
+                },
+                buildStreamUrl = { subEntry ->
+                    localStreamServer.buildStreamUrl(
+                        infoHash = task.infoHash,
+                        fileIndex = subEntry.index,
+                        fileName = subEntry.name,
+                    )
+                },
+            ).filter { it.id !in existingIds }
+        }
+        if (isDestroyed || request?.positionKey != req.positionKey) return
+
+        // Update remaining pending indices after checking completion.
+        val readyIds = newlyReady.mapTo(HashSet()) { it.id }
+        pendingCompanionSubtitleIndices = unmounted.asSequence()
+            .filter { "task_sub:${task.infoHash}:${it.index}" !in readyIds }
+            .map { it.index }
+            .toSet()
+
+        if (newlyReady.isEmpty()) return
+
+        val shouldAutoSwitch = !userChangedSubtitleThisItem &&
+            (savedSubtitleSelection == null || hasAutoMountedOnlineFallback)
+        if (shouldAutoSwitch) {
+            val preferred = SubtitleAutoSelectPolicy.pickPreferredLocalCompanion(newlyReady)!!
+            newlyReady.filter { it.id != preferred.id }.forEach { extra ->
+                externalSubtitles.removeAll { it.id == extra.id }
+                externalSubtitles.add(extra)
+            }
+            hasAutoMountedOnlineFallback = false
+            autoSubtitleJob?.cancel()
+            mountExternalSubtitle(
+                req = req,
+                item = preferred,
+                onlineCandidate = null,
+                showNotice = "已加载同目录字幕：${preferred.label}",
+                persist = true,
+            )
+        } else {
+            // Surface newly finished companion subtitles in the track list without hijacking user choice.
+            newlyReady.forEach { extra ->
+                externalSubtitles.removeAll { it.id == extra.id }
+                externalSubtitles.add(extra)
+            }
+            refreshTracks()
         }
     }
 
@@ -934,6 +1034,9 @@ class PlayerActivity : ComponentActivity() {
         pendingEmbeddedSubtitleId = null
         hasEvaluatedAutoSubtitle = false
         userChangedSubtitleThisItem = false
+        hasAutoMountedOnlineFallback = false
+        boostedCompanionSourceKey = null
+        pendingCompanionSubtitleIndices = emptySet()
 
         val saved = positionStore.loadSubtitleSelection(req.positionKey)
         savedSubtitleSelection = saved
@@ -1092,11 +1195,16 @@ class PlayerActivity : ComponentActivity() {
 
             downloadResult.onSuccess { item ->
                 onlineSubtitleMetaById[item.id] = best
+                hasAutoMountedOnlineFallback = true
+                // Skip persisting the auto-matched online subtitle while a same-folder companion
+                // subtitle is still downloading so the companion takes over once complete.
+                val shouldPersist = pendingCompanionSubtitleIndices.isEmpty()
                 mountExternalSubtitle(
                     req = req,
                     item = item,
                     onlineCandidate = best,
                     showNotice = "已自动匹配字幕：${item.label}",
+                    persist = shouldPersist,
                 )
             }
         }
@@ -1107,11 +1215,14 @@ class PlayerActivity : ComponentActivity() {
         item: PlayerSubtitleItem,
         onlineCandidate: OnlineSubtitleCandidate?,
         showNotice: String?,
+        persist: Boolean = true,
     ) {
         externalSubtitles.removeAll { it.id == item.id }
         externalSubtitles.add(0, item)
         lastSelectedSubtitleId = item.id
-        saveExternalSubtitleItem(req.positionKey, item, onlineCandidate)
+        if (persist) {
+            saveExternalSubtitleItem(req.positionKey, item, onlineCandidate)
+        }
         uiState = uiState.copy(
             subtitlesDisabled = false,
             selectedExternalSubtitleId = item.id,

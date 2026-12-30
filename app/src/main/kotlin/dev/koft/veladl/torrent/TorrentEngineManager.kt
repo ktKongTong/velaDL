@@ -2206,6 +2206,36 @@ class TorrentEngineManager(
         }
     }
 
+    /**
+     * Boosts missing pieces for small companion files (such as same-folder subtitles) without
+     * altering the active video's sequential range or range coordinator state.
+     */
+    fun boostCompanionFiles(infoHash: String, fileIndices: List<Int>) {
+        if (fileIndices.isEmpty()) return
+        val handle = findHandle(infoHash.lowercase()) ?: return
+        val ti = handle.torrentFile() ?: return
+        val numFiles = ti.numFiles()
+        var boostedPieces = 0
+        for (fileIndex in fileIndices.distinct()) {
+            if (fileIndex !in 0 until numFiles) continue
+            val size = ti.files().fileSize(fileIndex)
+            if (size <= 0L) continue
+            if (handle.filePriority(fileIndex) == Priority.IGNORE) {
+                handle.filePriority(fileIndex, Priority.DEFAULT)
+            }
+            val startPiece = ti.mapFile(fileIndex, 0L, 1).piece()
+            val endPiece = ti.mapFile(fileIndex, (size - 1L).coerceAtLeast(0L), 1).piece()
+            for (p in startPiece..endPiece) {
+                if (boostedPieces >= MAX_COMPANION_BOOST_PIECES) return
+                if (!handle.havePiece(p)) {
+                    handle.piecePriority(p, Priority.TOP_PRIORITY)
+                    handle.setPieceDeadline(p, 0)
+                    boostedPieces++
+                }
+            }
+        }
+    }
+
     private fun computePrefetchPieceCount(ti: TorrentInfo): Int {
         val pieceLen = ti.pieceLength().coerceAtLeast(64 * 1024)
         return (PREFETCH_TARGET_BYTES / pieceLen).toInt().coerceIn(3, 24)
@@ -2361,6 +2391,7 @@ class TorrentEngineManager(
         private const val HEAD_PLAYABLE_BYTES = 8L * 1024L * 1024L
         private const val TAIL_PLAYABLE_BYTES = 2L * 1024L * 1024L
         private const val PREFETCH_TARGET_BYTES = 16L * 1024L * 1024L
+        private const val MAX_COMPANION_BOOST_PIECES = 64
         private const val MAX_INJECTED_TRACKERS = 48
         private const val LISTEN_PORT_MIN = 20000
         private const val LISTEN_PORT_MAX = 49999

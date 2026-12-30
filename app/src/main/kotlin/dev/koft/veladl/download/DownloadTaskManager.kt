@@ -1335,6 +1335,16 @@ class DownloadTaskManager internal constructor(
         notifyProvidersPlaybackPriority(null, throttleBackground = false)
     }
 
+    suspend fun boostCompanionSubtitles(taskId: String, fileIndices: List<Int>) = withContext(Dispatchers.IO) {
+        if (fileIndices.isEmpty()) return@withContext
+        val task = getTaskFast(taskId) ?: return@withContext
+        if (task.status == TaskStatus.COMPLETED || task.status == TaskStatus.PAUSED || task.status == TaskStatus.ERROR) {
+            return@withContext
+        }
+        (engineFor(task) as? dev.koft.veladl.torrent.TorrentEngineManager)
+            ?.boostCompanionFiles(task.infoHash, fileIndices)
+    }
+
     companion object {
         const val DEFAULT_MAX_CONCURRENT = 5
         private const val PLAYBACK_BURST_GRACE_MS = 3_000L

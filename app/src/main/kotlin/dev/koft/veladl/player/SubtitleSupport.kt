@@ -116,13 +116,10 @@ object SubtitleSupport {
             .toList()
     }
 
-    suspend fun discoverTaskCompanionSubtitles(
+    fun findMatchingTaskCompanionEntries(
         task: DownloadTask,
         targetVideo: TorrentFileEntry,
-        allowStreamFallback: Boolean,
-        resolveLocalFile: suspend (TorrentFileEntry) -> File?,
-        buildStreamUrl: (TorrentFileEntry) -> String?,
-    ): List<PlayerSubtitleItem> {
+    ): List<TorrentFileEntry> {
         val videoStem = targetVideo.name.substringBeforeLast('.').lowercase()
         val videoParent = targetVideo.path.replace('\\', '/').substringBeforeLast('/', "")
         val sameDirVideos = task.files.count {
@@ -130,7 +127,7 @@ object SubtitleSupport {
         }
         val singleVideoDir = sameDirVideos <= 1
 
-        val candidates = task.files.asSequence()
+        return task.files.asSequence()
             .filter { entry ->
                 isTextSubtitleFileName(entry.path) &&
                     entry.sizeBytes in 1L..MAX_AUTO_SUBTITLE_BYTES &&
@@ -142,6 +139,16 @@ object SubtitleSupport {
             }
             .sortedBy { it.name.lowercase() }
             .toList()
+    }
+
+    suspend fun discoverTaskCompanionSubtitles(
+        task: DownloadTask,
+        targetVideo: TorrentFileEntry,
+        allowStreamFallback: Boolean,
+        resolveLocalFile: suspend (TorrentFileEntry) -> File?,
+        buildStreamUrl: (TorrentFileEntry) -> String?,
+    ): List<PlayerSubtitleItem> {
+        val candidates = findMatchingTaskCompanionEntries(task, targetVideo)
 
         val result = ArrayList<PlayerSubtitleItem>(candidates.size)
         for (entry in candidates) {
