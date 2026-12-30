@@ -66,6 +66,8 @@
 -keep interface kotlinx.coroutines.flow.MutableStateFlow { *; }
 -keep interface kotlinx.coroutines.flow.StateFlow { *; }
 -keep class kotlinx.coroutines.flow.StateFlowKt { *; }
+-keep class kotlinx.coroutines.sync.** { *; }
+-keep interface kotlinx.coroutines.sync.** { *; }
 
 -keep class kotlinx.serialization.json.Json { *; }
 -keep class kotlinx.serialization.json.Json$Default { *; }
