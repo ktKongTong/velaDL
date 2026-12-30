@@ -96,4 +96,20 @@ class PlayerGesturesTest {
         assertEquals("1.5x", PlayerGestures.formatSpeedLabel(1.5f))
         assertEquals("1.25x", PlayerGestures.formatSpeedLabel(1.25f))
     }
+
+    @Test
+    fun `computeBufferingPercent tracks ahead buffer monotonically and caps at 99`() {
+        val seekTarget = PlayerGestures.BUFFER_TARGET_INITIAL_OR_SEEK_MS
+        assertEquals(0, PlayerGestures.computeBufferingPercent(10_000L, 10_000L, seekTarget, 0))
+        assertEquals(0, PlayerGestures.computeBufferingPercent(9_000L, 10_000L, seekTarget, 0))
+        assertEquals(40, PlayerGestures.computeBufferingPercent(11_000L, 10_000L, seekTarget, 0))
+        // Monotonic: never drops back during the same buffering session.
+        assertEquals(40, PlayerGestures.computeBufferingPercent(10_500L, 10_000L, seekTarget, 40))
+        // Caps at 99% until ExoPlayer exits STATE_BUFFERING.
+        assertEquals(99, PlayerGestures.computeBufferingPercent(20_000L, 10_000L, seekTarget, 40))
+
+        // Mid-playback rebuffer uses longer 5s target.
+        val rebufferTarget = PlayerGestures.BUFFER_TARGET_REBUFFER_MS
+        assertEquals(50, PlayerGestures.computeBufferingPercent(12_500L, 10_000L, rebufferTarget, 0))
+    }
 }

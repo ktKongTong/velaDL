@@ -108,6 +108,10 @@ class PlayerActivity : ComponentActivity() {
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
     private var pipReceiverRegistered = false
+    private var isBufferingSessionActive = false
+    private var hasEverReachedReady = false
+    private var lastSeekInitiatedAtMs = 0L
+    private var currentBufferTargetMs = PlayerGestures.BUFFER_TARGET_INITIAL_OR_SEEK_MS
     private var lastPersistedSubtitleStyle: SubtitleStyleConfig? = null
 
     private val openSubtitleLauncher = registerForActivityResult(
@@ -138,6 +142,44 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val isBuffering = playbackState == Player.STATE_BUFFERING
             val isEnded = playbackState == Player.STATE_ENDED
+            val posMs = player.currentPosition.coerceAtLeast(0L)
+            val bufMs = player.bufferedPosition.coerceAtLeast(0L)
+            val nextBufferingPercent = when {
+                playbackState == Player.STATE_READY -> {
+                    hasEverReachedReady = true
+                    isBufferingSessionActive = false
+                    0
+                }
+                isBuffering -> {
+                    if (!isBufferingSessionActive) {
+                        isBufferingSessionActive = true
+                        val isInitialOrSeek = !hasEverReachedReady ||
+                            (System.currentTimeMillis() - lastSeekInitiatedAtMs) <= 2_000L
+                        currentBufferTargetMs = if (isInitialOrSeek) {
+                            PlayerGestures.BUFFER_TARGET_INITIAL_OR_SEEK_MS
+                        } else {
+                            PlayerGestures.BUFFER_TARGET_REBUFFER_MS
+                        }
+                        PlayerGestures.computeBufferingPercent(
+                            bufferedPositionMs = bufMs,
+                            positionMs = posMs,
+                            targetBufferMs = currentBufferTargetMs,
+                            previousPercent = 0,
+                        )
+                    } else {
+                        PlayerGestures.computeBufferingPercent(
+                            bufferedPositionMs = bufMs,
+                            positionMs = posMs,
+                            targetBufferMs = currentBufferTargetMs,
+                            previousPercent = uiState.bufferingPercent,
+                        )
+                    }
+                }
+                else -> {
+                    isBufferingSessionActive = false
+                    0
+                }
+            }
             if (playbackState == Player.STATE_READY) {
                 applyResumePositionIfNeeded()
                 refreshTracks()
@@ -145,10 +187,11 @@ class PlayerActivity : ComponentActivity() {
             }
             uiState = uiState.copy(
                 isBuffering = isBuffering,
+                bufferingPercent = nextBufferingPercent,
                 isEnded = isEnded,
                 durationMs = player.duration.coerceAtLeast(0L),
-                positionMs = player.currentPosition.coerceAtLeast(0L),
-                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+                positionMs = posMs,
+                bufferedPositionMs = bufMs,
                 errorMessage = if (playbackState == Player.STATE_READY) null else uiState.errorMessage,
             )
             updatePipParams()
@@ -340,6 +383,8 @@ class PlayerActivity : ComponentActivity() {
         externalSubtitles = nextReq.subtitles.toMutableList()
         lastSelectedSubtitleId = null
         hasAppliedResumePosition = false
+        hasEverReachedReady = false
+        isBufferingSessionActive = false
         isOrientationInitialized = false
         loadedHistoryRecord = null
         uiState = uiState.copy(
@@ -635,13 +680,27 @@ class PlayerActivity : ComponentActivity() {
         progressJob = lifecycleScope.launch {
             while (isActive) {
                 if (::player.isInitialized && !isInPictureInPictureMode) {
+                    val posMs = player.currentPosition.coerceAtLeast(0L)
+                    val bufMs = player.bufferedPosition.coerceAtLeast(0L)
+                    val durMs = player.duration.coerceAtLeast(0L)
+                    val nextBufPercent = if (uiState.isBuffering) {
+                        PlayerGestures.computeBufferingPercent(
+                            bufferedPositionMs = bufMs,
+                            positionMs = posMs,
+                            targetBufferMs = currentBufferTargetMs,
+                            previousPercent = uiState.bufferingPercent,
+                        )
+                    } else {
+                        uiState.bufferingPercent
+                    }
                     uiState = uiState.copy(
-                        positionMs = player.currentPosition.coerceAtLeast(0L),
-                        bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
-                        durationMs = player.duration.coerceAtLeast(0L),
+                        positionMs = posMs,
+                        bufferedPositionMs = bufMs,
+                        durationMs = durMs,
+                        bufferingPercent = nextBufPercent,
                     )
                 }
-                delay(400L)
+                delay(if (uiState.isBuffering) 200L else 400L)
             }
         }
     }
@@ -836,6 +895,7 @@ class PlayerActivity : ComponentActivity() {
     private fun seekTo(positionMs: Long) {
         val duration = player.duration.coerceAtLeast(0L)
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        lastSeekInitiatedAtMs = System.currentTimeMillis()
         player.seekTo(clamped)
         uiState = uiState.copy(positionMs = clamped)
     }
@@ -1818,6 +1878,8 @@ class PlayerActivity : ComponentActivity() {
             externalSubtitles = companionSubs.toMutableList()
             lastSelectedSubtitleId = null
             hasAppliedResumePosition = false
+            hasEverReachedReady = false
+            isBufferingSessionActive = false
             loadedHistoryRecord = null
             uiState = uiState.copy(
                 title = nextReq.title,

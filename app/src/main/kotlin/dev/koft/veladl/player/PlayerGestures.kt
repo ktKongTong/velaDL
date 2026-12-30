@@ -150,4 +150,23 @@ object PlayerGestures {
         val sign = if (deltaMs >= 0L) "+" else "-"
         return "$sign${formatPlayerTime(abs(deltaMs))}"
     }
+
+    const val BUFFER_TARGET_INITIAL_OR_SEEK_MS = 2_500L
+    const val BUFFER_TARGET_REBUFFER_MS = 5_000L
+
+    /**
+     * Computes monotonic buffering percentage from the player's ahead-buffered duration against
+     * ExoPlayer's target playback/rebuffer duration (never file total download progress).
+     */
+    fun computeBufferingPercent(
+        bufferedPositionMs: Long,
+        positionMs: Long,
+        targetBufferMs: Long,
+        previousPercent: Int,
+    ): Int {
+        val queuedMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L)
+        val safeTarget = targetBufferMs.coerceAtLeast(1L)
+        val raw = ((queuedMs * 100L) / safeTarget).toInt().coerceIn(0, 99)
+        return maxOf(previousPercent.coerceIn(0, 99), raw)
+    }
 }
