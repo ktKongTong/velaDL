@@ -122,6 +122,11 @@ data class PlayerTrackOption(
     val groupIndex: Int = -1,
     val trackIndex: Int = -1,
     val subtitleUri: String? = null,
+    val isPendingDownload: Boolean = false,
+    val isFetching: Boolean = false,
+    val taskFileIndex: Int = -1,
+    val downloadProgress: Float = 0f,
+    val canFetchNow: Boolean = false,
 )
 
 @Immutable

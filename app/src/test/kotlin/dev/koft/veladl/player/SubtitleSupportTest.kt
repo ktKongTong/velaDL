@@ -417,5 +417,12 @@ class SubtitleSupportTest {
         val taskWithSubdir = task.copy(files = task.files + subFolderEntry)
         val matchedWithSubdir = SubtitleSupport.findMatchingTaskCompanionEntries(taskWithSubdir, video1)
         assertEquals(listOf(subFolderEntry, matchIncomplete).sortedBy { it.name.lowercase() }, matchedWithSubdir)
+
+        // findAllTaskTextSubtitles puts matching entries first and appends remaining task subtitles.
+        val allSubs = SubtitleSupport.findAllTaskTextSubtitles(taskWithSubdir, video1)
+        assertEquals(
+            listOf(subFolderEntry, matchIncomplete, otherDir, otherEp).map { it.index },
+            allSubs.map { it.index },
+        )
     }
 }

@@ -18,6 +18,7 @@ import dev.koft.veladl.domain.model.isVideoFileName
 import dev.koft.veladl.domain.model.sha256Hex
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
+import dev.koft.veladl.engine.CompanionFileSupport
 import dev.koft.veladl.engine.DownloadEngine
 import dev.koft.veladl.engine.DownloadSpec
 import dev.koft.veladl.engine.EngineCapability
@@ -1341,8 +1342,35 @@ class DownloadTaskManager internal constructor(
         if (task.status == TaskStatus.COMPLETED || task.status == TaskStatus.PAUSED || task.status == TaskStatus.ERROR) {
             return@withContext
         }
-        (engineFor(task) as? dev.koft.veladl.torrent.TorrentEngineManager)
-            ?.boostCompanionFiles(task.infoHash, fileIndices)
+        (engineFor(task) as? CompanionFileSupport)
+            ?.prioritizeCompanionFiles(task, fileIndices)
+    }
+
+    fun supportsCompanionFileFetch(task: DownloadTask): Boolean =
+        engineFor(task) is CompanionFileSupport
+
+    suspend fun fetchCompanionFile(
+        taskId: String,
+        fileIndex: Int,
+        activeVideoFileIndex: Int,
+        destFile: File,
+        maxBytes: Long,
+        allowBriefPause: Boolean,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val task = getTaskFast(taskId)
+            ?: return@withContext Result.failure(IllegalStateException("任务不存在"))
+        val support = engineFor(task) as? CompanionFileSupport
+            ?: return@withContext Result.failure(
+                UnsupportedOperationException("当前下载引擎暂不支持播放时拉取未完成字幕"),
+            )
+        support.fetchCompanionFile(
+            task = task,
+            fileIndex = fileIndex,
+            activeVideoFileIndex = activeVideoFileIndex,
+            destFile = destFile,
+            maxBytes = maxBytes,
+            allowBriefPause = allowBriefPause,
+        )
     }
 
     companion object {

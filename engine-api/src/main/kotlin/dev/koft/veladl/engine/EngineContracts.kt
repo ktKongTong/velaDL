@@ -264,6 +264,36 @@ interface TaskPrioritySchedulable {
 }
 
 /**
+ * Optional capability for engines that can prioritize or fetch small companion files (such as
+ * subtitles inside a multi-file BitTorrent task) while another file is streaming.
+ *
+ * Backward-compatible with `ENGINE_PLUGIN_API_VERSION = 1`: engines that do not implement this
+ * interface are skipped gracefully.
+ */
+interface CompanionFileSupport {
+    /**
+     * Best-effort priority boost for companion [fileIndices] without disrupting the active video.
+     */
+    fun prioritizeCompanionFiles(task: DownloadTask, fileIndices: List<Int>) {}
+
+    /**
+     * Fetches a small companion file (up to [maxBytes]) into [destFile].
+     *
+     * Engines with exclusive per-task playback scheduling (e.g. a single prior subtask) may raise
+     * subtask concurrency or, when [allowBriefPause] is true, briefly switch prior to [fileIndex],
+     * and MUST restore [activeVideoFileIndex]'s scheduling state in a `finally` block.
+     */
+    suspend fun fetchCompanionFile(
+        task: DownloadTask,
+        fileIndex: Int,
+        activeVideoFileIndex: Int,
+        destFile: File,
+        maxBytes: Long,
+        allowBriefPause: Boolean = false,
+    ): Result<File> = Result.failure(UnsupportedOperationException("Not supported"))
+}
+
+/**
  * Capability for BitTorrent / Magnet engines.
  */
 interface TorrentCapability {

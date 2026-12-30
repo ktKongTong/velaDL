@@ -158,6 +158,27 @@ object SubtitleSupport {
             .toList()
     }
 
+    /**
+     * Returns all text subtitles inside [task] up to [MAX_AUTO_SUBTITLE_BYTES], putting entries
+     * matching [targetVideo] (same directory or standard `Subs/` subfolders) first.
+     */
+    fun findAllTaskTextSubtitles(
+        task: DownloadTask,
+        targetVideo: TorrentFileEntry,
+    ): List<TorrentFileEntry> {
+        val preferred = findMatchingTaskCompanionEntries(task, targetVideo)
+        val preferredIds = preferred.mapTo(HashSet()) { it.index }
+        val others = task.files.asSequence()
+            .filter { entry ->
+                entry.index !in preferredIds &&
+                    isTextSubtitleFileName(entry.path) &&
+                    entry.sizeBytes in 1L..MAX_AUTO_SUBTITLE_BYTES
+            }
+            .sortedBy { it.path.lowercase() }
+            .toList()
+        return preferred + others
+    }
+
     suspend fun discoverTaskCompanionSubtitles(
         task: DownloadTask,
         targetVideo: TorrentFileEntry,

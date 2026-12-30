@@ -22,6 +22,7 @@ import dev.koft.veladl.domain.model.isAutoSelectableSubtitle
 import dev.koft.veladl.domain.model.isVideoFileName
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.BuiltinEngineDescriptors
+import dev.koft.veladl.engine.CompanionFileSupport
 import dev.koft.veladl.engine.DownloadEngine
 import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
 import dev.koft.veladl.engine.EngineDescriptor
@@ -467,7 +468,7 @@ internal class SubpieceBlockTracker {
 class TorrentEngineManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository? = null,
-) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, TorrentCapability {
+) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, CompanionFileSupport, TorrentCapability {
 
     override val descriptor: EngineDescriptor = BuiltinEngineDescriptors.libtorrent
 
@@ -2211,6 +2212,35 @@ class TorrentEngineManager(
     }
 
     private val activeCompanionPieces = java.util.concurrent.ConcurrentHashMap<String, Set<Int>>()
+
+    override fun prioritizeCompanionFiles(task: DownloadTask, fileIndices: List<Int>) {
+        boostCompanionFiles(task.infoHash, fileIndices)
+    }
+
+    override suspend fun fetchCompanionFile(
+        task: DownloadTask,
+        fileIndex: Int,
+        activeVideoFileIndex: Int,
+        destFile: File,
+        maxBytes: Long,
+        allowBriefPause: Boolean,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        boostCompanionFiles(task.infoHash, listOf(fileIndex))
+        val entry = task.files.firstOrNull { it.index == fileIndex }
+            ?: return@withContext Result.failure(IllegalArgumentException("未找到字幕文件"))
+        val localFile = resolveMediaFile(task, fileIndex)
+        if (localFile != null && localFile.isFile && entry.sizeBytes > 0L && localFile.length() >= entry.sizeBytes) {
+            if (localFile.length() > maxBytes) {
+                return@withContext Result.failure(IllegalArgumentException("字幕文件过大"))
+            }
+            return@withContext runCatching {
+                destFile.parentFile?.mkdirs()
+                localFile.copyTo(destFile, overwrite = true)
+                destFile
+            }
+        }
+        Result.failure(UnsupportedOperationException("已提升优先级，等待下载完成"))
+    }
 
     /**
      * Boosts missing pieces for small companion files (such as same-folder subtitles) without

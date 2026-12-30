@@ -98,6 +98,9 @@ class PlayerActivity : ComponentActivity() {
     private var lastCompanionBoostAtMs = 0L
     private var boostedCompanionSourceKey: String? = null
     private var pendingCompanionSubtitleIndices: Set<Int> = emptySet()
+    private var pendingTaskSubtitleOptions: List<PlayerTrackOption> = emptyList()
+    private var fetchingCompanionIndices: MutableSet<Int> = mutableSetOf()
+    private var fetchCompanionJob: Job? = null
     private var onlineSubtitleMetaById: MutableMap<String, OnlineSubtitleCandidate> = mutableMapOf()
     private var heatmapJob: Job? = null
     private var activeHeatmapSourceKey: String? = null
@@ -419,6 +422,7 @@ class PlayerActivity : ComponentActivity() {
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
         autoSubtitleJob?.cancel()
+        fetchCompanionJob?.cancel()
         cancelHeatmapLoad(clearUi = false)
         saveCurrentPosition()
         if (isFinishing) {
@@ -682,14 +686,60 @@ class PlayerActivity : ComponentActivity() {
         videoEntry: dev.koft.veladl.domain.model.TorrentFileEntry,
     ) {
         val sourceKey = "${req.positionKey}|${req.sourceUri}"
+        val existingIds = externalSubtitles.mapTo(HashSet()) { it.id }
+        val allowStreamFallback = !XunleiHeatmapClient.isRemoteHttpUrl(req.sourceUri)
+        val supportsFetch = downloadTaskManager.supportsCompanionFileFetch(task)
+
+        // Surface all unmounted text subtitles inside the same torrent/magnet task in the panel
+        // (even while downloading or unselected) so the user can see progress or tap to fetch.
+        val allTaskSubs = SubtitleSupport.findAllTaskTextSubtitles(task, videoEntry)
+        val nextPendingOptions = allTaskSubs.asSequence()
+            .filter { "task_sub:${task.infoHash}:${it.index}" !in existingIds }
+            .map { sub ->
+                val langHint = SubtitleSupport.guessSubtitleLanguage(sub.name)
+                val langDisplay = SubtitleSupport.formatLanguageDisplayName(langHint)
+                val formatLabel = SubtitleSupport.formatSubtitleFormatLabel(
+                    mimeType = SubtitleSupport.guessSubtitleMimeType(sub.name),
+                    fileName = sub.name,
+                )
+                val isFetching = sub.index in fetchingCompanionIndices
+                val pct = (sub.progress * 100f).toInt().coerceIn(0, 100)
+                val statusLabel = when {
+                    isFetching -> "拉取中…"
+                    sub.sizeBytes > 0L && sub.downloadedBytes >= sub.sizeBytes -> "待加载"
+                    pct > 0 -> "下载中 $pct%"
+                    else -> "未下载"
+                }
+                val detailParts = buildList {
+                    if (!langDisplay.isNullOrBlank()) add(langDisplay)
+                    if (!formatLabel.isNullOrBlank()) add(formatLabel)
+                    add(statusLabel)
+                }
+                PlayerTrackOption(
+                    id = "task_sub:${task.infoHash}:${sub.index}",
+                    label = SubtitleSupport.buildSubtitleLabel(sub.name),
+                    detail = detailParts.joinToString(" · "),
+                    sourceTag = "磁力",
+                    selected = false,
+                    isExternal = true,
+                    taskFileIndex = sub.index,
+                    isPendingDownload = true,
+                    isFetching = isFetching,
+                    downloadProgress = sub.progress,
+                    canFetchNow = supportsFetch,
+                )
+            }
+            .toList()
+        if (nextPendingOptions != pendingTaskSubtitleOptions) {
+            pendingTaskSubtitleOptions = nextPendingOptions
+            refreshTracks()
+        }
+
         val matchedEntries = SubtitleSupport.findMatchingTaskCompanionEntries(task, videoEntry)
         if (matchedEntries.isEmpty()) {
             pendingCompanionSubtitleIndices = emptySet()
             return
         }
-
-        val existingIds = externalSubtitles.mapTo(HashSet()) { it.id }
-        val allowStreamFallback = !XunleiHeatmapClient.isRemoteHttpUrl(req.sourceUri)
 
         // Boost missing pieces for companion subtitles immediately and periodically re-assert
         // priority every 3s while incomplete so late torrent handles or seeks never starve them.
@@ -972,7 +1022,9 @@ class PlayerActivity : ComponentActivity() {
 
         uiState = uiState.copy(
             audioTracks = audioOptions,
-            subtitleTracks = subtitleOptions,
+            subtitleTracks = subtitleOptions + pendingTaskSubtitleOptions.filter { pending ->
+                subtitleOptions.none { it.id == pending.id }
+            },
         )
     }
 
@@ -1020,6 +1072,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun selectSubtitleTrack(option: PlayerTrackOption?) {
+        if (option != null && option.isPendingDownload && option.taskFileIndex >= 0) {
+            fetchPendingTaskSubtitle(option)
+            return
+        }
         userChangedSubtitleThisItem = true
         autoSubtitleJob?.cancel()
         pendingEmbeddedSubtitleId = null
@@ -1079,6 +1135,10 @@ class PlayerActivity : ComponentActivity() {
         boostedCompanionSourceKey = null
         lastCompanionBoostAtMs = 0L
         pendingCompanionSubtitleIndices = emptySet()
+        pendingTaskSubtitleOptions = emptyList()
+        fetchingCompanionIndices.clear()
+        fetchCompanionJob?.cancel()
+        fetchCompanionJob = null
 
         savedSubtitleSelection = saved
 
@@ -1153,6 +1213,87 @@ class PlayerActivity : ComponentActivity() {
             return savedId to false
         }
         return null to false
+    }
+
+    private fun fetchPendingTaskSubtitle(option: PlayerTrackOption) {
+        val req = request ?: return
+        if (req.taskId.isBlank() || option.taskFileIndex < 0) return
+        val fileIndex = option.taskFileIndex
+        if (fileIndex in fetchingCompanionIndices) {
+            uiState = uiState.copy(noticeMessage = "正在拉取该字幕…")
+            return
+        }
+        if (!option.canFetchNow) {
+            uiState = uiState.copy(
+                noticeMessage = "当前下载引擎暂不支持播放时直接拉取未完成字幕，可切换在线字幕",
+            )
+            return
+        }
+
+        userChangedSubtitleThisItem = true
+        autoSubtitleJob?.cancel()
+        fetchingCompanionIndices += fileIndex
+        pendingTaskSubtitleOptions = pendingTaskSubtitleOptions.map {
+            if (it.taskFileIndex == fileIndex) it.copy(isFetching = true, detail = it.detail.substringBeforeLast(" · ") + " · 拉取中…") else it
+        }
+        refreshTracks()
+        uiState = uiState.copy(noticeMessage = "正在拉取磁力字幕：${option.label}")
+
+        fetchCompanionJob?.cancel()
+        fetchCompanionJob = lifecycleScope.launch {
+            val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
+            val extFromLabel = option.label.substringAfterLast(" (", "")
+                .substringBefore(")")
+                .trim()
+                .lowercase()
+                .takeIf { it in setOf("srt", "ass", "ssa", "vtt") }
+                ?: "srt"
+            val stemFromLabel = option.label.substringBeforeLast(" (").ifBlank { "sub_$fileIndex" }
+            val safeName = SubtitleSupport.sanitizeFileName("$stemFromLabel.$extFromLabel")
+            val tempDest = File(cacheDir, "fetched_${fileIndex}_$safeName")
+            val result = downloadTaskManager.fetchCompanionFile(
+                taskId = req.taskId,
+                fileIndex = fileIndex,
+                activeVideoFileIndex = req.fileIndex,
+                destFile = tempDest,
+                maxBytes = dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES,
+                allowBriefPause = true,
+            )
+            fetchingCompanionIndices -= fileIndex
+            if (isDestroyed || request?.positionKey != req.positionKey) return@launch
+
+            result.onSuccess { fetchedFile ->
+                val normalizedFile = withContext(Dispatchers.IO) {
+                    val utf8 = SubtitleDecoder.normalizeToUtf8(fetchedFile.readBytes())
+                    fetchedFile.writeBytes(utf8)
+                    fetchedFile
+                }
+                val item = PlayerSubtitleItem(
+                    id = option.id,
+                    label = option.label,
+                    uri = Uri.fromFile(normalizedFile).toString(),
+                    mimeType = SubtitleSupport.guessSubtitleMimeType(normalizedFile.name),
+                    language = SubtitleSupport.guessSubtitleLanguage(option.label),
+                    isLocalFile = true,
+                )
+                pendingTaskSubtitleOptions = pendingTaskSubtitleOptions.filterNot { it.id == option.id }
+                mountExternalSubtitle(
+                    req = req,
+                    item = item,
+                    onlineCandidate = null,
+                    showNotice = "已挂载磁力字幕：${item.label}",
+                    persist = true,
+                )
+            }.onFailure { err ->
+                pendingTaskSubtitleOptions = pendingTaskSubtitleOptions.map {
+                    if (it.taskFileIndex == fileIndex) it.copy(isFetching = false) else it
+                }
+                refreshTracks()
+                uiState = uiState.copy(
+                    noticeMessage = err.message ?: "拉取字幕失败，请稍候重试",
+                )
+            }
+        }
     }
 
     private fun redownloadSavedOnlineSubtitleIfNeeded(req: PlayerRequest) {

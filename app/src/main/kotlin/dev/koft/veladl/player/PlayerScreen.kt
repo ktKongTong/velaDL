@@ -1280,7 +1280,7 @@ private fun PlayerOverlayPanelContent(
                 onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                 onSelectSubtitle = { track ->
                     onSelectSubtitleTrack(track)
-                    if (!isSideDrawer) onClosePanel()
+                    if (!isSideDrawer && !track.isPendingDownload) onClosePanel()
                 },
                 onImportSubtitle = onImportLocalSubtitle,
                 onSearchOnlineSubtitles = onSearchOnlineSubtitles,
@@ -2538,11 +2538,24 @@ private fun SubtitlesPanelContent(
                                         )
                                     }
                                 }
-                                if (selected) {
+                                if (track.isFetching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else if (selected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "已选中",
                                         tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                } else if (track.isPendingDownload && track.canFetchNow) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "拉取字幕",
+                                        tint = Color.White.copy(alpha = 0.6f),
                                         modifier = Modifier.size(17.dp),
                                     )
                                 }
