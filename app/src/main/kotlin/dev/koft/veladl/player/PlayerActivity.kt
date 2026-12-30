@@ -86,6 +86,12 @@ class PlayerActivity : ComponentActivity() {
     private var switchEpisodeJob: Job? = null
     private var onlineSubtitleSearchJob: Job? = null
     private var onlineSubtitleDownloadJob: Job? = null
+    private var autoSubtitleJob: Job? = null
+    private var savedSubtitleSelection: SavedSubtitleSelection? = null
+    private var pendingEmbeddedSubtitleId: String? = null
+    private var hasEvaluatedAutoSubtitle = false
+    private var userChangedSubtitleThisItem = false
+    private var onlineSubtitleMetaById: MutableMap<String, OnlineSubtitleCandidate> = mutableMapOf()
     private var heatmapJob: Job? = null
     private var activeHeatmapSourceKey: String? = null
     private var hasAppliedResumePosition = false
@@ -125,6 +131,7 @@ class PlayerActivity : ComponentActivity() {
             if (playbackState == Player.STATE_READY) {
                 applyResumePositionIfNeeded()
                 refreshTracks()
+                evaluateAutoSubtitleIfNeeded()
             }
             uiState = uiState.copy(
                 isBuffering = isBuffering,
@@ -202,12 +209,15 @@ class PlayerActivity : ComponentActivity() {
         val initialSubtitleStyle = positionStore.loadSubtitleStyle()
         lastPersistedSubtitleStyle = initialSubtitleStyle
 
+        val initialRestored = prepareSubtitleSelectionForRequest(initialRequest)
         uiState = PlayerUiState(
             title = initialRequest.title,
             fileName = initialRequest.fileName,
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
             orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
+            selectedExternalSubtitleId = initialRestored.first,
+            subtitlesDisabled = initialRestored.second,
             subtitleStyle = initialSubtitleStyle,
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
@@ -222,6 +232,7 @@ class PlayerActivity : ComponentActivity() {
 
         registerPipReceiver()
         loadMedia(initialRequest, preservePositionMs = null)
+        redownloadSavedOnlineSubtitleIfNeeded(initialRequest)
         startProgressPolling()
         startTelemetryPolling()
 
@@ -324,14 +335,15 @@ class PlayerActivity : ComponentActivity() {
         lastSelectedSubtitleId = null
         hasAppliedResumePosition = false
         isOrientationInitialized = false
+        val restored = prepareSubtitleSelectionForRequest(nextReq)
         uiState = uiState.copy(
             title = nextReq.title,
             fileName = nextReq.fileName,
             episodes = nextReq.episodes,
             currentFileIndex = nextReq.fileIndex,
             errorMessage = null,
-            selectedExternalSubtitleId = null,
-            subtitlesDisabled = false,
+            selectedExternalSubtitleId = restored.first,
+            subtitlesDisabled = restored.second,
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
                     fileName = nextReq.fileName,
@@ -342,6 +354,7 @@ class PlayerActivity : ComponentActivity() {
             heatmapPoints = emptyList(),
         )
         loadMedia(nextReq, preservePositionMs = null)
+        redownloadSavedOnlineSubtitleIfNeeded(nextReq)
     }
 
     override fun onResume() {
@@ -402,6 +415,7 @@ class PlayerActivity : ComponentActivity() {
         switchEpisodeJob?.cancel()
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
+        autoSubtitleJob?.cancel()
         cancelHeatmapLoad(clearUi = false)
         saveCurrentPosition()
         unregisterPipReceiver()
@@ -666,16 +680,41 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applySelectedExternalSubtitleOverrideIfNeeded(tracks: Tracks) {
         if (uiState.subtitlesDisabled) return
-        val targetId = uiState.selectedExternalSubtitleId?.takeIf { it.isNotBlank() } ?: return
-        val targetLabel = externalSubtitles.firstOrNull { it.id == targetId }?.label
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_TEXT) continue
+        val externalTargetId = uiState.selectedExternalSubtitleId?.takeIf { it.isNotBlank() }
+        if (externalTargetId != null) {
+            val targetLabel = externalSubtitles.firstOrNull { it.id == externalTargetId }?.label
+            for (group in tracks.groups) {
+                if (group.type != C.TRACK_TYPE_TEXT) continue
+                for (trackIdx in 0 until group.length) {
+                    if (!group.isTrackSupported(trackIdx)) continue
+                    val format = group.getTrackFormat(trackIdx)
+                    val matchesId = format.id == externalTargetId || (format.id?.endsWith(":$externalTargetId") == true)
+                    val matchesLabel = targetLabel != null && format.label == targetLabel
+                    if (matchesId || matchesLabel) {
+                        if (!group.isTrackSelected(trackIdx)) {
+                            player.trackSelectionParameters = player.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
+                                .build()
+                        }
+                        return
+                    }
+                }
+            }
+            return
+        }
+
+        val embeddedTargetId = pendingEmbeddedSubtitleId?.takeIf { it.isNotBlank() } ?: return
+        tracks.groups.forEachIndexed { groupIdx, group ->
+            if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
             for (trackIdx in 0 until group.length) {
                 if (!group.isTrackSupported(trackIdx)) continue
                 val format = group.getTrackFormat(trackIdx)
-                val matchesId = format.id == targetId || (format.id?.endsWith(":$targetId") == true)
-                val matchesLabel = targetLabel != null && format.label == targetLabel
-                if (matchesId || matchesLabel) {
+                val resolvedId = format.id?.takeIf { it.isNotBlank() } ?: "text:$groupIdx:$trackIdx"
+                if (resolvedId == embeddedTargetId || format.id == embeddedTargetId) {
+                    pendingEmbeddedSubtitleId = null
                     if (!group.isTrackSelected(trackIdx)) {
                         player.trackSelectionParameters = player.trackSelectionParameters
                             .buildUpon()
@@ -826,6 +865,13 @@ class PlayerActivity : ComponentActivity() {
         if (preferred != null) {
             selectSubtitleTrack(preferred)
         } else {
+            userChangedSubtitleThisItem = true
+            autoSubtitleJob?.cancel()
+            request?.let { req ->
+                val enabledSelection = SavedSubtitleSelection(disabled = false)
+                savedSubtitleSelection = enabledSelection
+                positionStore.saveSubtitleSelection(req.positionKey, enabledSelection)
+            }
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -836,12 +882,16 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun selectSubtitleTrack(option: PlayerTrackOption?) {
+        userChangedSubtitleThisItem = true
+        autoSubtitleJob?.cancel()
+        pendingEmbeddedSubtitleId = null
         val builder = player.trackSelectionParameters.buildUpon()
         if (option == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
             player.trackSelectionParameters = builder.build()
             uiState = uiState.copy(subtitlesDisabled = true, selectedExternalSubtitleId = null)
+            saveCurrentSubtitleDisabled()
             refreshTracks()
             return
         }
@@ -861,6 +911,7 @@ class PlayerActivity : ComponentActivity() {
                 subtitlesDisabled = false,
                 selectedExternalSubtitleId = if (option.isExternal) option.id else null,
             )
+            saveSelectedTrackOption(option)
             refreshTracks()
         } else if (option.isExternal) {
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -869,10 +920,278 @@ class PlayerActivity : ComponentActivity() {
                 subtitlesDisabled = false,
                 selectedExternalSubtitleId = option.id,
             )
+            saveSelectedTrackOption(option)
             request?.let { req ->
                 loadMedia(req, preservePositionMs = player.currentPosition.coerceAtLeast(0L))
             }
         }
+    }
+
+    private fun prepareSubtitleSelectionForRequest(req: PlayerRequest): Pair<String?, Boolean> {
+        autoSubtitleJob?.cancel()
+        autoSubtitleJob = null
+        onlineSubtitleMetaById.clear()
+        pendingEmbeddedSubtitleId = null
+        hasEvaluatedAutoSubtitle = false
+        userChangedSubtitleThisItem = false
+
+        val saved = positionStore.loadSubtitleSelection(req.positionKey)
+        savedSubtitleSelection = saved
+
+        if (saved == null) {
+            val preferredCompanion = SubtitleAutoSelectPolicy.pickPreferredLocalCompanion(externalSubtitles)
+            return if (preferredCompanion != null) {
+                hasEvaluatedAutoSubtitle = true
+                lastSelectedSubtitleId = preferredCompanion.id
+                preferredCompanion.id to false
+            } else {
+                null to false
+            }
+        }
+
+        hasEvaluatedAutoSubtitle = true
+        if (saved.disabled) {
+            lastSelectedSubtitleId = saved.trackId
+            return null to true
+        }
+
+        val savedId = saved.trackId?.takeIf { it.isNotBlank() } ?: return null to false
+        lastSelectedSubtitleId = savedId
+        if (!saved.isExternal) {
+            pendingEmbeddedSubtitleId = savedId
+            return null to false
+        }
+
+        if (externalSubtitles.any { it.id == savedId }) {
+            return savedId to false
+        }
+
+        val savedUri = saved.uri?.takeIf { it.isNotBlank() }
+        val localFile = if (saved.isLocalFile && savedUri != null) {
+            runCatching { File(Uri.parse(savedUri).path ?: "") }.getOrNull()
+        } else {
+            null
+        }
+        if (localFile != null && localFile.isFile && localFile.length() > 0L) {
+            val restoredItem = PlayerSubtitleItem(
+                id = savedId,
+                label = saved.label?.takeIf { it.isNotBlank() } ?: localFile.name,
+                uri = Uri.fromFile(localFile).toString(),
+                mimeType = saved.mimeType?.takeIf { it.isNotBlank() }
+                    ?: SubtitleSupport.guessSubtitleMimeType(localFile.name),
+                language = saved.language,
+                isLocalFile = true,
+            )
+            externalSubtitles.add(0, restoredItem)
+            if (!saved.onlineUrl.isNullOrBlank()) {
+                onlineSubtitleMetaById[savedId] = OnlineSubtitleCandidate(
+                    id = savedId,
+                    name = saved.onlineName?.takeIf { it.isNotBlank() } ?: restoredItem.label,
+                    url = saved.onlineUrl,
+                    ext = saved.onlineExt.orEmpty(),
+                    languages = listOfNotNull(saved.language),
+                )
+            }
+            return savedId to false
+        }
+
+        // Non-local URI or evicted cache file (re-downloaded separately when onlineUrl is saved).
+        if (!saved.isLocalFile && savedUri != null) {
+            val restoredItem = PlayerSubtitleItem(
+                id = savedId,
+                label = saved.label?.takeIf { it.isNotBlank() } ?: "字幕",
+                uri = savedUri,
+                mimeType = saved.mimeType?.takeIf { it.isNotBlank() } ?: SubtitleSupport.guessSubtitleMimeType(saved.label.orEmpty()),
+                language = saved.language,
+                isLocalFile = false,
+            )
+            externalSubtitles.add(0, restoredItem)
+            return savedId to false
+        }
+        return null to false
+    }
+
+    private fun redownloadSavedOnlineSubtitleIfNeeded(req: PlayerRequest) {
+        val saved = savedSubtitleSelection ?: return
+        if (saved.disabled || !saved.isExternal) return
+        val savedId = saved.trackId?.takeIf { it.isNotBlank() } ?: return
+        if (externalSubtitles.any { it.id == savedId }) return
+        val onlineUrl = saved.onlineUrl?.takeIf { it.isNotBlank() } ?: return
+
+        val candidate = OnlineSubtitleCandidate(
+            id = savedId,
+            name = saved.onlineName?.takeIf { it.isNotBlank() } ?: saved.label.orEmpty(),
+            url = onlineUrl,
+            ext = saved.onlineExt.orEmpty(),
+            languages = listOfNotNull(saved.language),
+        )
+        autoSubtitleJob?.cancel()
+        autoSubtitleJob = lifecycleScope.launch {
+            val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
+            val result = xunleiSubtitleClient.downloadToCache(candidate, cacheDir)
+            if (isDestroyed || request?.positionKey != req.positionKey || userChangedSubtitleThisItem) return@launch
+            result.onSuccess { item ->
+                onlineSubtitleMetaById[item.id] = candidate
+                mountExternalSubtitle(req, item, onlineCandidate = candidate, showNotice = null)
+            }
+        }
+    }
+
+    private fun evaluateAutoSubtitleIfNeeded() {
+        val req = request ?: return
+        if (hasEvaluatedAutoSubtitle || savedSubtitleSelection != null || userChangedSubtitleThisItem) return
+        hasEvaluatedAutoSubtitle = true
+
+        if (externalSubtitles.isNotEmpty()) return
+
+        // Prefer embedded Chinese subtitle track when present.
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (trackIdx in 0 until group.length) {
+                if (!group.isTrackSupported(trackIdx)) continue
+                val format = group.getTrackFormat(trackIdx)
+                if (SubtitleAutoSelectPolicy.isChineseSubtitle(format.language, format.label)) {
+                    if (!group.isTrackSelected(trackIdx)) {
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
+                            .build()
+                    }
+                    return
+                }
+            }
+        }
+
+        // No saved selection, no companion subtitle, and no embedded Chinese subtitle: silently search Xunlei.
+        val defaultQuery = XunleiSubtitleClient.buildDefaultQuery(req.fileName, req.title)
+        val fallbackQuery = XunleiSubtitleClient.buildFallbackQuery(req.fileName, req.title)
+        if (defaultQuery.isBlank() && fallbackQuery.isNullOrBlank()) return
+
+        autoSubtitleJob?.cancel()
+        autoSubtitleJob = lifecycleScope.launch {
+            val cid = withContext(Dispatchers.IO) {
+                resolveXunleiCidIfReady(req)
+            }
+            if (isDestroyed || request?.positionKey != req.positionKey || userChangedSubtitleThisItem) return@launch
+
+            val searchResult = xunleiSubtitleClient.search(
+                query = defaultQuery.ifBlank { fallbackQuery.orEmpty() },
+                cid = cid,
+                fallbackQuery = if (defaultQuery.isNotBlank()) fallbackQuery else null,
+            )
+            if (isDestroyed || request?.positionKey != req.positionKey || userChangedSubtitleThisItem) return@launch
+
+            val candidates = searchResult.getOrNull().orEmpty()
+            val best = SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(candidates) ?: return@launch
+
+            val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
+            val downloadResult = xunleiSubtitleClient.downloadToCache(best, cacheDir)
+            if (isDestroyed || request?.positionKey != req.positionKey || userChangedSubtitleThisItem) return@launch
+
+            downloadResult.onSuccess { item ->
+                onlineSubtitleMetaById[item.id] = best
+                mountExternalSubtitle(
+                    req = req,
+                    item = item,
+                    onlineCandidate = best,
+                    showNotice = "已自动匹配字幕：${item.label}",
+                )
+            }
+        }
+    }
+
+    private fun mountExternalSubtitle(
+        req: PlayerRequest,
+        item: PlayerSubtitleItem,
+        onlineCandidate: OnlineSubtitleCandidate?,
+        showNotice: String?,
+    ) {
+        externalSubtitles.removeAll { it.id == item.id }
+        externalSubtitles.add(0, item)
+        lastSelectedSubtitleId = item.id
+        saveExternalSubtitleItem(req.positionKey, item, onlineCandidate)
+        uiState = uiState.copy(
+            subtitlesDisabled = false,
+            selectedExternalSubtitleId = item.id,
+            onlineSubtitles = if (onlineCandidate != null) {
+                uiState.onlineSubtitles.copy(
+                    downloadedIds = uiState.onlineSubtitles.downloadedIds + item.id,
+                )
+            } else {
+                uiState.onlineSubtitles
+            },
+            noticeMessage = showNotice ?: uiState.noticeMessage,
+        )
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        loadMedia(req, preservePositionMs = player.currentPosition.coerceAtLeast(0L))
+    }
+
+    private fun saveCurrentSubtitleDisabled() {
+        val req = request ?: return
+        val selection = SavedSubtitleSelection(
+            disabled = true,
+            trackId = lastSelectedSubtitleId,
+        )
+        savedSubtitleSelection = selection
+        positionStore.saveSubtitleSelection(req.positionKey, selection)
+    }
+
+    private fun saveSelectedTrackOption(option: PlayerTrackOption) {
+        val req = request ?: return
+        val selection = if (option.isExternal) {
+            val extItem = externalSubtitles.firstOrNull { it.id == option.id }
+            val onlineMeta = onlineSubtitleMetaById[option.id]
+            SavedSubtitleSelection(
+                disabled = false,
+                trackId = option.id,
+                isExternal = true,
+                label = extItem?.label ?: option.label,
+                uri = extItem?.uri ?: option.subtitleUri,
+                mimeType = extItem?.mimeType,
+                language = extItem?.language,
+                isLocalFile = extItem?.isLocalFile ?: false,
+                onlineUrl = onlineMeta?.url,
+                onlineName = onlineMeta?.name,
+                onlineExt = onlineMeta?.ext,
+            )
+        } else {
+            SavedSubtitleSelection(
+                disabled = false,
+                trackId = option.id,
+                isExternal = false,
+                label = option.label,
+            )
+        }
+        savedSubtitleSelection = selection
+        positionStore.saveSubtitleSelection(req.positionKey, selection)
+    }
+
+    private fun saveExternalSubtitleItem(
+        positionKey: String,
+        item: PlayerSubtitleItem,
+        onlineCandidate: OnlineSubtitleCandidate?,
+    ) {
+        val selection = SavedSubtitleSelection(
+            disabled = false,
+            trackId = item.id,
+            isExternal = true,
+            label = item.label,
+            uri = item.uri,
+            mimeType = item.mimeType,
+            language = item.language,
+            isLocalFile = item.isLocalFile,
+            onlineUrl = onlineCandidate?.url,
+            onlineName = onlineCandidate?.name,
+            onlineExt = onlineCandidate?.ext,
+        )
+        savedSubtitleSelection = selection
+        positionStore.saveSubtitleSelection(positionKey, selection)
     }
 
     private fun importLocalSubtitleUri(uri: Uri) {
@@ -886,20 +1205,15 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
             result.onSuccess { item ->
-                externalSubtitles.removeAll { it.id == item.id }
-                externalSubtitles.add(0, item)
-                lastSelectedSubtitleId = item.id
-                uiState = uiState.copy(
-                    subtitlesDisabled = false,
-                    selectedExternalSubtitleId = item.id,
-                    noticeMessage = "已挂载字幕：${item.label}",
+                userChangedSubtitleThisItem = true
+                autoSubtitleJob?.cancel()
+                pendingEmbeddedSubtitleId = null
+                mountExternalSubtitle(
+                    req = req,
+                    item = item,
+                    onlineCandidate = null,
+                    showNotice = "已挂载字幕：${item.label}",
                 )
-                player.trackSelectionParameters = player.trackSelectionParameters
-                    .buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .build()
-                loadMedia(req, preservePositionMs = player.currentPosition.coerceAtLeast(0L))
             }.onFailure { err ->
                 uiState = uiState.copy(noticeMessage = err.message ?: "导入字幕失败")
             }
@@ -988,24 +1302,22 @@ class PlayerActivity : ComponentActivity() {
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch
 
             result.onSuccess { item ->
-                externalSubtitles.removeAll { it.id == item.id }
-                externalSubtitles.add(0, item)
-                lastSelectedSubtitleId = item.id
+                userChangedSubtitleThisItem = true
+                autoSubtitleJob?.cancel()
+                pendingEmbeddedSubtitleId = null
+                onlineSubtitleMetaById[item.id] = candidate
                 uiState = uiState.copy(
-                    subtitlesDisabled = false,
-                    selectedExternalSubtitleId = item.id,
                     onlineSubtitles = uiState.onlineSubtitles.copy(
                         downloadingId = null,
                         downloadedIds = uiState.onlineSubtitles.downloadedIds + item.id,
                     ),
-                    noticeMessage = "已挂载字幕：${item.label}",
                 )
-                player.trackSelectionParameters = player.trackSelectionParameters
-                    .buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .build()
-                loadMedia(req, preservePositionMs = player.currentPosition.coerceAtLeast(0L))
+                mountExternalSubtitle(
+                    req = req,
+                    item = item,
+                    onlineCandidate = candidate,
+                    showNotice = "已挂载字幕：${item.label}",
+                )
             }.onFailure { err ->
                 uiState = uiState.copy(
                     onlineSubtitles = uiState.onlineSubtitles.copy(
@@ -1202,13 +1514,14 @@ class PlayerActivity : ComponentActivity() {
             externalSubtitles = companionSubs.toMutableList()
             lastSelectedSubtitleId = null
             hasAppliedResumePosition = false
+            val restored = prepareSubtitleSelectionForRequest(nextReq)
             uiState = uiState.copy(
                 title = nextReq.title,
                 fileName = nextReq.fileName,
                 currentFileIndex = nextReq.fileIndex,
                 errorMessage = null,
-                selectedExternalSubtitleId = null,
-                subtitlesDisabled = false,
+                selectedExternalSubtitleId = restored.first,
+                subtitlesDisabled = restored.second,
                 onlineSubtitles = OnlineSubtitleUiState(
                     query = XunleiSubtitleClient.buildDefaultQuery(
                         fileName = nextReq.fileName,
@@ -1219,6 +1532,7 @@ class PlayerActivity : ComponentActivity() {
                 heatmapPoints = emptyList(),
             )
             loadMedia(nextReq, preservePositionMs = null)
+            redownloadSavedOnlineSubtitleIfNeeded(nextReq)
         }
     }
 

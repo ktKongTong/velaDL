@@ -362,3 +362,69 @@ object SubtitleSupport {
         )
     }
 }
+
+/**
+ * Pure subtitle auto-selection policy:
+ * 1. Companion local/task subtitle (preferring Chinese when multiple exist)
+ * 2. Embedded Chinese subtitle
+ * 3. Silent Xunlei online fallback (preferring exact match + Chinese)
+ */
+object SubtitleAutoSelectPolicy {
+    private val CHINESE_TOKEN_REGEX = Regex(
+        """(?<![a-z0-9])(chs|cht|sc|tc|jpsc|jptc|zh[-_](?:hans|hant|cn|tw|hk|sg)|chi|zho|cmn)(?![a-z0-9])""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isChineseSubtitle(language: String?, label: String?): Boolean {
+        val normLang = language?.trim()?.replace('_', '-')?.lowercase().orEmpty()
+        if (normLang.startsWith("zh") ||
+            normLang == "chi" ||
+            normLang == "zho" ||
+            normLang == "cmn" ||
+            normLang == "chs" ||
+            normLang == "cht" ||
+            normLang == "sc" ||
+            normLang == "tc" ||
+            normLang.contains("中文") ||
+            normLang.contains("简") ||
+            normLang.contains("繁")
+        ) {
+            return true
+        }
+        val normLabel = label?.trim()?.lowercase().orEmpty()
+        if (normLabel.isEmpty()) return false
+        if (normLabel.contains("中文") ||
+            normLabel.contains("简中") ||
+            normLabel.contains("繁中") ||
+            normLabel.contains("简体") ||
+            normLabel.contains("繁体") ||
+            normLabel.contains("双语") ||
+            normLabel.contains("中英") ||
+            normLabel.contains("中日") ||
+            normLabel.contains("汉化")
+        ) {
+            return true
+        }
+        return CHINESE_TOKEN_REGEX.containsMatchIn(normLabel)
+    }
+
+    fun isChineseCandidate(candidate: OnlineSubtitleCandidate): Boolean {
+        if (candidate.languages.any { isChineseSubtitle(it, it) }) return true
+        return isChineseSubtitle(null, candidate.name)
+    }
+
+    fun pickPreferredLocalCompanion(subtitles: List<PlayerSubtitleItem>): PlayerSubtitleItem? {
+        if (subtitles.isEmpty()) return null
+        return subtitles.firstOrNull { isChineseSubtitle(it.language, it.label) }
+            ?: subtitles.first()
+    }
+
+    fun pickAutoOnlineCandidate(candidates: List<OnlineSubtitleCandidate>): OnlineSubtitleCandidate? {
+        if (candidates.isEmpty()) return null
+        val exactChinese = candidates.firstOrNull { it.isExactMatch && isChineseCandidate(it) }
+        if (exactChinese != null) return exactChinese
+        val exact = candidates.firstOrNull { it.isExactMatch }
+        if (exact != null) return exact
+        return candidates.firstOrNull { isChineseCandidate(it) }
+    }
+}

@@ -2,10 +2,28 @@ package dev.koft.veladl.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+
+@Serializable
+data class SavedSubtitleSelection(
+    val disabled: Boolean = false,
+    val trackId: String? = null,
+    val isExternal: Boolean = false,
+    val label: String? = null,
+    val uri: String? = null,
+    val mimeType: String? = null,
+    val language: String? = null,
+    val isLocalFile: Boolean = false,
+    val onlineUrl: String? = null,
+    val onlineName: String? = null,
+    val onlineExt: String? = null,
+)
 
 /**
- * Lightweight SharedPreferences store for playback resume positions and long-press boost speed,
- * avoiding any Room schema migration.
+ * Lightweight SharedPreferences store for playback resume positions, subtitle selections, and
+ * player preferences, avoiding any Room schema migration.
  */
 class PlayerPositionStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -28,6 +46,21 @@ class PlayerPositionStore(context: Context) {
             editor.putLong(positionPrefKey(key), positionMs)
         }
         editor.apply()
+    }
+
+    fun loadSubtitleSelection(key: String): SavedSubtitleSelection? {
+        if (key.isBlank()) return null
+        val raw = prefs.getString(subtitleSelectionPrefKey(key), null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        return runCatching { storeJson.decodeFromString<SavedSubtitleSelection>(raw) }.getOrNull()
+    }
+
+    fun saveSubtitleSelection(key: String, selection: SavedSubtitleSelection) {
+        if (key.isBlank()) return
+        val encoded = storeJson.encodeToString(SavedSubtitleSelection.serializer(), selection)
+        prefs.edit()
+            .putString(subtitleSelectionPrefKey(key), encoded)
+            .apply()
     }
 
     fun loadLongPressSpeed(): Float =
@@ -62,6 +95,20 @@ class PlayerPositionStore(context: Context) {
 
     private fun positionPrefKey(key: String): String = "pos_${key.hashCode()}_${key.takeLast(12)}"
 
+    private fun subtitleSelectionPrefKey(key: String): String = "sub_sel_${sha1Hex16(key)}"
+
+    private fun sha1Hex16(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
+        val hex = "0123456789abcdef"
+        val out = CharArray(16)
+        for (i in 0 until 8) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = hex[v ushr 4]
+            out[i * 2 + 1] = hex[v and 0x0F]
+        }
+        return String(out)
+    }
+
     companion object {
         private const val PREFS_NAME = "vela_player_prefs"
         private const val KEY_LONG_PRESS_SPEED = "long_press_speed"
@@ -72,5 +119,10 @@ class PlayerPositionStore(context: Context) {
         private const val DEFAULT_LONG_PRESS_SPEED = 2.0f
         private const val MIN_RESUME_MS = 5_000L
         private const val MAX_RESUME_RATIO = 0.97f
+
+        private val storeJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }

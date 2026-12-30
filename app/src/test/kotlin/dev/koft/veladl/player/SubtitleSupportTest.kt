@@ -351,4 +351,39 @@ class SubtitleSupportTest {
         assertEquals(SubtitleStylePreset.SHADOW, shadowFromYellow.preset)
         assertFalse(shadowFromYellow.applyEmbeddedStyles)
     }
+
+    @Test
+    fun `SubtitleAutoSelectPolicy detects chinese subtitles without false positives`() {
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle("zh-Hans", null))
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle("chi", null))
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle("und", "Movie.CHS.ASS"))
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle(null, "简体中文"))
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle(null, "双语字幕.srt"))
+        assertTrue(SubtitleAutoSelectPolicy.isChineseSubtitle(null, "Show.E01.sc.srt"))
+
+        assertFalse(SubtitleAutoSelectPolicy.isChineseSubtitle("en", "English"))
+        assertFalse(SubtitleAutoSelectPolicy.isChineseSubtitle("ja", "Japanese"))
+        // Word boundaries prevent matching "sc"/"tc" inside normal English words.
+        assertFalse(SubtitleAutoSelectPolicy.isChineseSubtitle(null, "Screen.Patch.eng.srt"))
+    }
+
+    @Test
+    fun `SubtitleAutoSelectPolicy picks local companion and online fallback in priority order`() {
+        val enSub = PlayerSubtitleItem("companion:en", "Movie.eng (SRT)", "file:///en.srt", MimeTypes.APPLICATION_SUBRIP, "en", true)
+        val zhSub = PlayerSubtitleItem("companion:zh", "Movie.chs (ASS)", "file:///zh.ass", MimeTypes.TEXT_SSA, "zh-Hans", true)
+        assertNull(SubtitleAutoSelectPolicy.pickPreferredLocalCompanion(emptyList()))
+        assertEquals(zhSub, SubtitleAutoSelectPolicy.pickPreferredLocalCompanion(listOf(enSub, zhSub)))
+        assertEquals(enSub, SubtitleAutoSelectPolicy.pickPreferredLocalCompanion(listOf(enSub)))
+
+        val nonExactEn = OnlineSubtitleCandidate("online:1", "Movie.eng.srt", "https://e/1.srt", "srt", listOf("英语"), score = 9.0)
+        val nonExactZh = OnlineSubtitleCandidate("online:2", "Movie.chs.srt", "https://e/2.srt", "srt", listOf("简体中文"), score = 5.0)
+        val exactEn = OnlineSubtitleCandidate("online:3", "Movie.eng.ass", "https://e/3.ass", "ass", listOf("英语"), fingerprintScore = 20.0)
+        val exactZh = OnlineSubtitleCandidate("online:4", "Movie.chs.ass", "https://e/4.ass", "ass", listOf("简体中文"), fingerprintScore = 15.0)
+
+        assertNull(SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(emptyList()))
+        assertNull(SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(nonExactEn)))
+        assertEquals(nonExactZh, SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(nonExactEn, nonExactZh)))
+        assertEquals(exactEn, SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(exactEn, nonExactZh)))
+        assertEquals(exactZh, SubtitleAutoSelectPolicy.pickAutoOnlineCandidate(listOf(exactEn, exactZh)))
+    }
 }
