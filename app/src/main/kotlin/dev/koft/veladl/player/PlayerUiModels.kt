@@ -14,6 +14,76 @@ enum class PlayerOrientationMode(val label: String) {
     PORTRAIT("竖屏"),
 }
 
+enum class SubtitleStylePreset(val label: String) {
+    OUTLINE("描边"),
+    SHADOW("阴影"),
+    TRANSLUCENT_BOX("半透底"),
+    YELLOW_OUTLINE("黄字");
+
+    companion object {
+        fun fromName(name: String?): SubtitleStylePreset =
+            entries.firstOrNull { it.name == name } ?: OUTLINE
+    }
+}
+
+@Immutable
+data class SubtitleStyleConfig(
+    val preset: SubtitleStylePreset = SubtitleStylePreset.OUTLINE,
+    val fontSizeSp: Float = DEFAULT_FONT_SIZE_SP,
+    val bottomMarginPercent: Float = DEFAULT_BOTTOM_MARGIN_PERCENT,
+    val applyEmbeddedStyles: Boolean = true,
+) {
+    fun sanitized(): SubtitleStyleConfig = copy(
+        fontSizeSp = if (fontSizeSp.isFinite()) {
+            fontSizeSp.coerceIn(MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
+        } else {
+            DEFAULT_FONT_SIZE_SP
+        },
+        bottomMarginPercent = if (bottomMarginPercent.isFinite()) {
+            bottomMarginPercent.coerceIn(MIN_BOTTOM_MARGIN_PERCENT, MAX_BOTTOM_MARGIN_PERCENT)
+        } else {
+            DEFAULT_BOTTOM_MARGIN_PERCENT
+        },
+    )
+
+    fun effectiveTextSizeSp(isLandscape: Boolean): Float {
+        val base = sanitized().fontSizeSp
+        return if (isLandscape) {
+            base
+        } else {
+            // Keep portrait subtitles compact so narrow screens do not wrap into oversized blocks.
+            (base * PORTRAIT_TEXT_SCALE).coerceAtLeast(MIN_FONT_SIZE_SP)
+        }
+    }
+
+    fun effectiveBottomPaddingFraction(
+        isInPipMode: Boolean,
+        controlsVisible: Boolean,
+        isLocked: Boolean,
+        panelOpen: Boolean,
+        isLandscape: Boolean,
+    ): Float {
+        val userMargin = sanitized().bottomMarginPercent
+        return when {
+            isInPipMode -> 0.06f
+            controlsVisible && !isLocked && !panelOpen && isLandscape -> maxOf(userMargin, 0.24f)
+            controlsVisible && !isLocked && !panelOpen && !isLandscape -> maxOf(userMargin, 0.18f)
+            else -> userMargin
+        }
+    }
+
+    companion object {
+        const val MIN_FONT_SIZE_SP = 12f
+        const val MAX_FONT_SIZE_SP = 30f
+        const val DEFAULT_FONT_SIZE_SP = 19f
+        const val PORTRAIT_TEXT_SCALE = 0.84f
+
+        const val MIN_BOTTOM_MARGIN_PERCENT = 0.02f
+        const val MAX_BOTTOM_MARGIN_PERCENT = 0.28f
+        const val DEFAULT_BOTTOM_MARGIN_PERCENT = 0.08f
+    }
+}
+
 @Immutable
 data class PlayerTrackOption(
     val id: String,
@@ -68,6 +138,7 @@ data class PlayerUiState(
     val subtitleTracks: List<PlayerTrackOption> = emptyList(),
     val selectedExternalSubtitleId: String? = null,
     val subtitlesDisabled: Boolean = false,
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val onlineSubtitles: OnlineSubtitleUiState = OnlineSubtitleUiState(),
     val episodes: List<PlayerEpisodeItem> = emptyList(),
     val currentFileIndex: Int = 0,

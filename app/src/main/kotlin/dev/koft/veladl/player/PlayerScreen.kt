@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.util.TypedValue
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -126,8 +127,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -149,8 +152,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import dev.koft.veladl.R
 import dev.koft.veladl.domain.model.formatSpeed
 import kotlinx.coroutines.Job
@@ -203,6 +208,7 @@ fun PlayerScreen(
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
@@ -333,17 +339,33 @@ fun PlayerScreen(
             activeSheet = null
         }
 
-        val targetSubtitlePaddingFraction = when {
-            state.isInPipMode -> 0.06f
-            controlsVisible && !state.isLocked && activeSheet == null && isLandscape -> 0.24f
-            controlsVisible && !state.isLocked && activeSheet == null && !isLandscape -> 0.18f
-            else -> 0.08f
-        }
+        val targetSubtitlePaddingFraction = state.subtitleStyle.effectiveBottomPaddingFraction(
+            isInPipMode = state.isInPipMode,
+            controlsVisible = controlsVisible,
+            isLocked = state.isLocked,
+            panelOpen = activeSheet != null,
+            isLandscape = isLandscape,
+        )
         val subtitleBottomPaddingFraction by animateFloatAsState(
             targetValue = targetSubtitlePaddingFraction,
             animationSpec = tween(durationMillis = 180),
             label = "subtitleBottomPadding",
         )
+        val subtitleCaptionStyle = remember(state.subtitleStyle.preset) {
+            SubtitleSupport.toCaptionStyleCompat(state.subtitleStyle.preset)
+        }
+        val subtitleStyleTag = remember(
+            state.subtitleStyle.preset,
+            state.subtitleStyle.fontSizeSp,
+            state.subtitleStyle.applyEmbeddedStyles,
+            isLandscape,
+        ) {
+            AppliedSubtitleStyleTag(
+                preset = state.subtitleStyle.preset,
+                textSizeSp = state.subtitleStyle.effectiveTextSizeSp(isLandscape),
+                applyEmbeddedStyles = state.subtitleStyle.applyEmbeddedStyles,
+            )
+        }
 
         // Video surface via PlayerView (SurfaceView for HDR10/10-bit HEVC + crisp PiP + SubtitleView).
         AndroidView(
@@ -353,7 +375,14 @@ fun PlayerScreen(
                     useController = false
                     this.player = player
                     keepScreenOn = state.isPlaying
-                    subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
+                    subtitleView?.let { view ->
+                        applySubtitleStyleToView(
+                            subtitleView = view,
+                            styleTag = subtitleStyleTag,
+                            captionStyle = subtitleCaptionStyle,
+                            bottomPaddingFraction = subtitleBottomPaddingFraction,
+                        )
+                    }
                     onPlayerViewReady(this)
                 }
             },
@@ -367,7 +396,14 @@ fun PlayerScreen(
                     PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                 }
                 playerView.keepScreenOn = state.isPlaying
-                playerView.subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
+                playerView.subtitleView?.let { view ->
+                    applySubtitleStyleToView(
+                        subtitleView = view,
+                        styleTag = subtitleStyleTag,
+                        captionStyle = subtitleCaptionStyle,
+                        bottomPaddingFraction = subtitleBottomPaddingFraction,
+                    )
+                }
             },
         )
 
@@ -1070,6 +1106,7 @@ fun PlayerScreen(
                         onSelectAudioTrack = onSelectAudioTrack,
                         onSelectSubtitleTrack = onSelectSubtitleTrack,
                         onSetSubtitlesEnabled = onSetSubtitlesEnabled,
+                        onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                         onImportLocalSubtitle = {
                             activeSheet = null
                             onImportLocalSubtitle()
@@ -1103,6 +1140,7 @@ fun PlayerScreen(
                         onSelectAudioTrack = onSelectAudioTrack,
                         onSelectSubtitleTrack = onSelectSubtitleTrack,
                         onSetSubtitlesEnabled = onSetSubtitlesEnabled,
+                        onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                         onImportLocalSubtitle = {
                             activeSheet = null
                             onImportLocalSubtitle()
@@ -1206,6 +1244,7 @@ private fun PlayerOverlayPanelContent(
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
@@ -1218,9 +1257,11 @@ private fun PlayerOverlayPanelContent(
                 sessionKey = "${state.fileName}:${state.currentFileIndex}",
                 subtitleTracks = state.subtitleTracks,
                 subtitlesDisabled = state.subtitlesDisabled,
+                subtitleStyle = state.subtitleStyle,
                 onlineSubtitles = state.onlineSubtitles,
                 isSideDrawer = isSideDrawer,
                 onToggleEnabled = onSetSubtitlesEnabled,
+                onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                 onSelectSubtitle = { track ->
                     onSelectSubtitleTrack(track)
                     if (!isSideDrawer) onClosePanel()
@@ -2094,9 +2135,35 @@ private fun VerticalValueHud(
     }
 }
 
+private data class AppliedSubtitleStyleTag(
+    val preset: SubtitleStylePreset,
+    val textSizeSp: Float,
+    val applyEmbeddedStyles: Boolean,
+)
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun applySubtitleStyleToView(
+    subtitleView: SubtitleView,
+    styleTag: AppliedSubtitleStyleTag,
+    captionStyle: androidx.media3.ui.CaptionStyleCompat,
+    bottomPaddingFraction: Float,
+) {
+    if (subtitleView.tag != styleTag) {
+        subtitleView.setViewType(SubtitleView.VIEW_TYPE_CANVAS)
+        subtitleView.setStyle(captionStyle)
+        subtitleView.setApplyEmbeddedStyles(styleTag.applyEmbeddedStyles)
+        // Always apply user-configured text size instead of inconsistent ASS PlayResY sizes.
+        subtitleView.setApplyEmbeddedFontSizes(false)
+        subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, styleTag.textSizeSp)
+        subtitleView.tag = styleTag
+    }
+    subtitleView.setBottomPaddingFraction(bottomPaddingFraction)
+}
+
 private enum class SubtitlePanelTab {
     LOCAL,
     ONLINE,
+    STYLE,
 }
 
 @Composable
@@ -2104,9 +2171,11 @@ private fun SubtitlesPanelContent(
     sessionKey: String,
     subtitleTracks: List<PlayerTrackOption>,
     subtitlesDisabled: Boolean,
+    subtitleStyle: SubtitleStyleConfig,
     onlineSubtitles: OnlineSubtitleUiState,
     isSideDrawer: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
     onSelectSubtitle: (PlayerTrackOption) -> Unit,
     onImportSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
@@ -2199,6 +2268,12 @@ private fun SubtitlesPanelContent(
                 label = "在线字幕",
                 selected = activeTab == SubtitlePanelTab.ONLINE,
                 onClick = openOnlineTab,
+                modifier = Modifier.weight(1f),
+            )
+            SubtitleTabChip(
+                label = "样式",
+                selected = activeTab == SubtitlePanelTab.STYLE,
+                onClick = { activeTab = SubtitlePanelTab.STYLE },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -2573,64 +2648,339 @@ private fun SubtitlesPanelContent(
                     }
                 }
             }
+            SubtitlePanelTab.STYLE -> {
+                SubtitleStyleTabContent(
+                    style = subtitleStyle,
+                    onUpdateStyle = onUpdateSubtitleStyle,
+                    modifier = if (isSideDrawer) {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                )
+            }
         }
 
         // Sticky bottom action bar for local subtitle import and online subtitle search.
-        HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        if (activeTab != SubtitlePanelTab.STYLE) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .clickable(onClick = onImportSubtitle)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "本地字幕",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
-            if (activeTab == SubtitlePanelTab.LOCAL) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                        .clickable(onClick = openOnlineTab)
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .clickable(onClick = onImportSubtitle)
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Search,
+                        imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "在线字幕",
-                        color = MaterialTheme.colorScheme.primary,
+                        text = "本地字幕",
+                        color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                if (activeTab == SubtitlePanelTab.LOCAL) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            .clickable(onClick = openOnlineTab)
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "在线字幕",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleStyleTabContent(
+    style: SubtitleStyleConfig,
+    onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val defaultStyle = remember { SubtitleStyleConfig() }
+    val isDefault = style == defaultStyle
+    val marginPercentInt = (style.bottomMarginPercent * 100f).roundToInt()
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SubtitleStylePreviewBox(style = style)
+
+        // Preset selector
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "样式",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                )
+                if (!isDefault) {
+                    Text(
+                        text = "恢复默认",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onUpdateStyle(defaultStyle) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SubtitleStylePreset.entries.forEach { preset ->
+                    val selected = style.preset == preset
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                else Color.White.copy(alpha = 0.08f),
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable { onUpdateStyle(style.copy(preset = preset)) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = preset.label,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Font size slider
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "字号",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "${style.fontSizeSp.roundToInt()}sp",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = style.fontSizeSp,
+                onValueChange = { raw ->
+                    onUpdateStyle(style.copy(fontSizeSp = raw.roundToInt().toFloat()))
+                },
+                valueRange = SubtitleStyleConfig.MIN_FONT_SIZE_SP..SubtitleStyleConfig.MAX_FONT_SIZE_SP,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.2f),
+                ),
+            )
+        }
+
+        // Bottom margin slider
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "底部位置",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "$marginPercentInt%",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = style.bottomMarginPercent,
+                onValueChange = { raw ->
+                    val snapped = (raw * 100f).roundToInt() / 100f
+                    onUpdateStyle(style.copy(bottomMarginPercent = snapped))
+                },
+                valueRange = SubtitleStyleConfig.MIN_BOTTOM_MARGIN_PERCENT..SubtitleStyleConfig.MAX_BOTTOM_MARGIN_PERCENT,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.2f),
+                ),
+            )
+        }
+
+        // Embedded ASS/SSA color style toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .clickable { onUpdateStyle(style.copy(applyEmbeddedStyles = !style.applyEmbeddedStyles)) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "保留内嵌颜色样式",
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 12.sp,
+            )
+            Switch(
+                checked = style.applyEmbeddedStyles,
+                onCheckedChange = { onUpdateStyle(style.copy(applyEmbeddedStyles = it)) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = Color.White.copy(alpha = 0.72f),
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.16f),
+                    uncheckedBorderColor = Color.Transparent,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitleStylePreviewBox(style: SubtitleStyleConfig) {
+    val density = LocalDensity.current
+    val sampleText = "字幕预览 · Subtitle"
+    val previewFontSize = (style.fontSizeSp * 0.78f).coerceIn(11f, 22f).sp
+    val textColor = if (style.preset == SubtitleStylePreset.YELLOW_OUTLINE) {
+        Color(0xFFFFE082)
+    } else {
+        Color.White
+    }
+    val strokeWidthPx = with(density) { 2.8.dp.toPx() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xFF2B3540), Color(0xFF53606E), Color(0xFF2B3540)),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (style.preset) {
+            SubtitleStylePreset.OUTLINE, SubtitleStylePreset.YELLOW_OUTLINE -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = sampleText,
+                        fontSize = previewFontSize,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.Black,
+                        style = TextStyle(
+                            drawStyle = Stroke(
+                                width = strokeWidthPx,
+                                join = StrokeJoin.Round,
+                            ),
+                        ),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = sampleText,
+                        fontSize = previewFontSize,
+                        fontWeight = FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+            SubtitleStylePreset.SHADOW -> {
+                Text(
+                    text = sampleText,
+                    fontSize = previewFontSize,
+                    fontWeight = FontWeight.Medium,
+                    color = textColor,
+                    style = TextStyle(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.85f),
+                            offset = Offset(2f, 2f),
+                            blurRadius = 4f,
+                        ),
+                    ),
+                    maxLines = 1,
+                )
+            }
+            SubtitleStylePreset.TRANSLUCENT_BOX -> {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = sampleText,
+                        fontSize = previewFontSize,
+                        fontWeight = FontWeight.Medium,
+                        color = textColor,
                         maxLines = 1,
                     )
                 }

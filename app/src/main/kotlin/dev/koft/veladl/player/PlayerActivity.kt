@@ -198,6 +198,7 @@ class PlayerActivity : ComponentActivity() {
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
             orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
+            subtitleStyle = positionStore.loadSubtitleStyle(),
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
                     fileName = initialRequest.fileName,
@@ -262,6 +263,11 @@ class PlayerActivity : ComponentActivity() {
                     onSelectAudioTrack = ::selectAudioTrack,
                     onSelectSubtitleTrack = ::selectSubtitleTrack,
                     onSetSubtitlesEnabled = ::setSubtitlesEnabled,
+                    onUpdateSubtitleStyle = { style ->
+                        val safe = style.sanitized()
+                        positionStore.saveSubtitleStyle(safe)
+                        uiState = uiState.copy(subtitleStyle = safe)
+                    },
                     onImportLocalSubtitle = {
                         runCatching {
                             openSubtitleLauncher.launch(arrayOf("*/*"))

@@ -1,9 +1,13 @@
 package dev.koft.veladl.player
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.CaptionStyleCompat
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES
 import dev.koft.veladl.domain.model.TorrentFileEntry
@@ -317,4 +321,44 @@ object SubtitleSupport {
 
     internal fun sanitizeFileName(name: String): String =
         name.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_").take(120).ifBlank { "sub.srt" }
+
+    private val subtitleTypeface: Typeface by lazy {
+        Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun toCaptionStyleCompat(preset: SubtitleStylePreset): CaptionStyleCompat = when (preset) {
+        SubtitleStylePreset.OUTLINE -> CaptionStyleCompat(
+            Color.WHITE,
+            Color.TRANSPARENT,
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            Color.BLACK,
+            subtitleTypeface,
+        )
+        SubtitleStylePreset.SHADOW -> CaptionStyleCompat(
+            Color.WHITE,
+            Color.TRANSPARENT,
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            0xD9000000.toInt(),
+            subtitleTypeface,
+        )
+        SubtitleStylePreset.TRANSLUCENT_BOX -> CaptionStyleCompat(
+            Color.WHITE,
+            0x99000000.toInt(),
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_NONE,
+            Color.TRANSPARENT,
+            subtitleTypeface,
+        )
+        SubtitleStylePreset.YELLOW_OUTLINE -> CaptionStyleCompat(
+            0xFFFFE082.toInt(),
+            Color.TRANSPARENT,
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            Color.BLACK,
+            subtitleTypeface,
+        )
+    }
 }

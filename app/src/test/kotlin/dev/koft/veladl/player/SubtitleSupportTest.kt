@@ -217,4 +217,98 @@ class SubtitleSupportTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `SubtitleStyleConfig defaults, sanitization, sizing, and padding behave consistently`() {
+        val defaultStyle = SubtitleStyleConfig()
+        assertEquals(SubtitleStylePreset.OUTLINE, defaultStyle.preset)
+        assertEquals(19f, defaultStyle.fontSizeSp, 0.001f)
+        assertEquals(0.08f, defaultStyle.bottomMarginPercent, 0.001f)
+        assertTrue(defaultStyle.applyEmbeddedStyles)
+
+        // Preset name fallback
+        assertEquals(SubtitleStylePreset.SHADOW, SubtitleStylePreset.fromName("SHADOW"))
+        assertEquals(SubtitleStylePreset.TRANSLUCENT_BOX, SubtitleStylePreset.fromName("TRANSLUCENT_BOX"))
+        assertEquals(SubtitleStylePreset.YELLOW_OUTLINE, SubtitleStylePreset.fromName("YELLOW_OUTLINE"))
+        assertEquals(SubtitleStylePreset.OUTLINE, SubtitleStylePreset.fromName("UNKNOWN"))
+        assertEquals(SubtitleStylePreset.OUTLINE, SubtitleStylePreset.fromName(null))
+
+        // Out-of-range and non-finite sanitization
+        val clampedHigh = SubtitleStyleConfig(fontSizeSp = 99f, bottomMarginPercent = 0.9f).sanitized()
+        assertEquals(SubtitleStyleConfig.MAX_FONT_SIZE_SP, clampedHigh.fontSizeSp, 0.001f)
+        assertEquals(SubtitleStyleConfig.MAX_BOTTOM_MARGIN_PERCENT, clampedHigh.bottomMarginPercent, 0.001f)
+
+        val clampedNan = SubtitleStyleConfig(fontSizeSp = Float.NaN, bottomMarginPercent = Float.POSITIVE_INFINITY).sanitized()
+        assertEquals(SubtitleStyleConfig.DEFAULT_FONT_SIZE_SP, clampedNan.fontSizeSp, 0.001f)
+        assertEquals(SubtitleStyleConfig.DEFAULT_BOTTOM_MARGIN_PERCENT, clampedNan.bottomMarginPercent, 0.001f)
+
+        // Landscape keeps exact sp, portrait scales down cleanly and clamps at MIN_FONT_SIZE_SP
+        assertEquals(20f, SubtitleStyleConfig(fontSizeSp = 20f).effectiveTextSizeSp(isLandscape = true), 0.001f)
+        assertEquals(16.8f, SubtitleStyleConfig(fontSizeSp = 20f).effectiveTextSizeSp(isLandscape = false), 0.001f)
+        assertEquals(
+            SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+            SubtitleStyleConfig(fontSizeSp = 12f).effectiveTextSizeSp(isLandscape = false),
+            0.001f,
+        )
+
+        // Bottom padding clears controls while honoring higher user margins and PiP override
+        assertEquals(
+            0.06f,
+            defaultStyle.effectiveBottomPaddingFraction(
+                isInPipMode = true,
+                controlsVisible = true,
+                isLocked = false,
+                panelOpen = false,
+                isLandscape = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0.24f,
+            defaultStyle.effectiveBottomPaddingFraction(
+                isInPipMode = false,
+                controlsVisible = true,
+                isLocked = false,
+                panelOpen = false,
+                isLandscape = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0.18f,
+            defaultStyle.effectiveBottomPaddingFraction(
+                isInPipMode = false,
+                controlsVisible = true,
+                isLocked = false,
+                panelOpen = false,
+                isLandscape = false,
+            ),
+            0.001f,
+        )
+        // While style/subtitle drawer is open, preview uses the user's configured margin directly
+        assertEquals(
+            0.08f,
+            defaultStyle.effectiveBottomPaddingFraction(
+                isInPipMode = false,
+                controlsVisible = true,
+                isLocked = false,
+                panelOpen = true,
+                isLandscape = true,
+            ),
+            0.001f,
+        )
+        // User margin above controls floor wins even when controls are visible
+        val highMargin = SubtitleStyleConfig(bottomMarginPercent = 0.27f)
+        assertEquals(
+            0.27f,
+            highMargin.effectiveBottomPaddingFraction(
+                isInPipMode = false,
+                controlsVisible = true,
+                isLocked = false,
+                panelOpen = false,
+                isLandscape = true,
+            ),
+            0.001f,
+        )
+    }
 }
