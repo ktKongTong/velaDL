@@ -92,13 +92,8 @@ internal fun PlaybackSectionCard(
     preferredPlayerLabel: String,
     onToggleUseBuiltinPlayer: (Boolean) -> Unit,
     onEditPreferredPlayer: () -> Unit,
-    onEditOpenSubtitles: () -> Unit,
+    onOpenSubtitles: () -> Unit,
 ) {
-    val openSubtitlesSummary = when {
-        settings.openSubtitlesApiKey.isBlank() -> "未配置"
-        settings.openSubtitlesUsername.isNotBlank() && settings.openSubtitlesPassword.isNotBlank() -> "已配置 · 账号"
-        else -> "已配置 · 匿名"
-    }
     SettingsTonalCard {
         SettingsToggleRow(
             title = "内置播放器",
@@ -111,10 +106,9 @@ internal fun PlaybackSectionCard(
         SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
-            title = "OpenSubtitles 字幕",
+            title = "字幕",
             icon = Icons.Rounded.Subtitles,
-            value = openSubtitlesSummary,
-            onClick = onEditOpenSubtitles,
+            onClick = onOpenSubtitles,
         )
 
         SettingsDivider(insetStartDp = 52)

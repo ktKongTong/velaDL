@@ -173,7 +173,12 @@ class OpenSubtitlesClientTest {
                 okHttpClient = OkHttpClient(),
                 json = json,
                 configProvider = {
-                    OpenSubtitlesConfig(apiKey = "key-1", username = "kt", password = "secret")
+                    OpenSubtitlesConfig(
+                        authMode = OpenSubtitlesAuthMode.ACCOUNT,
+                        apiKey = "key-1",
+                        username = "kt",
+                        password = "secret",
+                    )
                 },
                 userAgent = "velaDL vTest",
                 baseUrlOverride = baseUrl,
@@ -259,7 +264,14 @@ class OpenSubtitlesClientTest {
             val acctClient = OpenSubtitlesClient(
                 okHttpClient = OkHttpClient(),
                 json = json,
-                configProvider = { OpenSubtitlesConfig(apiKey = "k", username = "u", password = "p") },
+                configProvider = {
+                    OpenSubtitlesConfig(
+                        authMode = OpenSubtitlesAuthMode.ACCOUNT,
+                        apiKey = "k",
+                        username = "u",
+                        password = "p",
+                    )
+                },
                 baseUrlOverride = baseUrl,
             )
             val ok = acctClient.downloadToCache(candidate, tempDir)
@@ -320,5 +332,35 @@ class OpenSubtitlesClientTest {
         val backToXl = s3.switchProvider(OnlineSubtitleProviderId.XUNLEI)
         assertTrue(backToXl.hasSearched)
         assertEquals(listOf(xlItem), backToXl.results)
+    }
+
+    @Test
+    fun `api key auth mode ignores leftover account credentials and skips login`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("/api/v1").toString().trimEnd('/')
+            server.enqueue(MockResponse.Builder().code(200).body("""{"data":[]}""").build())
+            val client = OpenSubtitlesClient(
+                okHttpClient = OkHttpClient(),
+                json = json,
+                configProvider = {
+                    OpenSubtitlesConfig(
+                        authMode = OpenSubtitlesAuthMode.API_KEY,
+                        apiKey = "only-key",
+                        username = "stale-user",
+                        password = "stale-password",
+                    )
+                },
+                baseUrlOverride = baseUrl,
+            )
+            assertTrue(client.search(SubtitleSearchRequest(query = "Matrix")).isSuccess)
+            val req = server.takeRequest()
+            assertEquals("/api/v1/subtitles", req.url.encodedPath)
+            assertEquals("only-key", req.headers["Api-Key"])
+            assertNull(req.headers["Authorization"])
+        } finally {
+            server.close()
+        }
     }
 }

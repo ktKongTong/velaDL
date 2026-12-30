@@ -12,12 +12,10 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 @Immutable
 data class OnlineSubtitleCandidate(
@@ -302,7 +300,7 @@ class XunleiSubtitleClient(
 
         val item = withContext(Dispatchers.IO) {
             val (resolvedName, contentBytes) = if (looksLikeZip(rawBytes) || candidate.ext.equals("zip", ignoreCase = true)) {
-                extractFirstSubtitleFromZip(rawBytes)
+                extractFirstSubtitleFromZip(rawBytes, MAX_SUBTITLE_BYTES, MAX_ZIP_ENTRIES)
                     ?: error("压缩包内未找到支持的文本字幕")
             } else {
                 val ext = resolveExtension(candidate.ext, candidate.name, candidate.url)
@@ -339,42 +337,6 @@ class XunleiSubtitleClient(
         throw ce
     } catch (t: Throwable) {
         Result.failure(t)
-    }
-
-    private fun looksLikeZip(bytes: ByteArray): Boolean =
-        bytes.size >= 4 &&
-            bytes[0] == 0x50.toByte() &&
-            bytes[1] == 0x4B.toByte() &&
-            bytes[2] == 0x03.toByte() &&
-            bytes[3] == 0x04.toByte()
-
-    private fun extractFirstSubtitleFromZip(zipBytes: ByteArray): Pair<String, ByteArray>? {
-        var fallback: Pair<String, ByteArray>? = null
-        var entryCount = 0
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            while (entryCount < MAX_ZIP_ENTRIES) {
-                val entry = zis.nextEntry ?: break
-                entryCount++
-                if (entry.isDirectory) continue
-                val baseName = entry.name.replace('\\', '/').substringAfterLast('/')
-                if (baseName.isBlank() || baseName.contains("..") || !SubtitleSupport.isSupportedTextSubtitle(baseName)) {
-                    continue
-                }
-                val lang = SubtitleSupport.guessSubtitleLanguage(baseName)
-                val isPreferredZh = lang == "zh-Hans" || lang == "zh"
-                // Skip decompressing non-Chinese entries once a fallback subtitle is already captured.
-                if (fallback != null && !isPreferredZh) {
-                    continue
-                }
-                val bytes = readBoundedBytes(zis, MAX_SUBTITLE_BYTES)
-                if (bytes.isEmpty()) continue
-                if (isPreferredZh) {
-                    return baseName to bytes
-                }
-                fallback = baseName to bytes
-            }
-        }
-        return fallback
     }
 
     private fun resolveExtension(ext: String, name: String, url: String): String {

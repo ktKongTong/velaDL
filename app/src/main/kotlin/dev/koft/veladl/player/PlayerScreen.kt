@@ -2591,9 +2591,8 @@ private fun SubtitlesPanelContent(
 
             SubtitlePanelTab.ONLINE -> {
                 val activeProvider = onlineSubtitles.activeProviderId
-                val providerNeedsKey = activeProvider == OnlineSubtitleProviderId.OPENSUBTITLES &&
-                    !onlineSubtitles.openSubtitlesConfigured
-                // Provider switcher chips: Xunlei vs OpenSubtitles.
+                val providerNeedsKey = !onlineSubtitles.isProviderConfigured(activeProvider)
+                // Provider switcher chips: Xunlei / OpenSubtitles / ASSRT.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2613,9 +2612,10 @@ private fun SubtitlesPanelContent(
                                 .clickable {
                                     onSelectOnlineSubtitleProvider(provider)
                                     val targetState = onlineSubtitles.stateFor(provider)
-                                    val needsKey = provider == OnlineSubtitleProviderId.OPENSUBTITLES &&
-                                        !onlineSubtitles.openSubtitlesConfigured
-                                    if (!needsKey && !targetState.hasSearched && !targetState.isSearching) {
+                                    if (onlineSubtitles.isProviderConfigured(provider) &&
+                                        !targetState.hasSearched &&
+                                        !targetState.isSearching
+                                    ) {
                                         onSearchOnlineSubtitles(searchQuery)
                                     }
                                 }
@@ -2721,7 +2721,7 @@ private fun SubtitlesPanelContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "未配置 OpenSubtitles API Key\n请前往 设置 → 播放 → OpenSubtitles 字幕 配置",
+                                text = "未配置 ${activeProvider.displayName}\n请前往 设置 → 播放 → 字幕 配置",
                                 color = Color.White.copy(alpha = 0.6f),
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center,

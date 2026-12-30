@@ -28,7 +28,13 @@ interface SettingsRepository {
     suspend fun resetDownloadParameters()
     suspend fun setUseBuiltinPlayer(enabled: Boolean) {}
     suspend fun setPreferredPlayerPackage(packageName: String)
-    suspend fun setOpenSubtitlesConfig(apiKey: String, username: String, password: String) {}
+    suspend fun setOpenSubtitlesConfig(
+        authMode: String,
+        apiKey: String,
+        username: String,
+        password: String,
+    ) {}
+    suspend fun setAssrtApiToken(token: String) {}
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()

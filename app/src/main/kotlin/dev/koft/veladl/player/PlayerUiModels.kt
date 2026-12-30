@@ -149,7 +149,7 @@ data class OnlineSubtitleProviderState(
 data class OnlineSubtitleUiState(
     val query: String = "",
     val activeProviderId: OnlineSubtitleProviderId = OnlineSubtitleProviderId.XUNLEI,
-    val openSubtitlesConfigured: Boolean = false,
+    val configuredProviders: Set<OnlineSubtitleProviderId> = setOf(OnlineSubtitleProviderId.XUNLEI),
     val hasSearched: Boolean = false,
     val isSearching: Boolean = false,
     val downloadingId: String? = null,
@@ -158,6 +158,8 @@ data class OnlineSubtitleUiState(
     val errorMessage: String? = null,
     val providerStates: Map<OnlineSubtitleProviderId, OnlineSubtitleProviderState> = emptyMap(),
 ) {
+    fun isProviderConfigured(providerId: OnlineSubtitleProviderId): Boolean =
+        providerId == OnlineSubtitleProviderId.XUNLEI || providerId in configuredProviders
     fun stateFor(providerId: OnlineSubtitleProviderId): OnlineSubtitleProviderState =
         providerStates[providerId] ?: if (providerId == activeProviderId) {
             OnlineSubtitleProviderState(

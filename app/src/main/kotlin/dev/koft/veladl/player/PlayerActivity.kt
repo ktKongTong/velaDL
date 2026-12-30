@@ -78,6 +78,7 @@ class PlayerActivity : ComponentActivity() {
     private val settingsRepository: SettingsRepository by inject()
     private val xunleiSubtitleClient: XunleiSubtitleClient by inject()
     private val openSubtitlesClient: OpenSubtitlesClient by inject()
+    private val assrtSubtitleClient: AssrtSubtitleClient by inject()
     private val xunleiHeatmapClient: XunleiHeatmapClient by inject()
     private val playbackHistoryStore: PlaybackHistoryStore by inject()
 
@@ -331,12 +332,18 @@ class PlayerActivity : ComponentActivity() {
         startTelemetryPolling()
         lifecycleScope.launch {
             settingsRepository.settings
-                .map { it.openSubtitlesApiKey.isNotBlank() }
+                .map { s ->
+                    buildSet {
+                        add(OnlineSubtitleProviderId.XUNLEI)
+                        if (s.openSubtitlesApiKey.isNotBlank()) add(OnlineSubtitleProviderId.OPENSUBTITLES)
+                        if (s.assrtApiToken.isNotBlank()) add(OnlineSubtitleProviderId.ASSRT)
+                    }
+                }
                 .distinctUntilChanged()
                 .collect { configured ->
                     uiState = uiState.copy(
                         onlineSubtitles = uiState.onlineSubtitles.copy(
-                            openSubtitlesConfigured = configured,
+                            configuredProviders = configured,
                         ),
                     )
                 }
@@ -465,7 +472,7 @@ class PlayerActivity : ComponentActivity() {
                     title = nextReq.title,
                 ),
                 activeProviderId = uiState.onlineSubtitles.activeProviderId,
-                openSubtitlesConfigured = uiState.onlineSubtitles.openSubtitlesConfigured,
+                configuredProviders = uiState.onlineSubtitles.configuredProviders,
             ),
             telemetry = PlayerStreamTelemetry(isStreaming = !nextReq.isLocalFile),
             heatmapPoints = emptyList(),
@@ -1454,7 +1461,7 @@ class PlayerActivity : ComponentActivity() {
         if (externalSubtitles.any { it.id == savedId }) return
         val providerId = OnlineSubtitleProviderId.fromWireId(saved.onlineProvider)
         val hasRef = when (providerId) {
-            OnlineSubtitleProviderId.OPENSUBTITLES -> saved.onlineFileId != null
+            OnlineSubtitleProviderId.OPENSUBTITLES, OnlineSubtitleProviderId.ASSRT -> saved.onlineFileId != null
             OnlineSubtitleProviderId.XUNLEI -> !saved.onlineUrl.isNullOrBlank()
         }
         if (!hasRef) return
@@ -1689,6 +1696,7 @@ class PlayerActivity : ComponentActivity() {
     private fun subtitleProviderFor(providerId: OnlineSubtitleProviderId): SubtitleProvider = when (providerId) {
         OnlineSubtitleProviderId.XUNLEI -> xunleiSubtitleClient
         OnlineSubtitleProviderId.OPENSUBTITLES -> openSubtitlesClient
+        OnlineSubtitleProviderId.ASSRT -> assrtSubtitleClient
     }
 
     private fun selectOnlineSubtitleProvider(providerId: OnlineSubtitleProviderId) {
@@ -1710,7 +1718,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        if (providerId == OnlineSubtitleProviderId.OPENSUBTITLES && !uiState.onlineSubtitles.openSubtitlesConfigured) {
+        if (!uiState.onlineSubtitles.isProviderConfigured(providerId)) {
             uiState = uiState.copy(
                 onlineSubtitles = uiState.onlineSubtitles.copy(query = query).withProviderState(
                     providerId = providerId,
@@ -1743,6 +1751,7 @@ class PlayerActivity : ComponentActivity() {
                 when (providerId) {
                     OnlineSubtitleProviderId.XUNLEI -> resolveXunleiCidIfReady(req) to null
                     OnlineSubtitleProviderId.OPENSUBTITLES -> null to resolveOpenSubtitlesMovieHashIfReady(req)
+                    OnlineSubtitleProviderId.ASSRT -> null to null
                 }
             }
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch

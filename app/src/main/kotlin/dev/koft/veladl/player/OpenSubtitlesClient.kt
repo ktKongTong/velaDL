@@ -21,15 +21,36 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 
+enum class OpenSubtitlesAuthMode(
+    val wireValue: String,
+    val label: String,
+) {
+    API_KEY("api_key", "仅 API Key"),
+    ACCOUNT("account", "API Key + 账号"),
+    ;
+
+    companion object {
+        fun resolve(raw: String?, username: String, password: String): OpenSubtitlesAuthMode = when (raw?.trim()?.lowercase()) {
+            API_KEY.wireValue -> API_KEY
+            ACCOUNT.wireValue -> ACCOUNT
+            else -> if (username.isNotBlank() && password.isNotBlank()) ACCOUNT else API_KEY
+        }
+    }
+}
+
 data class OpenSubtitlesConfig(
+    val authMode: OpenSubtitlesAuthMode = OpenSubtitlesAuthMode.API_KEY,
     val apiKey: String = "",
     val username: String = "",
     val password: String = "",
 ) {
     val isConfigured: Boolean get() = apiKey.isNotBlank()
-    val hasAccount: Boolean get() = username.isNotBlank() && password.isNotBlank()
+    val hasAccount: Boolean
+        get() = authMode == OpenSubtitlesAuthMode.ACCOUNT &&
+            username.isNotBlank() &&
+            password.isNotBlank()
 
-    internal fun fingerprint(): String = "$apiKey\u0000$username\u0000$password"
+    internal fun fingerprint(): String = "${authMode.wireValue}\u0000$apiKey\u0000$username\u0000$password"
 }
 
 /**
@@ -183,7 +204,7 @@ class OpenSubtitlesClient(
     override suspend fun search(request: SubtitleSearchRequest): Result<List<OnlineSubtitleCandidate>> = try {
         val config = configProvider()
         if (!config.isConfigured) {
-            error("请先在设置 → 播放中配置 OpenSubtitles API Key")
+            error("请先在设置 → 播放 → 字幕中配置 OpenSubtitles API Key")
         }
         val trimmedQuery = request.query.trim()
         val validHash = request.movieHash?.trim()?.lowercase(Locale.US)
@@ -251,7 +272,7 @@ class OpenSubtitlesClient(
     ): Result<PlayerSubtitleItem> = try {
         val config = configProvider()
         if (!config.isConfigured) {
-            error("请先在设置 → 播放中配置 OpenSubtitles API Key")
+            error("请先在设置 → 播放 → 字幕中配置 OpenSubtitles API Key")
         }
         val fileId = candidate.remoteFileId
             ?: error("无效的 OpenSubtitles 字幕 ID")
@@ -318,7 +339,10 @@ class OpenSubtitlesClient(
         if (!config.isConfigured) {
             error("请输入 OpenSubtitles API Key")
         }
-        if (config.hasAccount) {
+        if (config.authMode == OpenSubtitlesAuthMode.ACCOUNT) {
+            if (config.username.isBlank() || config.password.isBlank()) {
+                error("请填写 OpenSubtitles 用户名和密码，或切换为「仅 API Key」")
+            }
             val resp = performLogin(config)
             val tier = if (resp.user?.vip == true) "VIP" else resp.user?.level?.takeIf(String::isNotBlank) ?: "普通账号"
             val quota = resp.user?.allowedDownloads?.let { " · 今日额度 $it" }.orEmpty()
