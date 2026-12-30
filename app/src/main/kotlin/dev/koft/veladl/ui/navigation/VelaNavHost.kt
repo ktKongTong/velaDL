@@ -93,6 +93,7 @@ import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.UpdateCheckResult
 import dev.koft.veladl.ui.screens.settings.AboutDetailScreen
 import dev.koft.veladl.ui.screens.settings.BackupDetailScreen
+import dev.koft.veladl.ui.screens.settings.SubtitleProvidersDetailScreen
 import dev.koft.veladl.ui.screens.settings.AppUpdateSheet
 import dev.koft.veladl.ui.screens.settings.EnginePluginsDetailScreen
 import dev.koft.veladl.ui.screens.settings.PluginStoreDetailScreen
@@ -344,6 +345,7 @@ fun VelaAppShell(
                         onOpenSources = { detailStack.add("sources") },
                         onOpenEnginePlugins = { detailStack.add("engine_plugins") },
                         onOpenTrackers = { detailStack.add("trackers") },
+                        onOpenSubtitles = { detailStack.add("subtitles") },
                         onOpenBackup = { detailStack.add("backup") },
                         onOpenAbout = { detailStack.add("about") },
                         viewModel = settingsViewModel,
@@ -477,6 +479,15 @@ fun VelaAppShell(
                                             onBack = popTopDetail,
                                         )
                                     }
+
+                                    "subtitles" -> SubtitleProvidersDetailScreen(
+                                        settings = sourcesUiState.settings,
+                                        onSaveOpenSubtitles = settingsViewModel::setOpenSubtitlesConfig,
+                                        onProbeOpenSubtitles = settingsViewModel::testOpenSubtitlesConfig,
+                                        onSaveAssrtToken = settingsViewModel::setAssrtApiToken,
+                                        onProbeAssrtToken = settingsViewModel::testAssrtApiToken,
+                                        onBack = popTopDetail,
+                                    )
 
                                     "about" -> AboutDetailScreen(
                                         autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,

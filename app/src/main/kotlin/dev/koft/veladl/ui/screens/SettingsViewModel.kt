@@ -36,6 +36,10 @@ import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.CellularDownloadGuard
 import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.player.AssrtSubtitleClient
+import dev.koft.veladl.player.OpenSubtitlesAuthMode
+import dev.koft.veladl.player.OpenSubtitlesClient
+import dev.koft.veladl.player.OpenSubtitlesConfig
 import dev.koft.veladl.engine.EngineDescriptor
 import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
@@ -94,6 +98,8 @@ class SettingsViewModel(
     private val appUpdateInstaller: AppUpdateInstaller,
     private val pluginIndexClient: PluginIndexClient,
     val backupManager: BackupManager,
+    private val openSubtitlesClient: OpenSubtitlesClient,
+    private val assrtSubtitleClient: AssrtSubtitleClient,
 ) : ViewModel() {
     val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
     val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
@@ -319,6 +325,40 @@ class SettingsViewModel(
             settingsRepository.setPreferredPlayerPackage(packageName)
         }
     }
+
+    fun setOpenSubtitlesConfig(
+        authMode: String,
+        apiKey: String,
+        username: String,
+        password: String,
+    ) {
+        viewModelScope.launch {
+            settingsRepository.setOpenSubtitlesConfig(authMode, apiKey, username, password)
+        }
+    }
+
+    suspend fun testOpenSubtitlesConfig(
+        authMode: String,
+        apiKey: String,
+        username: String,
+        password: String,
+    ): Result<String> = openSubtitlesClient.verifyConfig(
+        OpenSubtitlesConfig(
+            authMode = OpenSubtitlesAuthMode.resolve(authMode, username, password),
+            apiKey = apiKey,
+            username = username,
+            password = password,
+        ),
+    )
+
+    fun setAssrtApiToken(token: String) {
+        viewModelScope.launch {
+            settingsRepository.setAssrtApiToken(token)
+        }
+    }
+
+    suspend fun testAssrtApiToken(token: String): Result<String> =
+        assrtSubtitleClient.verifyToken(token)
 
     fun setPreferTcpSpeed(enabled: Boolean) {
         viewModelScope.launch {

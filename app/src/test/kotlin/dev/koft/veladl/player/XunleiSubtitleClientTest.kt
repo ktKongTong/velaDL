@@ -341,4 +341,34 @@ class XunleiSubtitleClientTest {
         val emptyFile = File.createTempFile("vela_cid_empty", ".bin").apply { deleteOnExit() }
         assertNull(XunleiCidHasher.computeCidFromFile(emptyFile))
     }
+
+    @Test
+    fun `buildDefaultQuery keeps raw filename without extension and falls back to title`() {
+        assertEquals(
+            "[Group] FX战士久留美 S01E01 [1080p]",
+            XunleiSubtitleClient.buildDefaultQuery("[Group] FX战士久留美 S01E01 [1080p].mkv", "Fallback"),
+        )
+        assertEquals(
+            "Fallback Title",
+            XunleiSubtitleClient.buildDefaultQuery("   ", "Fallback Title.mp4"),
+        )
+        assertEquals("", XunleiSubtitleClient.buildDefaultQuery("", "  "))
+    }
+
+    @Test
+    fun `buildFallbackQuery formats string episode without throwing`() {
+        assertEquals(
+            "FX战士久留美 S01E01",
+            XunleiSubtitleClient.buildFallbackQuery("[Group] FX战士久留美 S01E01 [1080p].mkv", ""),
+        )
+        assertEquals(
+            "Show Name S02E01-02",
+            XunleiSubtitleClient.buildFallbackQuery("Show.Name.S02E01-E02.1080p.WEB-DL.mkv", ""),
+        )
+        assertEquals(
+            "FX战士久留美",
+            XunleiSubtitleClient.buildFallbackQuery("[Group] FX战士久留美 - 01 [1080p].mkv", ""),
+        )
+        assertNull(XunleiSubtitleClient.buildFallbackQuery("", ""))
+    }
 }

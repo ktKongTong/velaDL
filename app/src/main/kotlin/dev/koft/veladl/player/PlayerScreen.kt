@@ -214,6 +214,7 @@ fun PlayerScreen(
     onUpdateSubtitleStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitleProvider: (OnlineSubtitleProviderId) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
     onPreviousEpisode: () -> Unit,
@@ -1146,6 +1147,7 @@ fun PlayerScreen(
                             onImportLocalSubtitle()
                         },
                         onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                        onSelectOnlineSubtitleProvider = onSelectOnlineSubtitleProvider,
                         onSelectOnlineSubtitle = onSelectOnlineSubtitle,
                         onSelectEpisode = { ep ->
                             activeSheet = null
@@ -1180,6 +1182,7 @@ fun PlayerScreen(
                             onImportLocalSubtitle()
                         },
                         onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                        onSelectOnlineSubtitleProvider = onSelectOnlineSubtitleProvider,
                         onSelectOnlineSubtitle = onSelectOnlineSubtitle,
                         onSelectEpisode = { ep ->
                             activeSheet = null
@@ -1281,6 +1284,7 @@ private fun PlayerOverlayPanelContent(
     onUpdateSubtitleStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitleProvider: (OnlineSubtitleProviderId) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
     onClosePanel: () -> Unit,
@@ -1302,6 +1306,7 @@ private fun PlayerOverlayPanelContent(
                 },
                 onImportSubtitle = onImportLocalSubtitle,
                 onSearchOnlineSubtitles = onSearchOnlineSubtitles,
+                onSelectOnlineSubtitleProvider = onSelectOnlineSubtitleProvider,
                 onSelectOnlineSubtitle = onSelectOnlineSubtitle,
             )
         }
@@ -2357,6 +2362,7 @@ private fun SubtitlesPanelContent(
     onSelectSubtitle: (PlayerTrackOption) -> Unit,
     onImportSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
+    onSelectOnlineSubtitleProvider: (OnlineSubtitleProviderId) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
 ) {
     val enabled = !subtitlesDisabled
@@ -2584,7 +2590,48 @@ private fun SubtitlesPanelContent(
             }
 
             SubtitlePanelTab.ONLINE -> {
-                // Search bar for Xunlei subtitle API.
+                val activeProvider = onlineSubtitles.activeProviderId
+                val providerNeedsKey = !onlineSubtitles.isProviderConfigured(activeProvider)
+                // Provider switcher chips: Xunlei / OpenSubtitles / ASSRT.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OnlineSubtitleProviderId.entries.forEach { provider ->
+                        val selected = provider == activeProvider
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                    else Color.White.copy(alpha = 0.08f),
+                                )
+                                .clickable {
+                                    onSelectOnlineSubtitleProvider(provider)
+                                    val targetState = onlineSubtitles.stateFor(provider)
+                                    if (onlineSubtitles.isProviderConfigured(provider) &&
+                                        !targetState.hasSearched &&
+                                        !targetState.isSearching
+                                    ) {
+                                        onSearchOnlineSubtitles(searchQuery)
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = provider.displayName,
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+                // Search bar for active subtitle provider.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2659,6 +2706,28 @@ private fun SubtitlesPanelContent(
                 }
 
                 when {
+                    providerNeedsKey -> {
+                        Box(
+                            modifier = if (isSideDrawer) {
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 28.dp)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "未配置 ${activeProvider.displayName}\n请前往 设置 → 播放 → 字幕 配置",
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                     onlineSubtitles.isSearching -> {
                         Box(
                             modifier = if (isSideDrawer) {
@@ -2730,7 +2799,11 @@ private fun SubtitlesPanelContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (onlineSubtitles.hasSearched) "未找到匹配字幕" else "输入关键词搜索迅雷字幕",
+                                text = if (onlineSubtitles.hasSearched) {
+                                    "未找到匹配字幕"
+                                } else {
+                                    "输入关键词搜索${activeProvider.displayName}字幕"
+                                },
                                 color = Color.White.copy(alpha = 0.52f),
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center,

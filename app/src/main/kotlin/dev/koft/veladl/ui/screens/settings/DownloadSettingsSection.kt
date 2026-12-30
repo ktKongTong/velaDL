@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Upload
@@ -91,6 +92,7 @@ internal fun PlaybackSectionCard(
     preferredPlayerLabel: String,
     onToggleUseBuiltinPlayer: (Boolean) -> Unit,
     onEditPreferredPlayer: () -> Unit,
+    onOpenSubtitles: () -> Unit,
 ) {
     SettingsTonalCard {
         SettingsToggleRow(
@@ -99,6 +101,14 @@ internal fun PlaybackSectionCard(
             subtitle = "支持长按倍速、滑动变速、画中画与外挂字幕",
             checked = settings.useBuiltinPlayer,
             onCheckedChange = onToggleUseBuiltinPlayer,
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "字幕",
+            icon = Icons.Rounded.Subtitles,
+            onClick = onOpenSubtitles,
         )
 
         SettingsDivider(insetStartDp = 52)

@@ -52,6 +52,10 @@ import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.network.AndroidNetworkMonitor
 import dev.koft.veladl.network.NetworkMonitor
+import dev.koft.veladl.player.AssrtSubtitleClient
+import dev.koft.veladl.player.OpenSubtitlesAuthMode
+import dev.koft.veladl.player.OpenSubtitlesClient
+import dev.koft.veladl.player.OpenSubtitlesConfig
 import dev.koft.veladl.player.PlaybackHistoryStore
 import dev.koft.veladl.player.XunleiHeatmapClient
 import dev.koft.veladl.player.XunleiSubtitleClient
@@ -262,6 +266,36 @@ val appModule = module {
     single { DownloadTaskManager(androidContext(), get(), get(), get()) }
     single { LocalStreamServer(get(), get(), get()) }
     single { XunleiSubtitleClient(get(), get()) }
+    single {
+        val settingsRepo: SettingsRepository = get()
+        OpenSubtitlesClient(
+            okHttpClient = get(),
+            json = get(),
+            configProvider = {
+                val s = settingsRepo.settings.first()
+                OpenSubtitlesConfig(
+                    authMode = OpenSubtitlesAuthMode.resolve(
+                        raw = s.openSubtitlesAuthMode,
+                        username = s.openSubtitlesUsername,
+                        password = s.openSubtitlesPassword,
+                    ),
+                    apiKey = s.openSubtitlesApiKey,
+                    username = s.openSubtitlesUsername,
+                    password = s.openSubtitlesPassword,
+                )
+            },
+            userAgent = "velaDL v${dev.koft.veladl.BuildConfig.VERSION_NAME}",
+        )
+    }
+    single {
+        val settingsRepo: SettingsRepository = get()
+        AssrtSubtitleClient(
+            okHttpClient = get(),
+            json = get(),
+            tokenProvider = { settingsRepo.settings.first().assrtApiToken },
+            userAgent = "velaDL v${dev.koft.veladl.BuildConfig.VERSION_NAME}",
+        )
+    }
     single { XunleiHeatmapClient(get(), get()) }
     single { AppToastController() }
     single { AppNoticeChannel() }
@@ -270,5 +304,5 @@ val appModule = module {
 
     viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

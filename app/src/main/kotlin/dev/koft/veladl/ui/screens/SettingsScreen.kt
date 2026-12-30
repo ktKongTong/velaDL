@@ -88,6 +88,7 @@ fun SettingsScreen(
     onOpenSources: () -> Unit = {},
     onOpenEnginePlugins: () -> Unit = {},
     onOpenTrackers: () -> Unit = {},
+    onOpenSubtitles: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
@@ -234,6 +235,7 @@ fun SettingsScreen(
                     preferredPlayerLabel = preferredLabel,
                     onToggleUseBuiltinPlayer = viewModel::setUseBuiltinPlayer,
                     onEditPreferredPlayer = { showPreferredPlayerSheet = true },
+                    onOpenSubtitles = onOpenSubtitles,
                 )
             }
 

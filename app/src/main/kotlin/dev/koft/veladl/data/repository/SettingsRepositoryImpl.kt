@@ -66,6 +66,16 @@ class SettingsRepositoryImpl(
     override suspend fun setPreferredPlayerPackage(packageName: String) =
         dataStore.setPreferredPlayerPackage(packageName)
 
+    override suspend fun setOpenSubtitlesConfig(
+        authMode: String,
+        apiKey: String,
+        username: String,
+        password: String,
+    ) = dataStore.setOpenSubtitlesConfig(authMode, apiKey, username, password)
+
+    override suspend fun setAssrtApiToken(token: String) =
+        dataStore.setAssrtApiToken(token)
+
     override suspend fun addSearchHistory(query: String) =
         dataStore.addSearchHistory(query)
 

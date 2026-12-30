@@ -48,6 +48,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import dev.koft.veladl.R
 import dev.koft.veladl.domain.model.TaskStatus
+import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.server.LocalStreamServer
@@ -58,6 +59,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,7 +75,10 @@ class PlayerActivity : ComponentActivity() {
     private val downloadTaskManager: DownloadTaskManager by inject()
     private val localStreamServer: LocalStreamServer by inject()
     private val taskRepository: TaskRepository by inject()
+    private val settingsRepository: SettingsRepository by inject()
     private val xunleiSubtitleClient: XunleiSubtitleClient by inject()
+    private val openSubtitlesClient: OpenSubtitlesClient by inject()
+    private val assrtSubtitleClient: AssrtSubtitleClient by inject()
     private val xunleiHeatmapClient: XunleiHeatmapClient by inject()
     private val playbackHistoryStore: PlaybackHistoryStore by inject()
 
@@ -324,6 +330,24 @@ class PlayerActivity : ComponentActivity() {
         prepareAndLoadMedia(initialRequest)
         startProgressPolling()
         startTelemetryPolling()
+        lifecycleScope.launch {
+            settingsRepository.settings
+                .map { s ->
+                    buildSet {
+                        add(OnlineSubtitleProviderId.XUNLEI)
+                        if (s.openSubtitlesApiKey.isNotBlank()) add(OnlineSubtitleProviderId.OPENSUBTITLES)
+                        if (s.assrtApiToken.isNotBlank()) add(OnlineSubtitleProviderId.ASSRT)
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { configured ->
+                    uiState = uiState.copy(
+                        onlineSubtitles = uiState.onlineSubtitles.copy(
+                            configuredProviders = configured,
+                        ),
+                    )
+                }
+        }
 
         setContent {
             VelaTheme(darkTheme = true, dynamicColor = false) {
@@ -391,6 +415,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     },
                     onSearchOnlineSubtitles = ::searchOnlineSubtitles,
+                    onSelectOnlineSubtitleProvider = ::selectOnlineSubtitleProvider,
                     onSelectOnlineSubtitle = ::selectOnlineSubtitle,
                     onSelectEpisode = ::switchEpisode,
                     onPreviousEpisode = { shiftEpisode(-1) },
@@ -446,6 +471,8 @@ class PlayerActivity : ComponentActivity() {
                     fileName = nextReq.fileName,
                     title = nextReq.title,
                 ),
+                activeProviderId = uiState.onlineSubtitles.activeProviderId,
+                configuredProviders = uiState.onlineSubtitles.configuredProviders,
             ),
             telemetry = PlayerStreamTelemetry(isStreaming = !nextReq.isLocalFile),
             heatmapPoints = emptyList(),
@@ -1316,13 +1343,15 @@ class PlayerActivity : ComponentActivity() {
                 isLocalFile = true,
             )
             externalSubtitles.add(0, restoredItem)
-            if (!saved.onlineUrl.isNullOrBlank()) {
+            if (!saved.onlineUrl.isNullOrBlank() || saved.onlineFileId != null) {
                 onlineSubtitleMetaById[savedId] = OnlineSubtitleCandidate(
                     id = savedId,
                     name = saved.onlineName?.takeIf { it.isNotBlank() } ?: restoredItem.label,
-                    url = saved.onlineUrl,
+                    url = saved.onlineUrl.orEmpty(),
                     ext = saved.onlineExt.orEmpty(),
                     languages = listOfNotNull(saved.language),
+                    providerId = OnlineSubtitleProviderId.fromWireId(saved.onlineProvider).wireId,
+                    remoteFileId = saved.onlineFileId,
                 )
             }
             return savedId to false
@@ -1430,19 +1459,26 @@ class PlayerActivity : ComponentActivity() {
         if (saved.disabled || !saved.isExternal) return
         val savedId = saved.trackId?.takeIf { it.isNotBlank() } ?: return
         if (externalSubtitles.any { it.id == savedId }) return
-        val onlineUrl = saved.onlineUrl?.takeIf { it.isNotBlank() } ?: return
+        val providerId = OnlineSubtitleProviderId.fromWireId(saved.onlineProvider)
+        val hasRef = when (providerId) {
+            OnlineSubtitleProviderId.OPENSUBTITLES, OnlineSubtitleProviderId.ASSRT -> saved.onlineFileId != null
+            OnlineSubtitleProviderId.XUNLEI -> !saved.onlineUrl.isNullOrBlank()
+        }
+        if (!hasRef) return
 
         val candidate = OnlineSubtitleCandidate(
             id = savedId,
             name = saved.onlineName?.takeIf { it.isNotBlank() } ?: saved.label.orEmpty(),
-            url = onlineUrl,
+            url = saved.onlineUrl.orEmpty(),
             ext = saved.onlineExt.orEmpty(),
             languages = listOfNotNull(saved.language),
+            providerId = providerId.wireId,
+            remoteFileId = saved.onlineFileId,
         )
         autoSubtitleJob?.cancel()
         autoSubtitleJob = lifecycleScope.launch {
             val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
-            val result = xunleiSubtitleClient.downloadToCache(candidate, cacheDir)
+            val result = subtitleProviderFor(providerId).downloadToCache(candidate, cacheDir)
             if (isDestroyed || request?.positionKey != req.positionKey || userChangedSubtitleThisItem) return@launch
             result.onSuccess { item ->
                 onlineSubtitleMetaById[item.id] = candidate
@@ -1581,6 +1617,8 @@ class PlayerActivity : ComponentActivity() {
                 onlineUrl = onlineMeta?.url,
                 onlineName = onlineMeta?.name,
                 onlineExt = onlineMeta?.ext,
+                onlineProvider = onlineMeta?.providerId,
+                onlineFileId = onlineMeta?.remoteFileId,
             )
         } else {
             SavedSubtitleSelection(
@@ -1611,6 +1649,8 @@ class PlayerActivity : ComponentActivity() {
             onlineUrl = onlineCandidate?.url,
             onlineName = onlineCandidate?.name,
             onlineExt = onlineCandidate?.ext,
+            onlineProvider = onlineCandidate?.providerId,
+            onlineFileId = onlineCandidate?.remoteFileId,
         )
         savedSubtitleSelection = selection
         persistSubtitleSelection(positionKey, request?.taskId.orEmpty(), selection)
@@ -1653,8 +1693,22 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun subtitleProviderFor(providerId: OnlineSubtitleProviderId): SubtitleProvider = when (providerId) {
+        OnlineSubtitleProviderId.XUNLEI -> xunleiSubtitleClient
+        OnlineSubtitleProviderId.OPENSUBTITLES -> openSubtitlesClient
+        OnlineSubtitleProviderId.ASSRT -> assrtSubtitleClient
+    }
+
+    private fun selectOnlineSubtitleProvider(providerId: OnlineSubtitleProviderId) {
+        if (uiState.onlineSubtitles.activeProviderId == providerId) return
+        uiState = uiState.copy(
+            onlineSubtitles = uiState.onlineSubtitles.switchProvider(providerId),
+        )
+    }
+
     private fun searchOnlineSubtitles(rawQuery: String) {
         val req = request ?: return
+        val providerId = uiState.onlineSubtitles.activeProviderId
         val query = rawQuery.trim()
             .ifBlank { XunleiSubtitleClient.buildDefaultQuery(req.fileName, req.title) }
         val defaultQuery = XunleiSubtitleClient.buildDefaultQuery(req.fileName, req.title)
@@ -1664,48 +1718,83 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
+        if (!uiState.onlineSubtitles.isProviderConfigured(providerId)) {
+            uiState = uiState.copy(
+                onlineSubtitles = uiState.onlineSubtitles.copy(query = query).withProviderState(
+                    providerId = providerId,
+                    providerState = OnlineSubtitleProviderState(
+                        hasSearched = false,
+                        isSearching = false,
+                        results = emptyList(),
+                        errorMessage = null,
+                    ),
+                ),
+            )
+            return
+        }
+
         onlineSubtitleSearchJob?.cancel()
+        val prevState = uiState.onlineSubtitles.stateFor(providerId)
         uiState = uiState.copy(
-            onlineSubtitles = uiState.onlineSubtitles.copy(
-                query = query,
-                hasSearched = true,
-                isSearching = true,
-                errorMessage = null,
+            onlineSubtitles = uiState.onlineSubtitles.copy(query = query).withProviderState(
+                providerId = providerId,
+                providerState = prevState.copy(
+                    hasSearched = true,
+                    isSearching = true,
+                    errorMessage = null,
+                ),
             ),
         )
 
         onlineSubtitleSearchJob = lifecycleScope.launch {
-            val cid = withContext(Dispatchers.IO) {
-                resolveXunleiCidIfReady(req)
+            val (cid, hashPair) = withContext(Dispatchers.IO) {
+                when (providerId) {
+                    OnlineSubtitleProviderId.XUNLEI -> resolveXunleiCidIfReady(req) to null
+                    OnlineSubtitleProviderId.OPENSUBTITLES -> null to resolveOpenSubtitlesMovieHashIfReady(req)
+                    OnlineSubtitleProviderId.ASSRT -> null to null
+                }
             }
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch
 
-            val result = xunleiSubtitleClient.search(
-                query = query,
-                cid = cid,
-                fallbackQuery = fallbackQuery,
+            val result = subtitleProviderFor(providerId).search(
+                SubtitleSearchRequest(
+                    query = query,
+                    fallbackQuery = fallbackQuery,
+                    fileName = req.fileName,
+                    xunleiCid = cid,
+                    movieHash = hashPair?.first,
+                    movieByteSize = hashPair?.second,
+                ),
             )
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch
 
             result.onSuccess { candidates ->
                 val mountedIds = externalSubtitles.mapTo(HashSet()) { it.id }
+                val mergedDownloaded = uiState.onlineSubtitles.downloadedIds +
+                    candidates.mapNotNull { c -> c.id.takeIf { it in mountedIds } }
                 uiState = uiState.copy(
                     onlineSubtitles = uiState.onlineSubtitles.copy(
                         query = query,
-                        hasSearched = true,
-                        isSearching = false,
-                        results = candidates,
-                        downloadedIds = candidates.mapNotNull { c -> c.id.takeIf { it in mountedIds } }.toSet(),
-                        errorMessage = null,
+                        downloadedIds = mergedDownloaded,
+                    ).withProviderState(
+                        providerId = providerId,
+                        providerState = OnlineSubtitleProviderState(
+                            hasSearched = true,
+                            isSearching = false,
+                            results = candidates,
+                            errorMessage = null,
+                        ),
                     ),
                 )
             }.onFailure { err ->
                 uiState = uiState.copy(
-                    onlineSubtitles = uiState.onlineSubtitles.copy(
-                        query = query,
-                        hasSearched = true,
-                        isSearching = false,
-                        errorMessage = err.message ?: "搜索字幕失败",
+                    onlineSubtitles = uiState.onlineSubtitles.copy(query = query).withProviderState(
+                        providerId = providerId,
+                        providerState = prevState.copy(
+                            hasSearched = true,
+                            isSearching = false,
+                            errorMessage = err.message ?: "搜索字幕失败",
+                        ),
                     ),
                 )
             }
@@ -1721,17 +1810,17 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
+        val providerId = OnlineSubtitleProviderId.fromWireId(candidate.providerId)
         onlineSubtitleDownloadJob?.cancel()
         uiState = uiState.copy(
             onlineSubtitles = uiState.onlineSubtitles.copy(
                 downloadingId = candidate.id,
-                errorMessage = null,
             ),
         )
 
         onlineSubtitleDownloadJob = lifecycleScope.launch {
             val cacheDir = SubtitleSupport.subtitleCacheDir(this@PlayerActivity, req.positionKey)
-            val result = xunleiSubtitleClient.downloadToCache(candidate, cacheDir)
+            val result = subtitleProviderFor(providerId).downloadToCache(candidate, cacheDir)
             if (isDestroyed || request?.positionKey != req.positionKey) return@launch
 
             result.onSuccess { item ->
@@ -1760,6 +1849,35 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private suspend fun resolveOpenSubtitlesMovieHashIfReady(req: PlayerRequest): Pair<String, Long>? {
+        if (req.isLocalFile) {
+            val file = runCatching { File(Uri.parse(req.sourceUri).path ?: "") }.getOrNull() ?: return null
+            return OpenSubtitlesMovieHasher.computeHashFromFile(file)
+        }
+        if (req.taskId.isBlank()) return null
+        val task = runCatching { taskRepository.getTask(req.taskId.lowercase()) }.getOrNull() ?: return null
+        val entry = task.files.firstOrNull { it.index == req.fileIndex } ?: return null
+        val localFile = downloadTaskManager.resolveCompletedLocalFile(task, entry)
+        if (localFile != null) {
+            return OpenSubtitlesMovieHasher.computeHashFromFile(localFile)
+        }
+        val size = entry.sizeBytes
+        if (size < OpenSubtitlesMovieHasher.MIN_HASH_FILE_BYTES) return null
+        val chunk = OpenSubtitlesMovieHasher.HASH_CHUNK_BYTES
+        val tailOffset = size - chunk
+        val headReady = downloadTaskManager.isRangeLocallyReady(task.infoHash, entry.index, 0L, chunk)
+        val tailReady = downloadTaskManager.isRangeLocallyReady(task.infoHash, entry.index, tailOffset, chunk)
+        if (!headReady || !tailReady) return null
+        val isStale = { isDestroyed || request?.positionKey != req.positionKey }
+        val head = downloadTaskManager.readRange(task.infoHash, entry.index, 0L, chunk, isStale, timeoutMs = 1_500L)
+            ?: return null
+        val tail = downloadTaskManager.readRange(task.infoHash, entry.index, tailOffset, chunk, isStale, timeoutMs = 1_500L)
+            ?: return null
+        if (head.size < chunk || tail.size < chunk) return null
+        val hash = OpenSubtitlesMovieHasher.computeHash(size, head, tail) ?: return null
+        return hash to size
     }
 
     private suspend fun resolveXunleiCidIfReady(req: PlayerRequest): String? {
