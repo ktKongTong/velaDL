@@ -1002,27 +1002,43 @@ fun PlayerScreen(
                     modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp)),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .width(136.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(26.dp),
                             strokeWidth = 2.6.dp,
                             color = Color.White,
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         val effectiveSpeed = state.telemetry.downloadSpeedBytes.takeIf { it > 0L }
                             ?: state.playerReadSpeedBytes
-                        val bufLabel = if (effectiveSpeed > 0L) {
-                            "正在缓冲 ${state.bufferingPercent}% · ↓ ${formatSpeed(effectiveSpeed)}"
-                        } else {
-                            "正在缓冲 ${state.bufferingPercent}%"
-                        }
                         Text(
-                            text = bufLabel,
-                            color = Color.White.copy(alpha = 0.9f),
-                            fontSize = 12.sp,
+                            text = "正在缓冲 ${state.bufferingPercent}%",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
                         )
+                        if (state.telemetry.isStreaming || effectiveSpeed > 0L) {
+                            Text(
+                                text = if (effectiveSpeed > 0L) "↓ ${formatSpeed(effectiveSpeed)}" else "↓ --",
+                                color = Color.White.copy(alpha = 0.68f),
+                                style = TextStyle(
+                                    fontSize = 11.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
