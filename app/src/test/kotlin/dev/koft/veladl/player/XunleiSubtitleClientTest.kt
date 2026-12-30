@@ -194,7 +194,65 @@ class XunleiSubtitleClientTest {
             assertEquals("srt", list[0].ext)
             assertEquals(listOf("简体中文"), list[0].languages)
             assertEquals("", list[0].extraName)
-            assertEquals(0, list[0].score)
+            assertEquals(0.0, list[0].score, 0.0)
+            assertEquals(0.0, list[0].fingerprintScore, 0.0)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `search parses floating point fingerprint score, score, and duration and preserves ranking`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val responseJson = """
+                {
+                  "code": 0,
+                  "data": [
+                    {
+                      "cid": "1111111111111111111111111111111111111111",
+                      "url": "$baseUrl/sub/lower.srt",
+                      "ext": "srt",
+                      "name": "Movie.Lower.srt",
+                      "duration": 316579.5,
+                      "languages": ["简体中文"],
+                      "score": 8.5,
+                      "fingerprintf_score": 23.09,
+                      "fingerprintf_status": "success"
+                    },
+                    {
+                      "cid": "2222222222222222222222222222222222222222",
+                      "url": "$baseUrl/sub/higher.srt",
+                      "ext": "srt",
+                      "name": "Movie.Higher.srt",
+                      "duration": 316580,
+                      "languages": ["简体中文"],
+                      "score": 9.25,
+                      "fingerprintf_score": 23.85,
+                      "fingerprintf_status": "success"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            server.enqueue(MockResponse.Builder().code(200).body(responseJson).build())
+
+            val client = XunleiSubtitleClient(OkHttpClient(), json, baseUrl = baseUrl)
+            val result = client.search(query = "Movie")
+            assertTrue(result.isSuccess)
+            val list = result.getOrThrow()
+            assertEquals(2, list.size)
+            assertEquals("Movie.Higher.srt", list[0].name)
+            assertEquals(23.85, list[0].fingerprintScore, 0.0001)
+            assertEquals(9.25, list[0].score, 0.0001)
+            assertEquals(316580L, list[0].durationMs)
+            assertTrue(list[0].isExactMatch)
+            assertEquals("Movie.Lower.srt", list[1].name)
+            assertEquals(23.09, list[1].fingerprintScore, 0.0001)
+            assertEquals(8.5, list[1].score, 0.0001)
+            assertEquals(316579L, list[1].durationMs)
+            assertTrue(list[1].isExactMatch)
         } finally {
             server.close()
         }

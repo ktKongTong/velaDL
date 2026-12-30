@@ -35,11 +35,11 @@ data class OnlineSubtitleCandidate(
     val ext: String,
     val languages: List<String> = emptyList(),
     val extraName: String = "",
-    val score: Int = 0,
-    val fingerprintScore: Int = 0,
+    val score: Double = 0.0,
+    val fingerprintScore: Double = 0.0,
     val durationMs: Long = 0L,
 ) {
-    val isExactMatch: Boolean get() = fingerprintScore > 0
+    val isExactMatch: Boolean get() = fingerprintScore > 0.0
 
     fun displayDetail(): String = buildList {
         if (isExactMatch) add("精确匹配")
@@ -69,11 +69,11 @@ private data class XunleiSubtitleDto(
     val url: String? = null,
     val ext: String? = null,
     val name: String? = null,
-    val duration: Long? = null,
+    val duration: Double? = null,
     val languages: List<String?>? = null,
     val source: Int? = null,
-    val score: Int? = null,
-    @SerialName("fingerprintf_score") val fingerprintScore: Int? = null,
+    val score: Double? = null,
+    @SerialName("fingerprintf_score") val fingerprintScore: Double? = null,
     @SerialName("extra_name") val extraName: String? = null,
 )
 
@@ -233,9 +233,9 @@ class XunleiSubtitleClient(
                     ext = ext,
                     languages = dto.languages.orEmpty().mapNotNull { it?.trim()?.takeIf(String::isNotBlank) },
                     extraName = dto.extraName?.trim().orEmpty(),
-                    score = dto.score ?: 0,
-                    fingerprintScore = dto.fingerprintScore ?: 0,
-                    durationMs = (dto.duration ?: 0L).coerceAtLeast(0L),
+                    score = dto.score?.takeIf { it.isFinite() } ?: 0.0,
+                    fingerprintScore = dto.fingerprintScore?.takeIf { it.isFinite() } ?: 0.0,
+                    durationMs = dto.duration?.takeIf { it.isFinite() && it > 0.0 }?.toLong() ?: 0L,
                 )
             }
             .sortedWith(
