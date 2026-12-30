@@ -30,19 +30,15 @@ class PluginSourceOrderingTest {
     }
 
     @Test
-    fun `moveSourceId handles top, up, down, and boundary no-ops`() {
+    fun `reorderItems moves element cleanly and ignores invalid or noop indices`() {
         val ids = listOf("a", "b", "c", "d")
 
-        assertEquals(listOf("c", "a", "b", "d"), PluginRegistry.moveSourceId(ids, "c", SourceMoveAction.TOP))
-        assertEquals(listOf("a", "b", "c", "d"), PluginRegistry.moveSourceId(ids, "a", SourceMoveAction.TOP))
-
-        assertEquals(listOf("a", "c", "b", "d"), PluginRegistry.moveSourceId(ids, "c", SourceMoveAction.UP))
-        assertEquals(listOf("a", "b", "c", "d"), PluginRegistry.moveSourceId(ids, "a", SourceMoveAction.UP))
-
-        assertEquals(listOf("a", "c", "b", "d"), PluginRegistry.moveSourceId(ids, "b", SourceMoveAction.DOWN))
-        assertEquals(listOf("a", "b", "c", "d"), PluginRegistry.moveSourceId(ids, "d", SourceMoveAction.DOWN))
-
-        assertEquals(listOf("a", "b", "c", "d"), PluginRegistry.moveSourceId(ids, "missing", SourceMoveAction.TOP))
+        assertEquals(listOf("b", "c", "a", "d"), PluginRegistry.reorderItems(ids, 0, 2))
+        assertEquals(listOf("c", "a", "b", "d"), PluginRegistry.reorderItems(ids, 2, 0))
+        assertEquals(listOf("a", "c", "b", "d"), PluginRegistry.reorderItems(ids, 1, 2))
+        assertEquals(ids, PluginRegistry.reorderItems(ids, 1, 1))
+        assertEquals(ids, PluginRegistry.reorderItems(ids, -1, 2))
+        assertEquals(ids, PluginRegistry.reorderItems(ids, 1, 10))
     }
 
     @Test

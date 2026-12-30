@@ -1,9 +1,11 @@
 package dev.koft.veladl.ui.screens.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,25 +27,30 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.NetworkCheck
-import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,11 +59,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.koft.veladl.data.plugin.SourceMoveAction
+import androidx.compose.ui.zIndex
+import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginConfigFieldSpec
 import dev.koft.veladl.domain.plugin.PluginInstanceConfig
@@ -74,10 +88,13 @@ import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppDetailScaffold
 import dev.koft.veladl.ui.components.AppSheetAction
 import dev.koft.veladl.ui.components.LocalAppToastController
+import dev.koft.veladl.ui.components.LocalPrismSurfaceLevel
 import dev.koft.veladl.ui.components.PluginSourceIcon
 import dev.koft.veladl.ui.components.PrismSection
 import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.components.PrismText
+import dev.koft.veladl.ui.components.prismGroupItemShape
+import dev.koft.veladl.ui.components.prismSurfaceColor
 
 /**
  * Source plugin management detail page (full page inside rootBackdrop layer, not a sheet).
@@ -89,7 +106,7 @@ internal fun SourcesDetailScreen(
     manifestsById: Map<String, PluginManifest>,
     userPluginIds: Set<String>,
     onToggleSource: (String, Boolean) -> Unit,
-    onMoveSource: (String, SourceMoveAction) -> Unit = { _, _ -> },
+    onSaveSourceOrder: (List<String>) -> Unit = {},
     onProbeMirror: suspend (SearchSource) -> SourceProbeState,
     onSaveConfig: (sourceId: String, config: Map<String, String>) -> Unit,
     onRemovePlugin: (pluginId: String) -> Unit,
@@ -101,10 +118,31 @@ internal fun SourcesDetailScreen(
     val toast = LocalAppToastController.current
     val scope = rememberCoroutineScope()
     val liquidMenu = LocalLiquidMenuController.current
+    val haptic = LocalHapticFeedback.current
 
     var editingSourceId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var pendingRemove by remember { mutableStateOf<SearchSource?>(null) }
+    var isSorting by remember { mutableStateOf(false) }
+    var orderedSources by remember { mutableStateOf(sources) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val rowHeights = remember { mutableStateMapOf<String, Float>() }
+
+    LaunchedEffect(sources, draggingId) {
+        if (draggingId == null) {
+            orderedSources = sources
+        }
+        if (sources.size <= 1 && isSorting) {
+            isSorting = false
+        }
+    }
+
+    BackHandler(enabled = isSorting) {
+        draggingId = null
+        dragOffsetY = 0f
+        isSorting = false
+    }
 
 
     val filePicker = rememberLauncherForActivityResult(
@@ -120,33 +158,77 @@ internal fun SourcesDetailScreen(
     }
 
     AppDetailScaffold(
-        title = "搜索源",
-        onBack = onBack,
+        title = if (isSorting) "排序搜索源" else "搜索源",
+        onBack = {
+            if (isSorting) {
+                draggingId = null
+                dragOffsetY = 0f
+                isSorting = false
+            } else {
+                onBack()
+            }
+        },
         actions = { backdrop ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiquidButton(
-                    backdrop = backdrop,
-                    contentDescription = "插件仓库",
-                    onClick = onOpenPluginStore,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloudDownload,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                LiquidButton(
-                    backdrop = backdrop,
-                    contentDescription = "添加插件",
-                    onClick = { showAddDialog = true },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp),
-                    )
+                if (isSorting) {
+                    LiquidButton(
+                        backdrop = backdrop,
+                        contentDescription = "完成排序",
+                        onClick = {
+                            draggingId = null
+                            dragOffsetY = 0f
+                            isSorting = false
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                } else {
+                    if (sources.size > 1) {
+                        LiquidButton(
+                            backdrop = backdrop,
+                            contentDescription = "排序搜索源",
+                            onClick = {
+                                orderedSources = sources
+                                isSorting = true
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapVert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                    LiquidButton(
+                        backdrop = backdrop,
+                        contentDescription = "插件仓库",
+                        onClick = onOpenPluginStore,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDownload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    LiquidButton(
+                        backdrop = backdrop,
+                        contentDescription = "添加插件",
+                        onClick = { showAddDialog = true },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         },
@@ -156,99 +238,252 @@ internal fun SourcesDetailScreen(
             contentPadding = PaddingValues(top = topContentPadding, bottom = 24.dp),
         ) {
             item(key = "source_list") {
-                val primaryValueColor = MaterialTheme.colorScheme.primary
-                PrismSection(title = null, isFirst = true) {
-                    sources.forEachIndexed { index, source ->
-                        val manifest = manifestsById[source.id]
-                        val loadedPlugin = loadedPlugins.firstOrNull { it.id == source.id }
-                        val needsConfig = manifest?.isConfigured(source.config) == false
-                        val subtitleText = if (manifest?.multiInstance == true) {
-                            val count = PluginManifest.parseInstances(source.config).size
-                            if (count == 0) "待配置实例" else "已配置 $count 个实例"
-                        } else if (needsConfig) {
-                            "待配置接口地址"
-                        } else {
-                            source.config["baseUrl"]?.trim()?.removePrefix("https://")
-                                ?.removePrefix("http://")?.removeSuffix("/")
-                        }
-                        var rowBounds = Rect.Zero
-                        actionRow(
-                            key = source.id,
-                            title = source.name,
-                            subtitle = subtitleText,
-                            value = if (needsConfig) "待配置" else null,
-                            valueColor = primaryValueColor,
-                            showChevron = false,
-                            leading = {
-                                PluginSourceIcon(
-                                    plugin = loadedPlugin,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            },
-                            modifier = Modifier.onGloballyPositioned { rowBounds = it.boundsInRoot() },
-                            trailing = {
-                                LiquidSwitch(
-                                    checked = source.enabled,
-                                    onCheckedChange = { checked ->
-                                        if (checked && needsConfig) editingSourceId = source.id
-                                        else onToggleSource(source.id, checked)
+                if (isSorting) {
+                    val containerColor = prismSurfaceColor(LocalPrismSurfaceLevel.current.next)
+                    val onSurface = MaterialTheme.colorScheme.onSurface
+                    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+                    val separatorColor = onSurface.copy(alpha = 0.14f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PrismSpacing.pageMargin),
+                    ) {
+                        orderedSources.forEachIndexed { index, source ->
+                            key(source.id) {
+                                val loadedPlugin = loadedPlugins.firstOrNull { it.id == source.id }
+                                val shape = prismGroupItemShape(index, orderedSources.size).shape()
+                                val isDragging = draggingId == source.id
+                                val subtitleText = source.config["baseUrl"]?.trim()
+                                    ?.removePrefix("https://")
+                                    ?.removePrefix("http://")
+                                    ?.removeSuffix("/")
+                                Surface(
+                                    shape = shape,
+                                    color = if (isDragging) {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    } else {
+                                        containerColor
                                     },
-                                )
-                            },
-                            onLongClick = {
-                                if (rowBounds != Rect.Zero) {
-                                    val menuItems = buildList {
-                                        if (index > 0) {
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "置顶",
-                                                    icon = Icons.Rounded.VerticalAlignTop,
-                                                    onClick = { onMoveSource(source.id, SourceMoveAction.TOP) },
-                                                ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .zIndex(if (isDragging) 1f else 0f)
+                                        .graphicsLayer {
+                                            translationY = if (isDragging) dragOffsetY else 0f
+                                            shadowElevation = if (isDragging) 14f else 0f
+                                            scaleX = if (isDragging) 1.02f else 1f
+                                            scaleY = if (isDragging) 1.02f else 1f
+                                        }
+                                        .onSizeChanged { rowHeights[source.id] = it.height.toFloat() },
+                                ) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            PluginSourceIcon(
+                                                plugin = loadedPlugin,
+                                                modifier = Modifier.size(28.dp),
                                             )
-                                            add(
-                                                LiquidMenuItem(
-                                                    label = "上移",
-                                                    icon = Icons.Rounded.ArrowUpward,
-                                                    onClick = { onMoveSource(source.id, SourceMoveAction.UP) },
-                                                ),
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = source.name,
+                                                    style = PrismText.body,
+                                                    color = if (source.enabled) {
+                                                        onSurface
+                                                    } else {
+                                                        onSurfaceVariant.copy(alpha = 0.72f)
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (!subtitleText.isNullOrBlank()) {
+                                                    Text(
+                                                        text = subtitleText,
+                                                        style = PrismText.subheadline,
+                                                        color = onSurfaceVariant.copy(alpha = 0.8f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .pointerInput(source.id) {
+                                                        detectDragGestures(
+                                                            onDragStart = {
+                                                                draggingId = source.id
+                                                                dragOffsetY = 0f
+                                                                haptic.performHapticFeedback(
+                                                                    HapticFeedbackType.TextHandleMove,
+                                                                )
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                if (draggingId != source.id) return@detectDragGestures
+                                                                dragOffsetY += dragAmount.y
+                                                                val currentIndex = orderedSources.indexOfFirst {
+                                                                    it.id == source.id
+                                                                }
+                                                                if (currentIndex < 0) return@detectDragGestures
+                                                                if (dragOffsetY > 0f &&
+                                                                    currentIndex < orderedSources.lastIndex
+                                                                ) {
+                                                                    val nextHeight =
+                                                                        rowHeights[orderedSources[currentIndex + 1].id]
+                                                                            ?: 0f
+                                                                    if (nextHeight > 0f &&
+                                                                        dragOffsetY > nextHeight / 2f
+                                                                    ) {
+                                                                        orderedSources = PluginRegistry.reorderItems(
+                                                                            orderedSources,
+                                                                            currentIndex,
+                                                                            currentIndex + 1,
+                                                                        )
+                                                                        dragOffsetY -= nextHeight
+                                                                        haptic.performHapticFeedback(
+                                                                            HapticFeedbackType.TextHandleMove,
+                                                                        )
+                                                                    }
+                                                                } else if (dragOffsetY < 0f && currentIndex > 0) {
+                                                                    val prevHeight =
+                                                                        rowHeights[orderedSources[currentIndex - 1].id]
+                                                                            ?: 0f
+                                                                    if (prevHeight > 0f &&
+                                                                        -dragOffsetY > prevHeight / 2f
+                                                                    ) {
+                                                                        orderedSources = PluginRegistry.reorderItems(
+                                                                            orderedSources,
+                                                                            currentIndex,
+                                                                            currentIndex - 1,
+                                                                        )
+                                                                        dragOffsetY += prevHeight
+                                                                        haptic.performHapticFeedback(
+                                                                            HapticFeedbackType.TextHandleMove,
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            onDragEnd = {
+                                                                if (draggingId == source.id) {
+                                                                    val finalIds = orderedSources.map { it.id }
+                                                                    draggingId = null
+                                                                    dragOffsetY = 0f
+                                                                    onSaveSourceOrder(finalIds)
+                                                                }
+                                                            },
+                                                            onDragCancel = {
+                                                                if (draggingId == source.id) {
+                                                                    val finalIds = orderedSources.map { it.id }
+                                                                    draggingId = null
+                                                                    dragOffsetY = 0f
+                                                                    onSaveSourceOrder(finalIds)
+                                                                }
+                                                            },
+                                                        )
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DragHandle,
+                                                    contentDescription = "拖动排序",
+                                                    tint = if (isDragging) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        onSurfaceVariant.copy(alpha = 0.72f)
+                                                    },
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                        if (index < orderedSources.lastIndex && !isDragging) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 56.dp),
+                                                thickness = 0.5.dp,
+                                                color = separatorColor,
                                             )
                                         }
-                                        if (index < sources.lastIndex) {
-                                            add(
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = "按住右侧手柄上下拖动即可调整搜索源顺序，退出排序或松手后自动保存。",
+                            style = PrismText.footnote,
+                            color = onSurfaceVariant.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(top = PrismSpacing.footerTopGap),
+                        )
+                    }
+                } else {
+                    val primaryValueColor = MaterialTheme.colorScheme.primary
+                    PrismSection(title = null, isFirst = true) {
+                        sources.forEach { source ->
+                            val manifest = manifestsById[source.id]
+                            val loadedPlugin = loadedPlugins.firstOrNull { it.id == source.id }
+                            val needsConfig = manifest?.isConfigured(source.config) == false
+                            val subtitleText = if (manifest?.multiInstance == true) {
+                                val count = PluginManifest.parseInstances(source.config).size
+                                if (count == 0) "待配置实例" else "已配置 $count 个实例"
+                            } else if (needsConfig) {
+                                "待配置接口地址"
+                            } else {
+                                source.config["baseUrl"]?.trim()?.removePrefix("https://")
+                                    ?.removePrefix("http://")?.removeSuffix("/")
+                            }
+                            var rowBounds = Rect.Zero
+                            actionRow(
+                                key = source.id,
+                                title = source.name,
+                                subtitle = subtitleText,
+                                value = if (needsConfig) "待配置" else null,
+                                valueColor = primaryValueColor,
+                                showChevron = false,
+                                leading = {
+                                    PluginSourceIcon(
+                                        plugin = loadedPlugin,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                },
+                                modifier = Modifier.onGloballyPositioned { rowBounds = it.boundsInRoot() },
+                                trailing = {
+                                    LiquidSwitch(
+                                        checked = source.enabled,
+                                        onCheckedChange = { checked ->
+                                            if (checked && needsConfig) editingSourceId = source.id
+                                            else onToggleSource(source.id, checked)
+                                        },
+                                    )
+                                },
+                                onLongClick = {
+                                    if (rowBounds != Rect.Zero) {
+                                        liquidMenu?.show(
+                                            anchorBoundsInRoot = rowBounds,
+                                            alignEnd = true,
+                                            items = listOf(
                                                 LiquidMenuItem(
-                                                    label = "下移",
-                                                    icon = Icons.Rounded.ArrowDownward,
-                                                    onClick = { onMoveSource(source.id, SourceMoveAction.DOWN) },
+                                                    label = "移除插件",
+                                                    icon = Icons.Rounded.DeleteOutline,
+                                                    isDestructive = true,
+                                                    onClick = { pendingRemove = source },
                                                 ),
-                                            )
-                                        }
-                                        add(
-                                            LiquidMenuItem(
-                                                label = "移除插件",
-                                                icon = Icons.Rounded.DeleteOutline,
-                                                isDestructive = true,
-                                                onClick = { pendingRemove = source },
                                             ),
                                         )
                                     }
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = rowBounds,
-                                        alignEnd = true,
-                                        items = menuItems,
-                                    )
-                                }
-                            },
-                            onClick = { editingSourceId = source.id },
-                        )
-                    }
-                    if (sources.isEmpty()) {
-                        actionRow(
-                            title = "尚未安装搜索源插件",
-                            value = "点击右上角 + 添加",
-                            showChevron = false,
-                            onClick = { showAddDialog = true },
-                        )
+                                },
+                                onClick = { editingSourceId = source.id },
+                            )
+                        }
+                        if (sources.isEmpty()) {
+                            actionRow(
+                                title = "尚未安装搜索源插件",
+                                value = "点击右上角 + 添加",
+                                showChevron = false,
+                                onClick = { showAddDialog = true },
+                            )
+                        }
                     }
                 }
             }

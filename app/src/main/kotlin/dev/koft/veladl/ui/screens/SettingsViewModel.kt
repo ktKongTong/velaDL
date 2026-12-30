@@ -583,12 +583,12 @@ class SettingsViewModel(
         }
     }
 
-    fun moveSource(sourceId: String, action: dev.koft.veladl.data.plugin.SourceMoveAction) {
+    fun saveSourceOrder(order: List<String>) {
         viewModelScope.launch {
+            val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             val currentIds = settingsRepository.settings.first().sources.map { it.id }
-            val nextIds = dev.koft.veladl.data.plugin.PluginRegistry.moveSourceId(currentIds, sourceId, action)
-            if (nextIds != currentIds) {
-                settingsRepository.setSearchSourceOrder(nextIds)
+            if (cleaned.isNotEmpty() && cleaned != currentIds) {
+                settingsRepository.setSearchSourceOrder(cleaned)
             }
         }
     }

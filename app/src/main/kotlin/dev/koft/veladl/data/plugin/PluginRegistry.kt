@@ -489,34 +489,17 @@ class PluginRegistry(
                 .map { it.value }
         }
 
-        fun moveSourceId(
-            currentIds: List<String>,
-            targetId: String,
-            action: SourceMoveAction,
-        ): List<String> {
-            val cleaned = currentIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            val index = cleaned.indexOf(targetId)
-            if (index < 0 || cleaned.size <= 1) return cleaned
-            val mutable = cleaned.toMutableList()
-            when (action) {
-                SourceMoveAction.TOP -> {
-                    if (index == 0) return cleaned
-                    val item = mutable.removeAt(index)
-                    mutable.add(0, item)
-                }
-                SourceMoveAction.UP -> {
-                    if (index == 0) return cleaned
-                    val tmp = mutable[index - 1]
-                    mutable[index - 1] = mutable[index]
-                    mutable[index] = tmp
-                }
-                SourceMoveAction.DOWN -> {
-                    if (index >= mutable.lastIndex) return cleaned
-                    val tmp = mutable[index + 1]
-                    mutable[index + 1] = mutable[index]
-                    mutable[index] = tmp
-                }
+        fun <T> reorderItems(
+            items: List<T>,
+            fromIndex: Int,
+            toIndex: Int,
+        ): List<T> {
+            if (fromIndex == toIndex || fromIndex !in items.indices || toIndex !in items.indices) {
+                return items
             }
+            val mutable = items.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
             return mutable
         }
 
@@ -531,10 +514,4 @@ class PluginRegistry(
             return enabledSourceIds.first()
         }
     }
-}
-
-enum class SourceMoveAction {
-    TOP,
-    UP,
-    DOWN,
 }
