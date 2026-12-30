@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
@@ -151,6 +153,7 @@ internal fun AboutDetailScreen(
     val issuesUrl = "$repoUrl/issues"
     val docsUrl = "https://veladl.koft.dev"
     val telegramUrl = "https://t.me/vela_downloader"
+    val qqGroupUrl = "https://qm.qq.com/q/jn9csUbcIw"
 
     fun openExternalUrl(url: String) {
         runCatching { uriHandler.openUri(url) }
@@ -515,6 +518,7 @@ internal fun AboutDetailScreen(
                             Triple("项目", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}", repoUrl to Icons.Rounded.Code),
                             Triple("文档", "veladl.koft.dev", docsUrl to Icons.AutoMirrored.Rounded.MenuBook),
                             Triple("Telegram", "t.me/vela_downloader", telegramUrl to Icons.AutoMirrored.Rounded.Send),
+                            Triple("QQ 群", "499185186", qqGroupUrl to Icons.Rounded.Groups),
                             Triple("问题反馈", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}/issues", issuesUrl to Icons.Rounded.BugReport),
                         )
                         links.forEachIndexed { index, (title, subtitle, urlAndIcon) ->
@@ -603,6 +607,9 @@ internal fun AppUpdateSheet(
             .onFailure { toast?.show("无法打开浏览器") }
     }
 
+    val installedVersionLabel = remember {
+        BuildConfig.RELEASE_TAG.trim().ifEmpty { "v${BuildConfig.VERSION_NAME}" }
+    }
     val hasApkUrl = release.apkDownloadUrls.isNotEmpty()
     val showReleasePageButton = release.htmlUrl.isNotBlank() &&
         release.htmlUrl != release.preferredDownloadUrl
@@ -618,9 +625,10 @@ internal fun AppUpdateSheet(
                 .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Row(
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -628,26 +636,28 @@ internal fun AppUpdateSheet(
                         .background(MaterialTheme.colorScheme.primaryContainer),
                 ) {
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}",
+                        text = "$installedVersionLabel → ${release.tagName}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
-                release.isPrerelease.let { isPre ->
-                    if (isPre) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiaryContainer),
-                        ) {
-                            Text(
-                                text = "Nightly",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
+                if (release.isPrerelease) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                    ) {
+                        Text(
+                            text = "Nightly",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
                     }
                 }
                 release.apkSizeBytes?.takeIf { it > 0L }?.let { bytes ->
@@ -660,6 +670,8 @@ internal fun AppUpdateSheet(
                             text = formatBytes(bytes),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                             color = onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }

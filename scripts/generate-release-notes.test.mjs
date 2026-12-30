@@ -9,6 +9,7 @@ import {
   parseGitHubRepo,
   parseGitLog,
   resolveLlmConfig,
+  selectPreviousTag,
 } from "./generate-release-notes.mjs";
 
 const SAMPLE_RAW_LOG = [
@@ -176,4 +177,45 @@ test("buildFallbackNotes handles empty commit list and parseGitHubRepo handles s
   );
   assert.equal(parseGitHubRepo("git@github.com:ktKongTong/velaDL.git"), "ktKongTong/velaDL");
   assert.equal(parseGitHubRepo("https://github.com/ktKongTong/velaDL.git"), "ktKongTong/velaDL");
+});
+
+test("selectPreviousTag compares stable to previous stable and nightly to nearest tag", () => {
+  const tags = [
+    "v0.1.10-nightly.20261230.7",
+    "v0.1.10-nightly.20261230.6",
+    "v0.1.9",
+    "v0.1.9-nightly.20261229",
+    "v0.1.8",
+  ];
+  const distances = {
+    "v0.1.10-nightly.20261230.6": 2,
+    "v0.1.9": 8,
+    "v0.1.9-nightly.20261229": 20,
+    "v0.1.8": 30,
+  };
+
+  assert.equal(
+    selectPreviousTag("v0.1.10", tags, (t) => distances[t] ?? 999),
+    "v0.1.9",
+  );
+  assert.equal(
+    selectPreviousTag("v0.1.10-nightly.20261230.7", tags, (t) => distances[t] ?? 999),
+    "v0.1.10-nightly.20261230.6",
+  );
+  assert.equal(
+    selectPreviousTag(
+      "v0.1.10-nightly.20261230.6",
+      ["v0.1.10-nightly.20261230.6", "v0.1.9", "v0.1.9-nightly.20261229"],
+      (t) => ({ "v0.1.9": 5, "v0.1.9-nightly.20261229": 12 })[t] ?? 999,
+    ),
+    "v0.1.9",
+  );
+  assert.equal(
+    selectPreviousTag(
+      "v0.1.10-nightly.20261230.7",
+      ["v0.1.10-nightly.20261230.7", "v0.1.10-nightly.20261230.6", "v0.1.9"],
+      (t) => ({ "v0.1.10-nightly.20261230.6": 4, "v0.1.9": 4 })[t] ?? 999,
+    ),
+    "v0.1.10-nightly.20261230.6",
+  );
 });

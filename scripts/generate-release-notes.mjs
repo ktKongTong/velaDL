@@ -438,19 +438,45 @@ function runGit(args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
 }
 
-export function resolvePreviousTag(currentTag, toRef = "HEAD") {
-  const output = runGit(["tag", "--list", "v*", "--sort=-v:refname", "--merged", toRef]);
-  const tags = output
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^v\d+\.\d+\.\d+$/.test(line));
+const STABLE_TAG_RE = /^v\d+\.\d+\.\d+$/;
+const NIGHTLY_TAG_RE = /^v\d+\.\d+\.\d+-nightly\.\d+(?:\.\d+)?$/;
 
-  for (const tag of tags) {
-    if (tag !== currentTag) {
-      return tag;
+export function isNightlyTag(tag) {
+  return NIGHTLY_TAG_RE.test((tag ?? "").trim());
+}
+
+export function selectPreviousTag(currentTag, candidates, distanceFn) {
+  const isNightly = isNightlyTag(currentTag);
+  const eligible = candidates
+    .map((line) => line.trim())
+    .filter((tag) => tag && tag !== currentTag)
+    .filter((tag) => (isNightly ? STABLE_TAG_RE.test(tag) || NIGHTLY_TAG_RE.test(tag) : STABLE_TAG_RE.test(tag)));
+
+  if (eligible.length === 0) return "";
+  if (!isNightly) return eligible[0];
+
+  let bestTag = "";
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const tag of eligible) {
+    const distance = distanceFn(tag);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestTag = tag;
+    } else if (distance === bestDistance && NIGHTLY_TAG_RE.test(tag) && !NIGHTLY_TAG_RE.test(bestTag)) {
+      bestTag = tag;
     }
   }
-  return "";
+  return bestTag;
+}
+
+export function resolvePreviousTag(currentTag, toRef = "HEAD") {
+  const output = runGit(["tag", "--list", "v*", "--sort=-v:refname", "--merged", toRef]);
+  const tags = output.split(/\r?\n/);
+  return selectPreviousTag(currentTag, tags, (tag) => {
+    const count = runGit(["rev-list", "--count", `${tag}..${toRef}`]).trim();
+    const parsed = Number.parseInt(count, 10);
+    return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+  });
 }
 
 function resolveRepo(explicitRepo) {
