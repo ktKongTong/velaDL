@@ -5,6 +5,12 @@ export default defineConfig({
     name: "veladl-docs",
     compatibilityDate: "2026-12-01",
     entrypoint: "./worker/index.mjs",
+    observability: {
+      enabled: true,
+      logs: { enabled: true },
+      traces: { enabled: true, headSamplingRate: 0.05 },
+      issues: { enabled: true },
+    },
     assets: {
       notFoundHandling: "404-page",
       runWorkerFirst: ["/releases/*", "/plugins/*"],
