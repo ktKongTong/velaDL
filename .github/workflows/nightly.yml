@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
 jobs:
   nightly:
     runs-on: ubuntu-latest
@@ -28,18 +32,25 @@ jobs:
           NEXT_VER="${MAJOR}.${MINOR}.${NEXT_PATCH}"
           DATE_STAMP=$(date -u +%Y%m%d)
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          TAG="v${NEXT_VER}-nightly.${DATE_STAMP}"
           if [ -n "$LAST_STABLE_TAG" ]; then
             COMMITS_SINCE=$(git rev-list --count "${LAST_STABLE_TAG}..HEAD")
           else
             COMMITS_SINCE=$(git rev-list --count HEAD)
           fi
           SLOT=$(( COMMITS_SINCE < 1 ? 1 : (COMMITS_SINCE > 7999 ? 7999 : COMMITS_SINCE) ))
+          NAME="${NEXT_VER}-nightly.${DATE_STAMP}.${SLOT}"
+          TAG="v${NAME}"
           CODE=$(( MAJOR * 100000000 + MINOR * 1000000 + NEXT_PATCH * 10000 + SLOT ))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "name=${NEXT_VER}-nightly.${DATE_STAMP}" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Tag ${TAG} already exists; skipping to avoid overwriting R2 cached assets."
+            exit 0
+          fi
 
           LAST_NIGHTLY_TAG=$(git tag --list '*-nightly.*' --sort=-creatordate | head -n 1)
           if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$LAST_NIGHTLY_TAG" ]; then
