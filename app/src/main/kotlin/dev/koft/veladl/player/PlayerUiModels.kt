@@ -155,6 +155,7 @@ data class PlayerUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val bufferingPercent: Int = 0,
+    val playerReadSpeedBytes: Long = 0L,
     val isEnded: Boolean = false,
     val positionMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,

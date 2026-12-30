@@ -153,20 +153,52 @@ object PlayerGestures {
 
     const val BUFFER_TARGET_INITIAL_OR_SEEK_MS = 2_500L
     const val BUFFER_TARGET_REBUFFER_MS = 5_000L
+    private const val MIN_TARGET_BUFFER_BYTES = 256L * 1024L
+    private const val MAX_TARGET_BUFFER_BYTES = 8L * 1024L * 1024L
+    private const val DEFAULT_TARGET_BUFFER_BYTES = 1_500_000L
 
     /**
-     * Computes monotonic buffering percentage from the player's ahead-buffered duration against
-     * ExoPlayer's target playback/rebuffer duration (never file total download progress).
+     * Estimates how many bytes are needed to satisfy [targetBufferMs] using stream bitrate first,
+     * then `fileSizeBytes / durationMs`, and finally a conservative default.
+     */
+    fun estimateTargetBufferBytes(
+        targetBufferMs: Long,
+        videoBitrateBps: Int,
+        audioBitrateBps: Int,
+        fileSizeBytes: Long,
+        durationMs: Long,
+    ): Long {
+        val safeTargetMs = targetBufferMs.coerceAtLeast(1L)
+        val totalBps = (if (videoBitrateBps > 0) videoBitrateBps.toLong() else 0L) +
+            (if (audioBitrateBps > 0) audioBitrateBps.toLong() else 0L)
+        val estimated = when {
+            totalBps > 0L -> ((totalBps / 8.0) * (safeTargetMs / 1000.0)).toLong()
+            fileSizeBytes > 0L && durationMs > 0L -> (fileSizeBytes.toDouble() * safeTargetMs / durationMs).toLong()
+            else -> DEFAULT_TARGET_BUFFER_BYTES
+        }
+        return estimated.coerceIn(MIN_TARGET_BUFFER_BYTES, MAX_TARGET_BUFFER_BYTES)
+    }
+
+    /**
+     * Computes monotonic buffering percentage from both ahead-buffered duration and real bytes
+     * transferred during the active buffering session (never file total download progress).
      */
     fun computeBufferingPercent(
         bufferedPositionMs: Long,
         positionMs: Long,
         targetBufferMs: Long,
         previousPercent: Int,
+        bytesTransferred: Long = 0L,
+        targetBufferBytes: Long = 0L,
     ): Int {
         val queuedMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L)
         val safeTarget = targetBufferMs.coerceAtLeast(1L)
-        val raw = ((queuedMs * 100L) / safeTarget).toInt().coerceIn(0, 99)
-        return maxOf(previousPercent.coerceIn(0, 99), raw)
+        val timeRaw = ((queuedMs * 100L) / safeTarget).toInt().coerceIn(0, 99)
+        val byteRaw = if (targetBufferBytes > 0L && bytesTransferred > 0L) {
+            ((bytesTransferred * 100L) / targetBufferBytes).toInt().coerceIn(0, 99)
+        } else {
+            0
+        }
+        return maxOf(previousPercent.coerceIn(0, 99), timeRaw, byteRaw)
     }
 }

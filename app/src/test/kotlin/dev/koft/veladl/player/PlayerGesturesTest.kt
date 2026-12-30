@@ -111,5 +111,46 @@ class PlayerGesturesTest {
         // Mid-playback rebuffer uses longer 5s target.
         val rebufferTarget = PlayerGestures.BUFFER_TARGET_REBUFFER_MS
         assertEquals(50, PlayerGestures.computeBufferingPercent(12_500L, 10_000L, rebufferTarget, 0))
+
+        // Byte-level progress advances smoothly even when bufferedPosition has not moved yet.
+        assertEquals(
+            25,
+            PlayerGestures.computeBufferingPercent(
+                bufferedPositionMs = 10_000L,
+                positionMs = 10_000L,
+                targetBufferMs = seekTarget,
+                previousPercent = 0,
+                bytesTransferred = 500_000L,
+                targetBufferBytes = 2_000_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `estimateTargetBufferBytes prefers bitrate, falls back to file ratio, and clamps range`() {
+        // 8 Mbps video + 128 kbps audio for 2.5s ≈ 2.54 MB
+        val fromBitrate = PlayerGestures.estimateTargetBufferBytes(
+            targetBufferMs = 2_500L,
+            videoBitrateBps = 8_000_000,
+            audioBitrateBps = 128_000,
+            fileSizeBytes = 0L,
+            durationMs = 0L,
+        )
+        assertEquals(2_540_000L, fromBitrate)
+
+        // 10 GB over 2 hours (7,200s) for 2.5s ≈ 3.47 MB
+        val fromRatio = PlayerGestures.estimateTargetBufferBytes(
+            targetBufferMs = 2_500L,
+            videoBitrateBps = -1,
+            audioBitrateBps = -1,
+            fileSizeBytes = 10_000_000_000L,
+            durationMs = 7_200_000L,
+        )
+        assertEquals(3_472_222L, fromRatio)
+
+        // Default fallback and min/max clamping.
+        assertEquals(1_500_000L, PlayerGestures.estimateTargetBufferBytes(2_500L, -1, -1, 0L, 0L))
+        assertEquals(256L * 1024L, PlayerGestures.estimateTargetBufferBytes(2_500L, 10_000, 0, 0L, 0L))
+        assertEquals(8L * 1024L * 1024L, PlayerGestures.estimateTargetBufferBytes(5_000L, 100_000_000, 0, 0L, 0L))
     }
 }

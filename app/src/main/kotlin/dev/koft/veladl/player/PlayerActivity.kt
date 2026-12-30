@@ -38,8 +38,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -60,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 @OptIn(UnstableApi::class)
@@ -108,11 +112,52 @@ class PlayerActivity : ComponentActivity() {
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
     private var pipReceiverRegistered = false
-    private var isBufferingSessionActive = false
+    @Volatile private var isBufferingSessionActive = false
     private var hasEverReachedReady = false
     private var lastSeekInitiatedAtMs = 0L
     private var currentBufferTargetMs = PlayerGestures.BUFFER_TARGET_INITIAL_OR_SEEK_MS
+    private var activeFileSizeBytes = 0L
+    private val bufferingBytesTransferred = AtomicLong(0L)
+    private val readSpeedWindowBytes = AtomicLong(0L)
+    private val readSpeedWindowStartMs = AtomicLong(0L)
+    @Volatile private var latestPlayerReadSpeedBytes = 0L
     private var lastPersistedSubtitleStyle: SubtitleStyleConfig? = null
+
+    private val streamTransferListener = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+            readSpeedWindowStartMs.compareAndSet(0L, System.currentTimeMillis())
+        }
+
+        override fun onBytesTransferred(
+            source: DataSource,
+            dataSpec: DataSpec,
+            isNetwork: Boolean,
+            bytesTransferred: Int,
+        ) {
+            if (bytesTransferred <= 0) return
+            val delta = bytesTransferred.toLong()
+            if (isBufferingSessionActive) {
+                bufferingBytesTransferred.addAndGet(delta)
+            }
+            val now = System.currentTimeMillis()
+            val windowStart = readSpeedWindowStartMs.get()
+            val accum = readSpeedWindowBytes.addAndGet(delta)
+            if (windowStart <= 0L) {
+                readSpeedWindowStartMs.set(now)
+            } else {
+                val elapsed = now - windowStart
+                if (elapsed >= 500L) {
+                    latestPlayerReadSpeedBytes = (accum * 1000L) / elapsed
+                    readSpeedWindowBytes.set(0L)
+                    readSpeedWindowStartMs.set(now)
+                }
+            }
+        }
+
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+    }
 
     private val openSubtitleLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -148,11 +193,13 @@ class PlayerActivity : ComponentActivity() {
                 playbackState == Player.STATE_READY -> {
                     hasEverReachedReady = true
                     isBufferingSessionActive = false
+                    bufferingBytesTransferred.set(0L)
                     0
                 }
                 isBuffering -> {
                     if (!isBufferingSessionActive) {
                         isBufferingSessionActive = true
+                        bufferingBytesTransferred.set(0L)
                         val isInitialOrSeek = !hasEverReachedReady ||
                             (System.currentTimeMillis() - lastSeekInitiatedAtMs) <= 2_000L
                         currentBufferTargetMs = if (isInitialOrSeek) {
@@ -160,23 +207,14 @@ class PlayerActivity : ComponentActivity() {
                         } else {
                             PlayerGestures.BUFFER_TARGET_REBUFFER_MS
                         }
-                        PlayerGestures.computeBufferingPercent(
-                            bufferedPositionMs = bufMs,
-                            positionMs = posMs,
-                            targetBufferMs = currentBufferTargetMs,
-                            previousPercent = 0,
-                        )
+                        computeCurrentBufferingPercent(bufMs, posMs, durMs = player.duration.coerceAtLeast(0L), previous = 0)
                     } else {
-                        PlayerGestures.computeBufferingPercent(
-                            bufferedPositionMs = bufMs,
-                            positionMs = posMs,
-                            targetBufferMs = currentBufferTargetMs,
-                            previousPercent = uiState.bufferingPercent,
-                        )
+                        computeCurrentBufferingPercent(bufMs, posMs, durMs = player.duration.coerceAtLeast(0L), previous = uiState.bufferingPercent)
                     }
                 }
                 else -> {
                     isBufferingSessionActive = false
+                    bufferingBytesTransferred.set(0L)
                     0
                 }
             }
@@ -261,6 +299,8 @@ class PlayerActivity : ComponentActivity() {
 
         val initialSubtitleStyle = positionStore.loadSubtitleStyle()
         lastPersistedSubtitleStyle = initialSubtitleStyle
+        activeFileSizeBytes = initialRequest.episodes
+            .firstOrNull { it.fileIndex == initialRequest.fileIndex }?.sizeBytes ?: 0L
 
         uiState = PlayerUiState(
             title = initialRequest.title,
@@ -385,6 +425,12 @@ class PlayerActivity : ComponentActivity() {
         hasAppliedResumePosition = false
         hasEverReachedReady = false
         isBufferingSessionActive = false
+        bufferingBytesTransferred.set(0L)
+        latestPlayerReadSpeedBytes = 0L
+        readSpeedWindowBytes.set(0L)
+        readSpeedWindowStartMs.set(0L)
+        activeFileSizeBytes = nextReq.episodes
+            .firstOrNull { it.fileIndex == nextReq.fileIndex }?.sizeBytes ?: 0L
         isOrientationInitialized = false
         loadedHistoryRecord = null
         uiState = uiState.copy(
@@ -527,6 +573,7 @@ class PlayerActivity : ComponentActivity() {
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(30_000)
             .setUserAgent("velaDL/1.0 (Android)")
+            .setTransferListener(streamTransferListener)
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(BufferingRetryPolicy())
@@ -675,6 +722,29 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun computeCurrentBufferingPercent(
+        bufMs: Long,
+        posMs: Long,
+        durMs: Long,
+        previous: Int,
+    ): Int {
+        val targetBytes = PlayerGestures.estimateTargetBufferBytes(
+            targetBufferMs = currentBufferTargetMs,
+            videoBitrateBps = player.videoFormat?.bitrate ?: -1,
+            audioBitrateBps = player.audioFormat?.bitrate ?: -1,
+            fileSizeBytes = activeFileSizeBytes,
+            durationMs = durMs,
+        )
+        return PlayerGestures.computeBufferingPercent(
+            bufferedPositionMs = bufMs,
+            positionMs = posMs,
+            targetBufferMs = currentBufferTargetMs,
+            previousPercent = previous,
+            bytesTransferred = bufferingBytesTransferred.get(),
+            targetBufferBytes = targetBytes,
+        )
+    }
+
     private fun startProgressPolling() {
         progressJob?.cancel()
         progressJob = lifecycleScope.launch {
@@ -684,12 +754,7 @@ class PlayerActivity : ComponentActivity() {
                     val bufMs = player.bufferedPosition.coerceAtLeast(0L)
                     val durMs = player.duration.coerceAtLeast(0L)
                     val nextBufPercent = if (uiState.isBuffering) {
-                        PlayerGestures.computeBufferingPercent(
-                            bufferedPositionMs = bufMs,
-                            positionMs = posMs,
-                            targetBufferMs = currentBufferTargetMs,
-                            previousPercent = uiState.bufferingPercent,
-                        )
+                        computeCurrentBufferingPercent(bufMs, posMs, durMs, uiState.bufferingPercent)
                     } else {
                         uiState.bufferingPercent
                     }
@@ -698,6 +763,7 @@ class PlayerActivity : ComponentActivity() {
                         bufferedPositionMs = bufMs,
                         durationMs = durMs,
                         bufferingPercent = nextBufPercent,
+                        playerReadSpeedBytes = latestPlayerReadSpeedBytes,
                     )
                 }
                 delay(if (uiState.isBuffering) 200L else 400L)
@@ -716,6 +782,9 @@ class PlayerActivity : ComponentActivity() {
                     }
                     if (task != null) {
                         val fileEntry = task.files.firstOrNull { it.index == req.fileIndex }
+                        if (fileEntry != null && fileEntry.sizeBytes > 0L) {
+                            activeFileSizeBytes = fileEntry.sizeBytes
+                        }
                         if (!req.isLocalFile) {
                             val progress = fileEntry?.progress ?: task.progress
                             val completed = task.status == TaskStatus.COMPLETED ||
@@ -1880,6 +1949,12 @@ class PlayerActivity : ComponentActivity() {
             hasAppliedResumePosition = false
             hasEverReachedReady = false
             isBufferingSessionActive = false
+            bufferingBytesTransferred.set(0L)
+            latestPlayerReadSpeedBytes = 0L
+            readSpeedWindowBytes.set(0L)
+            readSpeedWindowStartMs.set(0L)
+            activeFileSizeBytes = nextReq.episodes
+                .firstOrNull { it.fileIndex == nextReq.fileIndex }?.sizeBytes ?: 0L
             loadedHistoryRecord = null
             uiState = uiState.copy(
                 title = nextReq.title,

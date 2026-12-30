@@ -1011,8 +1011,10 @@ fun PlayerScreen(
                             strokeWidth = 2.6.dp,
                             color = Color.White,
                         )
-                        val bufLabel = if (state.telemetry.isStreaming && state.telemetry.downloadSpeedBytes > 0L) {
-                            "正在缓冲 ${state.bufferingPercent}% · ↓ ${formatSpeed(state.telemetry.downloadSpeedBytes)}"
+                        val effectiveSpeed = state.telemetry.downloadSpeedBytes.takeIf { it > 0L }
+                            ?: state.playerReadSpeedBytes
+                        val bufLabel = if (effectiveSpeed > 0L) {
+                            "正在缓冲 ${state.bufferingPercent}% · ↓ ${formatSpeed(effectiveSpeed)}"
                         } else {
                             "正在缓冲 ${state.bufferingPercent}%"
                         }
