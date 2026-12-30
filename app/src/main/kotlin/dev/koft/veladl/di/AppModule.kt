@@ -6,6 +6,7 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.data.local.AppDatabase
+import dev.koft.veladl.data.local.MIGRATION_7_8
 import dev.koft.veladl.data.media.DefaultMediaMetadataResolver
 import dev.koft.veladl.data.media.MediaMetadataResolver
 import dev.koft.veladl.data.media.MetadataProvider
@@ -51,6 +52,7 @@ import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.network.AndroidNetworkMonitor
 import dev.koft.veladl.network.NetworkMonitor
+import dev.koft.veladl.player.PlaybackHistoryStore
 import dev.koft.veladl.player.XunleiHeatmapClient
 import dev.koft.veladl.player.XunleiSubtitleClient
 import dev.koft.veladl.resolver.DirectHttpLinkResolver
@@ -109,11 +111,14 @@ val appModule = module {
         )
             .setDriver(AndroidSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
+            .addMigrations(MIGRATION_7_8)
             .fallbackToDestructiveMigration(true)
             .build()
     }
 
     single { get<AppDatabase>().downloadTaskDao() }
+    single { get<AppDatabase>().playbackHistoryDao() }
+    single { PlaybackHistoryStore(get()) }
 
     single { PluginRegistry() }
     single<ImageRequestPolicy> { get<PluginRegistry>() }
@@ -135,7 +140,7 @@ val appModule = module {
             pluginManager = get(),
         )
     }
-    single<TaskRepository> { TaskRepositoryImpl(get()) }
+    single<TaskRepository> { TaskRepositoryImpl(get(), get()) }
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
 
     single { MetadataHttpClients(get()) }

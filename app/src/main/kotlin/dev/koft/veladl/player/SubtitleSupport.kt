@@ -321,10 +321,11 @@ object SubtitleSupport {
         }
     }
 
-    internal fun subtitleCacheDir(context: Context, cacheKey: String): File {
-        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "misc" }
-        return File(context.filesDir, "subtitles/$safeKey").apply { mkdirs() }
-    }
+    internal fun subtitleDirName(cacheKey: String): String =
+        cacheKey.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "misc" }
+
+    internal fun subtitleCacheDir(context: Context, cacheKey: String): File =
+        File(context.filesDir, "subtitles/${subtitleDirName(cacheKey)}").apply { mkdirs() }
 
     internal fun sanitizeFileName(name: String): String =
         name.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_").take(120).ifBlank { "sub.srt" }

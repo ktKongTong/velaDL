@@ -70,6 +70,7 @@ class PlayerActivity : ComponentActivity() {
     private val taskRepository: TaskRepository by inject()
     private val xunleiSubtitleClient: XunleiSubtitleClient by inject()
     private val xunleiHeatmapClient: XunleiHeatmapClient by inject()
+    private val playbackHistoryStore: PlaybackHistoryStore by inject()
 
     private lateinit var positionStore: PlayerPositionStore
     private lateinit var player: ExoPlayer
@@ -83,7 +84,9 @@ class PlayerActivity : ComponentActivity() {
     private var progressJob: Job? = null
     private var telemetryJob: Job? = null
     private var loadMediaJob: Job? = null
+    private var prepareRequestJob: Job? = null
     private var switchEpisodeJob: Job? = null
+    private var loadedHistoryRecord: PlaybackHistoryRecord? = null
     private var onlineSubtitleSearchJob: Job? = null
     private var onlineSubtitleDownloadJob: Job? = null
     private var autoSubtitleJob: Job? = null
@@ -212,15 +215,12 @@ class PlayerActivity : ComponentActivity() {
         val initialSubtitleStyle = positionStore.loadSubtitleStyle()
         lastPersistedSubtitleStyle = initialSubtitleStyle
 
-        val initialRestored = prepareSubtitleSelectionForRequest(initialRequest)
         uiState = PlayerUiState(
             title = initialRequest.title,
             fileName = initialRequest.fileName,
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
             orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
-            selectedExternalSubtitleId = initialRestored.first,
-            subtitlesDisabled = initialRestored.second,
             subtitleStyle = initialSubtitleStyle,
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
@@ -234,8 +234,7 @@ class PlayerActivity : ComponentActivity() {
         )
 
         registerPipReceiver()
-        loadMedia(initialRequest, preservePositionMs = null)
-        redownloadSavedOnlineSubtitleIfNeeded(initialRequest)
+        prepareAndLoadMedia(initialRequest)
         startProgressPolling()
         startTelemetryPolling()
 
@@ -338,15 +337,15 @@ class PlayerActivity : ComponentActivity() {
         lastSelectedSubtitleId = null
         hasAppliedResumePosition = false
         isOrientationInitialized = false
-        val restored = prepareSubtitleSelectionForRequest(nextReq)
+        loadedHistoryRecord = null
         uiState = uiState.copy(
             title = nextReq.title,
             fileName = nextReq.fileName,
             episodes = nextReq.episodes,
             currentFileIndex = nextReq.fileIndex,
             errorMessage = null,
-            selectedExternalSubtitleId = restored.first,
-            subtitlesDisabled = restored.second,
+            selectedExternalSubtitleId = null,
+            subtitlesDisabled = false,
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
                     fileName = nextReq.fileName,
@@ -356,8 +355,7 @@ class PlayerActivity : ComponentActivity() {
             telemetry = PlayerStreamTelemetry(isStreaming = !nextReq.isLocalFile),
             heatmapPoints = emptyList(),
         )
-        loadMedia(nextReq, preservePositionMs = null)
-        redownloadSavedOnlineSubtitleIfNeeded(nextReq)
+        prepareAndLoadMedia(nextReq)
     }
 
     override fun onResume() {
@@ -415,12 +413,21 @@ class PlayerActivity : ComponentActivity() {
         progressJob?.cancel()
         telemetryJob?.cancel()
         loadMediaJob?.cancel()
+        prepareRequestJob?.cancel()
         switchEpisodeJob?.cancel()
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
         autoSubtitleJob?.cancel()
         cancelHeatmapLoad(clearUi = false)
         saveCurrentPosition()
+        if (isFinishing) {
+            val appCtx = applicationContext
+            val store = playbackHistoryStore
+            val legacy = positionStore
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                runCatching { store.pruneExpired(appCtx, legacyStore = legacy) }
+            }
+        }
         unregisterPipReceiver()
         if (::player.isInitialized) {
             player.removeListener(playerListener)
@@ -569,12 +576,32 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun prepareAndLoadMedia(req: PlayerRequest) {
+        prepareRequestJob?.cancel()
+        loadedHistoryRecord = null
+        prepareRequestJob = lifecycleScope.launch {
+            val record = runCatching {
+                playbackHistoryStore.loadRecord(req.positionKey, legacyStore = positionStore)
+            }.getOrNull()
+            if (isDestroyed || request?.positionKey != req.positionKey) return@launch
+            loadedHistoryRecord = record
+            val restored = prepareSubtitleSelectionForRequest(req, record?.subtitleSelection)
+            uiState = uiState.copy(
+                selectedExternalSubtitleId = restored.first,
+                subtitlesDisabled = restored.second,
+            )
+            loadMedia(req, preservePositionMs = null)
+            redownloadSavedOnlineSubtitleIfNeeded(req)
+        }
+    }
+
     private fun applyResumePositionIfNeeded() {
         if (hasAppliedResumePosition) return
-        hasAppliedResumePosition = true
         val req = request ?: return
         val duration = player.duration.coerceAtLeast(0L)
-        val saved = positionStore.loadPosition(req.positionKey, duration)
+        val rawSaved = loadedHistoryRecord?.positionMs ?: return
+        hasAppliedResumePosition = true
+        val saved = PlaybackHistoryStore.sanitizeResumePosition(rawSaved, duration)
         if (saved > 0L) {
             player.seekTo(saved)
             uiState = uiState.copy(
@@ -589,7 +616,12 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
         if (pos > 0L) {
-            positionStore.savePosition(req.positionKey, pos, dur)
+            val store = playbackHistoryStore
+            val posKey = req.positionKey
+            val taskId = req.taskId
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                runCatching { store.savePosition(posKey, taskId, pos, dur) }
+            }
         }
     }
 
@@ -970,7 +1002,7 @@ class PlayerActivity : ComponentActivity() {
             request?.let { req ->
                 val enabledSelection = SavedSubtitleSelection(disabled = false)
                 savedSubtitleSelection = enabledSelection
-                positionStore.saveSubtitleSelection(req.positionKey, enabledSelection)
+                persistSubtitleSelection(req.positionKey, req.taskId, enabledSelection)
             }
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
@@ -1027,7 +1059,10 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun prepareSubtitleSelectionForRequest(req: PlayerRequest): Pair<String?, Boolean> {
+    private fun prepareSubtitleSelectionForRequest(
+        req: PlayerRequest,
+        saved: SavedSubtitleSelection?,
+    ): Pair<String?, Boolean> {
         autoSubtitleJob?.cancel()
         autoSubtitleJob = null
         onlineSubtitleMetaById.clear()
@@ -1038,7 +1073,6 @@ class PlayerActivity : ComponentActivity() {
         boostedCompanionSourceKey = null
         pendingCompanionSubtitleIndices = emptySet()
 
-        val saved = positionStore.loadSubtitleSelection(req.positionKey)
         savedSubtitleSelection = saved
 
         if (saved == null) {
@@ -1250,7 +1284,7 @@ class PlayerActivity : ComponentActivity() {
             trackId = lastSelectedSubtitleId,
         )
         savedSubtitleSelection = selection
-        positionStore.saveSubtitleSelection(req.positionKey, selection)
+        persistSubtitleSelection(req.positionKey, req.taskId, selection)
     }
 
     private fun saveSelectedTrackOption(option: PlayerTrackOption) {
@@ -1280,7 +1314,7 @@ class PlayerActivity : ComponentActivity() {
             )
         }
         savedSubtitleSelection = selection
-        positionStore.saveSubtitleSelection(req.positionKey, selection)
+        persistSubtitleSelection(req.positionKey, req.taskId, selection)
     }
 
     private fun saveExternalSubtitleItem(
@@ -1302,7 +1336,18 @@ class PlayerActivity : ComponentActivity() {
             onlineExt = onlineCandidate?.ext,
         )
         savedSubtitleSelection = selection
-        positionStore.saveSubtitleSelection(positionKey, selection)
+        persistSubtitleSelection(positionKey, request?.taskId.orEmpty(), selection)
+    }
+
+    private fun persistSubtitleSelection(
+        positionKey: String,
+        taskId: String,
+        selection: SavedSubtitleSelection,
+    ) {
+        val store = playbackHistoryStore
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { store.saveSubtitleSelection(positionKey, taskId, selection) }
+        }
     }
 
     private fun importLocalSubtitleUri(uri: Uri) {
@@ -1625,14 +1670,14 @@ class PlayerActivity : ComponentActivity() {
             externalSubtitles = companionSubs.toMutableList()
             lastSelectedSubtitleId = null
             hasAppliedResumePosition = false
-            val restored = prepareSubtitleSelectionForRequest(nextReq)
+            loadedHistoryRecord = null
             uiState = uiState.copy(
                 title = nextReq.title,
                 fileName = nextReq.fileName,
                 currentFileIndex = nextReq.fileIndex,
                 errorMessage = null,
-                selectedExternalSubtitleId = restored.first,
-                subtitlesDisabled = restored.second,
+                selectedExternalSubtitleId = null,
+                subtitlesDisabled = false,
                 onlineSubtitles = OnlineSubtitleUiState(
                     query = XunleiSubtitleClient.buildDefaultQuery(
                         fileName = nextReq.fileName,
@@ -1642,8 +1687,7 @@ class PlayerActivity : ComponentActivity() {
                 telemetry = PlayerStreamTelemetry(isStreaming = !isLocal),
                 heatmapPoints = emptyList(),
             )
-            loadMedia(nextReq, preservePositionMs = null)
-            redownloadSavedOnlineSubtitleIfNeeded(nextReq)
+            prepareAndLoadMedia(nextReq)
         }
     }
 

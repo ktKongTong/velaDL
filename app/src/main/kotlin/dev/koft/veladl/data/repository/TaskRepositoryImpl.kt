@@ -1,6 +1,7 @@
 package dev.koft.veladl.data.repository
 
 import dev.koft.veladl.data.local.DownloadTaskDao
+import dev.koft.veladl.data.local.PlaybackHistoryDao
 import dev.koft.veladl.data.local.toDomain
 import dev.koft.veladl.data.local.toEntity
 import dev.koft.veladl.domain.model.DownloadTask
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.map
 
 class TaskRepositoryImpl(
     private val dao: DownloadTaskDao,
+    private val playbackHistoryDao: PlaybackHistoryDao? = null,
 ) : TaskRepository {
     override fun observeTasks(): Flow<List<DownloadTask>> =
         dao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -26,5 +28,6 @@ class TaskRepositoryImpl(
 
     override suspend fun deleteTask(infoHash: String) {
         dao.deleteByInfoHash(infoHash)
+        playbackHistoryDao?.deleteByTaskId(infoHash)
     }
 }

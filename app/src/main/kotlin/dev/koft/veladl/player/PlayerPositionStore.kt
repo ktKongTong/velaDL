@@ -22,45 +22,48 @@ data class SavedSubtitleSelection(
 )
 
 /**
- * Lightweight SharedPreferences store for playback resume positions, subtitle selections, and
- * player preferences, avoiding any Room schema migration.
+ * Lightweight SharedPreferences store for **global** player preferences (long-press boost speed
+ * and subtitle style). Per-video resume positions and subtitle selections live in Room
+ * (`playback_history` table via [PlaybackHistoryStore]).
  */
 class PlayerPositionStore(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun loadPosition(key: String, durationMs: Long = 0L): Long {
-        if (key.isBlank()) return 0L
-        val saved = prefs.getLong(positionPrefKey(key), 0L)
-        if (saved < MIN_RESUME_MS) return 0L
-        if (durationMs > 0L && saved >= (durationMs * MAX_RESUME_RATIO).toLong()) return 0L
-        return saved
-    }
-
-    fun savePosition(key: String, positionMs: Long, durationMs: Long) {
-        if (key.isBlank()) return
-        val editor = prefs.edit()
-        if (positionMs < MIN_RESUME_MS || (durationMs > 0L && positionMs >= (durationMs * MAX_RESUME_RATIO).toLong())) {
-            editor.remove(positionPrefKey(key))
-        } else {
-            editor.putLong(positionPrefKey(key), positionMs)
-        }
-        editor.apply()
-    }
-
-    fun loadSubtitleSelection(key: String): SavedSubtitleSelection? {
+    /**
+     * Reads and removes any legacy per-file `pos_*` / `sub_sel_*` entries for [key] so existing
+     * users migrate seamlessly into Room without keeping stale XML bloat.
+     */
+    internal fun consumeLegacyEntry(key: String): Pair<Long, SavedSubtitleSelection?>? {
         if (key.isBlank()) return null
-        val raw = prefs.getString(subtitleSelectionPrefKey(key), null)?.takeIf { it.isNotBlank() }
-            ?: return null
-        return runCatching { storeJson.decodeFromString<SavedSubtitleSelection>(raw) }.getOrNull()
+        val posKey = positionPrefKey(key)
+        val subKey = subtitleSelectionPrefKey(key)
+        val hasPos = prefs.contains(posKey)
+        val hasSub = prefs.contains(subKey)
+        if (!hasPos && !hasSub) return null
+
+        val savedPos = if (hasPos) prefs.getLong(posKey, 0L) else 0L
+        val savedSub = if (hasSub) {
+            prefs.getString(subKey, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { storeJson.decodeFromString<SavedSubtitleSelection>(raw) }.getOrNull() }
+        } else {
+            null
+        }
+        prefs.edit().remove(posKey).remove(subKey).apply()
+        return savedPos to savedSub
     }
 
-    fun saveSubtitleSelection(key: String, selection: SavedSubtitleSelection) {
-        if (key.isBlank()) return
-        val encoded = storeJson.encodeToString(SavedSubtitleSelection.serializer(), selection)
-        prefs.edit()
-            .putString(subtitleSelectionPrefKey(key), encoded)
-            .apply()
+    /**
+     * Drops any remaining legacy per-file `pos_*` / `sub_sel_*` entries so `vela_player_prefs`
+     * holds only global player settings.
+     */
+    internal fun clearLegacyPerFileEntries() {
+        val legacyKeys = prefs.all.keys.filter { it.startsWith("pos_") || it.startsWith("sub_sel_") }
+        if (legacyKeys.isEmpty()) return
+        val editor = prefs.edit()
+        legacyKeys.forEach(editor::remove)
+        editor.apply()
     }
 
     fun loadLongPressSpeed(): Float =
@@ -117,8 +120,6 @@ class PlayerPositionStore(context: Context) {
         private const val KEY_SUBTITLE_BOTTOM_MARGIN = "subtitle_bottom_margin"
         private const val KEY_SUBTITLE_APPLY_EMBEDDED = "subtitle_apply_embedded_styles"
         private const val DEFAULT_LONG_PRESS_SPEED = 2.0f
-        private const val MIN_RESUME_MS = 5_000L
-        private const val MAX_RESUME_RATIO = 0.97f
 
         private val storeJson = Json {
             ignoreUnknownKeys = true
