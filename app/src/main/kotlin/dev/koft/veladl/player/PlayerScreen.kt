@@ -208,7 +208,7 @@ fun PlayerScreen(
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
-    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
@@ -358,11 +358,18 @@ fun PlayerScreen(
             state.subtitleStyle.preset,
             state.subtitleStyle.fontSizeSp,
             state.subtitleStyle.applyEmbeddedStyles,
+            state.isInPipMode,
             isLandscape,
         ) {
+            val sizeValue = if (state.isInPipMode) {
+                state.subtitleStyle.effectivePipTextSizeFraction()
+            } else {
+                state.subtitleStyle.effectiveTextSizeSp(isLandscape)
+            }
             AppliedSubtitleStyleTag(
                 preset = state.subtitleStyle.preset,
-                textSizeSp = state.subtitleStyle.effectiveTextSizeSp(isLandscape),
+                sizeValue = sizeValue,
+                isInPipMode = state.isInPipMode,
                 applyEmbeddedStyles = state.subtitleStyle.applyEmbeddedStyles,
             )
         }
@@ -376,6 +383,12 @@ fun PlayerScreen(
                     this.player = player
                     keepScreenOn = state.isPlaying
                     subtitleView?.let { view ->
+                        view.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                            if (bottom - top != oldBottom - oldTop) {
+                                val applyState = v.tag as? SubtitleViewApplyState ?: return@addOnLayoutChangeListener
+                                applySubtitleBottomPadding(v, applyState)
+                            }
+                        }
                         applySubtitleStyleToView(
                             subtitleView = view,
                             styleTag = subtitleStyleTag,
@@ -1244,7 +1257,7 @@ private fun PlayerOverlayPanelContent(
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
     onSelectSubtitleTrack: (PlayerTrackOption?) -> Unit,
     onSetSubtitlesEnabled: (Boolean) -> Unit,
-    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     onImportLocalSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
@@ -2137,8 +2150,15 @@ private fun VerticalValueHud(
 
 private data class AppliedSubtitleStyleTag(
     val preset: SubtitleStylePreset,
-    val textSizeSp: Float,
+    val sizeValue: Float,
+    val isInPipMode: Boolean,
     val applyEmbeddedStyles: Boolean,
+)
+
+private class SubtitleViewApplyState(
+    var styleTag: AppliedSubtitleStyleTag? = null,
+    var bottomPaddingFraction: Float = 0f,
+    var lastHeightPx: Int = -1,
 )
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -2148,16 +2168,46 @@ private fun applySubtitleStyleToView(
     captionStyle: androidx.media3.ui.CaptionStyleCompat,
     bottomPaddingFraction: Float,
 ) {
-    if (subtitleView.tag != styleTag) {
+    val applyState = (subtitleView.tag as? SubtitleViewApplyState)
+        ?: SubtitleViewApplyState().also { subtitleView.tag = it }
+
+    if (applyState.styleTag != styleTag) {
         subtitleView.setViewType(SubtitleView.VIEW_TYPE_CANVAS)
         subtitleView.setStyle(captionStyle)
         subtitleView.setApplyEmbeddedStyles(styleTag.applyEmbeddedStyles)
         // Always apply user-configured text size instead of inconsistent ASS PlayResY sizes.
         subtitleView.setApplyEmbeddedFontSizes(false)
-        subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, styleTag.textSizeSp)
-        subtitleView.tag = styleTag
+        if (styleTag.isInPipMode) {
+            // Scale proportionally to PiP window height and ignore bottom padding.
+            subtitleView.setFractionalTextSize(styleTag.sizeValue, true)
+        } else {
+            subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, styleTag.sizeValue)
+        }
+        // Zero Media3's cue-line-conditional bottomPaddingFraction so view paddingBottom
+        // applies uniformly to plain SRT, {\an} SRT, and ASS/SSA cues without double padding.
+        subtitleView.setBottomPaddingFraction(0f)
+        applyState.styleTag = styleTag
     }
-    subtitleView.setBottomPaddingFraction(bottomPaddingFraction)
+
+    if (applyState.bottomPaddingFraction != bottomPaddingFraction || applyState.lastHeightPx != subtitleView.height) {
+        applyState.bottomPaddingFraction = bottomPaddingFraction
+        applySubtitleBottomPadding(subtitleView, applyState)
+    }
+}
+
+private fun applySubtitleBottomPadding(
+    subtitleView: android.view.View,
+    applyState: SubtitleViewApplyState,
+) {
+    val height = subtitleView.height
+    val targetPaddingPx = SubtitleStyleConfig.effectiveBottomPaddingPx(
+        viewHeightPx = height,
+        bottomPaddingFraction = applyState.bottomPaddingFraction,
+    )
+    applyState.lastHeightPx = height
+    if (targetPaddingPx != subtitleView.paddingBottom) {
+        subtitleView.setPadding(0, 0, 0, targetPaddingPx)
+    }
 }
 
 private enum class SubtitlePanelTab {
@@ -2175,7 +2225,7 @@ private fun SubtitlesPanelContent(
     onlineSubtitles: OnlineSubtitleUiState,
     isSideDrawer: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
-    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     onSelectSubtitle: (PlayerTrackOption) -> Unit,
     onImportSubtitle: () -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
@@ -2732,12 +2782,15 @@ private fun SubtitlesPanelContent(
 @Composable
 private fun SubtitleStyleTabContent(
     style: SubtitleStyleConfig,
-    onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    onUpdateStyle: (SubtitleStyleConfig, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val defaultStyle = remember { SubtitleStyleConfig() }
     val isDefault = style == defaultStyle
     val marginPercentInt = (style.bottomMarginPercent * 100f).roundToInt()
+    // Track latest dragged value across frames so onValueChangeFinished never persists a stale snapshot.
+    var latestStyle by remember { mutableStateOf(style) }
+    latestStyle = style
 
     Column(
         modifier = modifier
@@ -2766,7 +2819,7 @@ private fun SubtitleStyleTabContent(
                         fontSize = 12.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { onUpdateStyle(defaultStyle) }
+                            .clickable { onUpdateStyle(defaultStyle, true) }
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
@@ -2790,7 +2843,7 @@ private fun SubtitleStyleTabContent(
                                 color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 shape = RoundedCornerShape(8.dp),
                             )
-                            .clickable { onUpdateStyle(style.copy(preset = preset)) }
+                            .clickable { onUpdateStyle(style.withPreset(preset), true) }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2828,7 +2881,15 @@ private fun SubtitleStyleTabContent(
             Slider(
                 value = style.fontSizeSp,
                 onValueChange = { raw ->
-                    onUpdateStyle(style.copy(fontSizeSp = raw.roundToInt().toFloat()))
+                    val snapped = raw.roundToInt().toFloat()
+                    if (snapped != latestStyle.fontSizeSp) {
+                        val next = latestStyle.copy(fontSizeSp = snapped)
+                        latestStyle = next
+                        onUpdateStyle(next, false)
+                    }
+                },
+                onValueChangeFinished = {
+                    onUpdateStyle(latestStyle, true)
                 },
                 valueRange = SubtitleStyleConfig.MIN_FONT_SIZE_SP..SubtitleStyleConfig.MAX_FONT_SIZE_SP,
                 colors = SliderDefaults.colors(
@@ -2862,7 +2923,14 @@ private fun SubtitleStyleTabContent(
                 value = style.bottomMarginPercent,
                 onValueChange = { raw ->
                     val snapped = (raw * 100f).roundToInt() / 100f
-                    onUpdateStyle(style.copy(bottomMarginPercent = snapped))
+                    if (snapped != latestStyle.bottomMarginPercent) {
+                        val next = latestStyle.copy(bottomMarginPercent = snapped)
+                        latestStyle = next
+                        onUpdateStyle(next, false)
+                    }
+                },
+                onValueChangeFinished = {
+                    onUpdateStyle(latestStyle, true)
                 },
                 valueRange = SubtitleStyleConfig.MIN_BOTTOM_MARGIN_PERCENT..SubtitleStyleConfig.MAX_BOTTOM_MARGIN_PERCENT,
                 colors = SliderDefaults.colors(
@@ -2879,19 +2947,29 @@ private fun SubtitleStyleTabContent(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White.copy(alpha = 0.06f))
-                .clickable { onUpdateStyle(style.copy(applyEmbeddedStyles = !style.applyEmbeddedStyles)) }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .clickable { onUpdateStyle(style.copy(applyEmbeddedStyles = !style.applyEmbeddedStyles), true) }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "保留内嵌颜色样式",
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = 12.sp,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "保留内嵌颜色样式",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "开启后 ASS/SSA 原色优先于预设字色",
+                    color = Color.White.copy(alpha = 0.48f),
+                    fontSize = 10.sp,
+                )
+            }
             Switch(
                 checked = style.applyEmbeddedStyles,
-                onCheckedChange = { onUpdateStyle(style.copy(applyEmbeddedStyles = it)) },
+                onCheckedChange = { onUpdateStyle(style.copy(applyEmbeddedStyles = it), true) },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
                     checkedTrackColor = MaterialTheme.colorScheme.primary,

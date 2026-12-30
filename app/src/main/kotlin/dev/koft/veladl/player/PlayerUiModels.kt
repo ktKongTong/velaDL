@@ -46,6 +46,16 @@ data class SubtitleStyleConfig(
         },
     )
 
+    fun withPreset(nextPreset: SubtitleStylePreset): SubtitleStyleConfig = copy(
+        preset = nextPreset,
+        // Disable embedded ASS/SSA foreground color spans when selecting yellow so the preset takes visible effect immediately.
+        applyEmbeddedStyles = if (nextPreset == SubtitleStylePreset.YELLOW_OUTLINE) {
+            false
+        } else {
+            applyEmbeddedStyles
+        },
+    )
+
     fun effectiveTextSizeSp(isLandscape: Boolean): Float {
         val base = sanitized().fontSizeSp
         return if (isLandscape) {
@@ -54,6 +64,12 @@ data class SubtitleStyleConfig(
             // Keep portrait subtitles compact so narrow screens do not wrap into oversized blocks.
             (base * PORTRAIT_TEXT_SCALE).coerceAtLeast(MIN_FONT_SIZE_SP)
         }
+    }
+
+    fun effectivePipTextSizeFraction(): Float {
+        val ratio = sanitized().fontSizeSp / DEFAULT_FONT_SIZE_SP
+        return (DEFAULT_PIP_TEXT_SIZE_FRACTION * ratio)
+            .coerceIn(MIN_PIP_TEXT_SIZE_FRACTION, MAX_PIP_TEXT_SIZE_FRACTION)
     }
 
     fun effectiveBottomPaddingFraction(
@@ -78,9 +94,20 @@ data class SubtitleStyleConfig(
         const val DEFAULT_FONT_SIZE_SP = 19f
         const val PORTRAIT_TEXT_SCALE = 0.84f
 
+        const val DEFAULT_PIP_TEXT_SIZE_FRACTION = 0.0533f
+        const val MIN_PIP_TEXT_SIZE_FRACTION = 0.04f
+        const val MAX_PIP_TEXT_SIZE_FRACTION = 0.08f
+
         const val MIN_BOTTOM_MARGIN_PERCENT = 0.02f
         const val MAX_BOTTOM_MARGIN_PERCENT = 0.28f
         const val DEFAULT_BOTTOM_MARGIN_PERCENT = 0.08f
+        const val MAX_EFFECTIVE_BOTTOM_PADDING_FRACTION = 0.45f
+
+        fun effectiveBottomPaddingPx(viewHeightPx: Int, bottomPaddingFraction: Float): Int {
+            if (viewHeightPx <= 0 || !bottomPaddingFraction.isFinite()) return 0
+            val clamped = bottomPaddingFraction.coerceIn(0f, MAX_EFFECTIVE_BOTTOM_PADDING_FRACTION)
+            return kotlin.math.round(viewHeightPx * clamped).toInt()
+        }
     }
 }
 

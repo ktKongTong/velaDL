@@ -86,6 +86,7 @@ class PlayerActivity : ComponentActivity() {
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
     private var pipReceiverRegistered = false
+    private var lastPersistedSubtitleStyle: SubtitleStyleConfig? = null
 
     private val openSubtitleLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -192,13 +193,16 @@ class PlayerActivity : ComponentActivity() {
             else -> PlayerOrientationMode.PORTRAIT
         }
 
+        val initialSubtitleStyle = positionStore.loadSubtitleStyle()
+        lastPersistedSubtitleStyle = initialSubtitleStyle
+
         uiState = PlayerUiState(
             title = initialRequest.title,
             fileName = initialRequest.fileName,
             longPressDefaultSpeed = positionStore.loadLongPressSpeed(),
             orientationMode = currentOrientationMode,
             isPipSupported = pipSupported,
-            subtitleStyle = positionStore.loadSubtitleStyle(),
+            subtitleStyle = initialSubtitleStyle,
             onlineSubtitles = OnlineSubtitleUiState(
                 query = XunleiSubtitleClient.buildDefaultQuery(
                     fileName = initialRequest.fileName,
@@ -263,10 +267,15 @@ class PlayerActivity : ComponentActivity() {
                     onSelectAudioTrack = ::selectAudioTrack,
                     onSelectSubtitleTrack = ::selectSubtitleTrack,
                     onSetSubtitlesEnabled = ::setSubtitlesEnabled,
-                    onUpdateSubtitleStyle = { style ->
+                    onUpdateSubtitleStyle = { style, persist ->
                         val safe = style.sanitized()
-                        positionStore.saveSubtitleStyle(safe)
-                        uiState = uiState.copy(subtitleStyle = safe)
+                        if (safe != uiState.subtitleStyle) {
+                            uiState = uiState.copy(subtitleStyle = safe)
+                        }
+                        if (persist && safe != lastPersistedSubtitleStyle) {
+                            lastPersistedSubtitleStyle = safe
+                            positionStore.saveSubtitleStyle(safe)
+                        }
                     },
                     onImportLocalSubtitle = {
                         runCatching {

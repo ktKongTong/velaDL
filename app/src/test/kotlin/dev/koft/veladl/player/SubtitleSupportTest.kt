@@ -310,5 +310,45 @@ class SubtitleSupportTest {
             ),
             0.001f,
         )
+
+        // PiP fractional text sizing scales proportionally and clamps within [0.04f, 0.08f]
+        assertEquals(
+            SubtitleStyleConfig.DEFAULT_PIP_TEXT_SIZE_FRACTION,
+            defaultStyle.effectivePipTextSizeFraction(),
+            0.0001f,
+        )
+        assertEquals(
+            SubtitleStyleConfig.MIN_PIP_TEXT_SIZE_FRACTION,
+            SubtitleStyleConfig(fontSizeSp = 12f).effectivePipTextSizeFraction(),
+            0.0001f,
+        )
+        assertEquals(
+            SubtitleStyleConfig.MAX_PIP_TEXT_SIZE_FRACTION,
+            SubtitleStyleConfig(fontSizeSp = 30f).effectivePipTextSizeFraction(),
+            0.0001f,
+        )
+
+        // Bottom padding pixel calculation handles 0/negative heights, clamping, and rounding
+        assertEquals(0, SubtitleStyleConfig.effectiveBottomPaddingPx(0, 0.15f))
+        assertEquals(0, SubtitleStyleConfig.effectiveBottomPaddingPx(-100, 0.15f))
+        assertEquals(0, SubtitleStyleConfig.effectiveBottomPaddingPx(1280, Float.NaN))
+        assertEquals(0, SubtitleStyleConfig.effectiveBottomPaddingPx(1280, -0.1f))
+        assertEquals(102, SubtitleStyleConfig.effectiveBottomPaddingPx(1280, 0.08f))
+        assertEquals(307, SubtitleStyleConfig.effectiveBottomPaddingPx(1280, 0.24f))
+        assertEquals(576, SubtitleStyleConfig.effectiveBottomPaddingPx(1280, 0.9f))
+
+        // Selecting YELLOW_OUTLINE disables embedded ASS/SSA foreground color overrides by default
+        val yellow = defaultStyle.withPreset(SubtitleStylePreset.YELLOW_OUTLINE)
+        assertEquals(SubtitleStylePreset.YELLOW_OUTLINE, yellow.preset)
+        assertFalse(yellow.applyEmbeddedStyles)
+
+        // Switching to other presets preserves current applyEmbeddedStyles choice
+        val shadowFromDefault = defaultStyle.withPreset(SubtitleStylePreset.SHADOW)
+        assertEquals(SubtitleStylePreset.SHADOW, shadowFromDefault.preset)
+        assertTrue(shadowFromDefault.applyEmbeddedStyles)
+
+        val shadowFromYellow = yellow.withPreset(SubtitleStylePreset.SHADOW)
+        assertEquals(SubtitleStylePreset.SHADOW, shadowFromYellow.preset)
+        assertFalse(shadowFromYellow.applyEmbeddedStyles)
     }
 }
