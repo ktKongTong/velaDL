@@ -130,7 +130,7 @@ class SearchViewModel(
     private var pluginDetailJob: Job? = null
     private val errorsFlow = MutableStateFlow<List<String>>(emptyList())
     private val sortOrderFlow = MutableStateFlow(SearchSortOrder.DEFAULT)
-    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>("therarbg")
+    private val selectedSearchSourceIdFlow = MutableStateFlow<String?>(null)
     private val enqueuingIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val addedIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
@@ -217,10 +217,11 @@ class SearchViewModel(
     ) { queryMeta, mediaState, interactive, pluginDetail, settings: AppSettings ->
         val expandedSources = pluginManager.expandSearchSources(settings.sources)
         val enabledSources = expandedSources.filter { it.enabled }
-        val effectiveSearchSourceId = enabledSources
-            .firstOrNull { it.id == interactive.selectedSearchSourceId }?.id
-            ?: enabledSources.firstOrNull { it.id == "therarbg" }?.id
-            ?: enabledSources.firstOrNull()?.id
+        val effectiveSearchSourceId = dev.koft.veladl.data.plugin.PluginRegistry.resolveEffectiveSearchSourceId(
+            enabledSourceIds = enabledSources.map { it.id },
+            sessionSelectedId = interactive.selectedSearchSourceId,
+            savedSelectedId = settings.selectedSearchSourceId,
+        )
         SearchUiState(
             isSearching = queryMeta.isSearching,
             isRefreshing = queryMeta.isRefreshing,
@@ -276,8 +277,12 @@ class SearchViewModel(
     }
 
     fun setSearchSource(sourceId: String) {
-        if (selectedSearchSourceIdFlow.value == sourceId) return
+        val currentEffective = uiState.value.selectedSearchSourceId
+        if (selectedSearchSourceIdFlow.value == sourceId && currentEffective == sourceId) return
         selectedSearchSourceIdFlow.value = sourceId
+        viewModelScope.launch {
+            settingsRepository.setSelectedSearchSourceId(sourceId)
+        }
         pluginFilterFlow.value = PluginFilterState()
         val targetSource = uiState.value.sources.firstOrNull { it.id == sourceId }
         val manifest = targetSource?.let { pluginManager.resolveForSource(it)?.manifest }
@@ -538,12 +543,15 @@ class SearchViewModel(
             hasSearchedFlow.value = true
             // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
             pluginManager.ensureInitialized(appContext)
-            val enabledSources = pluginManager.expandSearchSources(settingsRepository.settings.first().sources)
+            val settings = settingsRepository.settings.first()
+            val enabledSources = pluginManager.expandSearchSources(settings.sources)
                 .filter { it.enabled }
-            val requestedSourceId = selectedSearchSourceIdFlow.value
-            val targetSource = enabledSources.firstOrNull { it.id == requestedSourceId }
-                ?: enabledSources.firstOrNull { it.id == "therarbg" }
-                ?: enabledSources.firstOrNull()
+            val effectiveId = dev.koft.veladl.data.plugin.PluginRegistry.resolveEffectiveSearchSourceId(
+                enabledSourceIds = enabledSources.map { it.id },
+                sessionSelectedId = selectedSearchSourceIdFlow.value,
+                savedSelectedId = settings.selectedSearchSourceId,
+            )
+            val targetSource = enabledSources.firstOrNull { it.id == effectiveId }
             if (targetSource == null) {
                 isSearchingFlow.value = false
                 isRefreshingFlow.value = false
@@ -551,7 +559,10 @@ class SearchViewModel(
                 errorsFlow.value = listOf("请先在设置中启用至少一个搜索源")
                 return@launch
             }
-            if (selectedSearchSourceIdFlow.value != targetSource.id) {
+            // Keep session flow aligned without overwriting a temporarily disabled persisted choice.
+            if (selectedSearchSourceIdFlow.value != targetSource.id &&
+                (settings.selectedSearchSourceId.isBlank() || settings.selectedSearchSourceId == targetSource.id)
+            ) {
                 selectedSearchSourceIdFlow.value = targetSource.id
             }
             val targetSources = listOf(targetSource)

@@ -583,6 +583,16 @@ class SettingsViewModel(
         }
     }
 
+    fun moveSource(sourceId: String, action: dev.koft.veladl.data.plugin.SourceMoveAction) {
+        viewModelScope.launch {
+            val currentIds = settingsRepository.settings.first().sources.map { it.id }
+            val nextIds = dev.koft.veladl.data.plugin.PluginRegistry.moveSourceId(currentIds, sourceId, action)
+            if (nextIds != currentIds) {
+                settingsRepository.setSearchSourceOrder(nextIds)
+            }
+        }
+    }
+
     fun updateSourceConfig(sourceId: String, config: Map<String, String>) {
         val manifest = manifestsById[sourceId] ?: return
         val trimmedConfig = config.mapValues { it.value.trim() }

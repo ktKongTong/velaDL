@@ -50,6 +50,8 @@ class SettingsDataStore(
         val useBuiltinPlayer = booleanPreferencesKey("use_builtin_player")
         val preferredPlayer = stringPreferencesKey("preferred_player")
         val searchHistoryJson = stringPreferencesKey("search_history_json")
+        val searchSourceOrderJson = stringPreferencesKey("search_source_order_json")
+        val selectedSearchSourceId = stringPreferencesKey("selected_search_source_id")
         val dhtEnabled = booleanPreferencesKey("dht_enabled")
         val dhtBootstrapNodes = stringPreferencesKey("dht_bootstrap_nodes")
         val trackerSubscriptionsJson = stringPreferencesKey("tracker_subscriptions_json")
@@ -107,8 +109,10 @@ class SettingsDataStore(
         pluginRegistry.overridesFlow,
     ) { prefs, _, overrides ->
         val history = prefs.decodeStringList(Keys.searchHistoryJson)
+        val sourceOrder = prefs.decodeStringList(Keys.searchSourceOrderJson)
+        val savedSelectedSourceId = prefs[Keys.selectedSearchSourceId].orEmpty()
 
-        val sources = pluginRegistry.resolveSources(overrides)
+        val sources = pluginRegistry.resolveSources(overrides, sourceOrder)
 
         val trackerSubscriptions = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
         val customTrackers = prefs.decodeStringList(Keys.customTrackersJson)
@@ -157,6 +161,8 @@ class SettingsDataStore(
             customTrackers = customTrackers,
             searchProxyUrl = prefs[Keys.searchProxyUrl] ?: "",
             searchHistory = history,
+            searchSourceOrder = sourceOrder,
+            selectedSearchSourceId = savedSelectedSourceId,
             sources = sources,
             metaTubeBaseUrl = prefs[Keys.metaTubeBaseUrl] ?: "",
             metaTubeToken = prefs[Keys.metaTubeToken] ?: "",
@@ -285,6 +291,24 @@ class SettingsDataStore(
     suspend fun clearSearchHistory() {
         context.velaDataStore.edit { prefs ->
             prefs[Keys.searchHistoryJson] = "[]"
+        }
+    }
+
+    suspend fun setSearchSourceOrder(order: List<String>) {
+        val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        context.velaDataStore.edit { prefs ->
+            prefs[Keys.searchSourceOrderJson] = json.encodeToString(cleaned)
+        }
+    }
+
+    suspend fun setSelectedSearchSourceId(sourceId: String) {
+        context.velaDataStore.edit { prefs ->
+            val trimmed = sourceId.trim()
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.selectedSearchSourceId)
+            } else {
+                prefs[Keys.selectedSearchSourceId] = trimmed
+            }
         }
     }
 

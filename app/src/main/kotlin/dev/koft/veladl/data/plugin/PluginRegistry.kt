@@ -164,8 +164,14 @@ class PluginRegistry(
     fun resolveForSource(source: SearchSource): LoadedPlugin? =
         get(PluginManifest.basePluginId(source.id))
 
-    fun resolveSources(overrides: Map<String, PluginSourceOverride>): List<SearchSource> =
-        _pluginsFlow.value.map { plugin -> plugin.toSearchSource(overrides[plugin.id]) }
+    fun resolveSources(
+        overrides: Map<String, PluginSourceOverride>,
+        preferredOrder: List<String> = emptyList(),
+    ): List<SearchSource> =
+        sortSources(
+            sources = _pluginsFlow.value.map { plugin -> plugin.toSearchSource(overrides[plugin.id]) },
+            preferredOrder = preferredOrder,
+        )
 
     /**
      * Expands enabled multi-instance plugins (e.g. Torznab) into one selectable [SearchSource]
@@ -460,5 +466,75 @@ class PluginRegistry(
             iconFiles.sortedBy { it.first }.forEach { (name, bytes) -> feed(name, bytes) }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
+
+        fun sortSources(
+            sources: List<SearchSource>,
+            preferredOrder: List<String>,
+        ): List<SearchSource> {
+            if (sources.size <= 1 || preferredOrder.isEmpty()) return sources
+            val rankById = HashMap<String, Int>(preferredOrder.size)
+            preferredOrder.forEachIndexed { idx, id ->
+                val clean = id.trim()
+                if (clean.isNotEmpty() && clean !in rankById) {
+                    rankById[clean] = idx
+                }
+            }
+            if (rankById.isEmpty()) return sources
+            return sources
+                .withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<SearchSource>> { rankById[it.value.id] ?: Int.MAX_VALUE }
+                        .thenBy { it.index },
+                )
+                .map { it.value }
+        }
+
+        fun moveSourceId(
+            currentIds: List<String>,
+            targetId: String,
+            action: SourceMoveAction,
+        ): List<String> {
+            val cleaned = currentIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val index = cleaned.indexOf(targetId)
+            if (index < 0 || cleaned.size <= 1) return cleaned
+            val mutable = cleaned.toMutableList()
+            when (action) {
+                SourceMoveAction.TOP -> {
+                    if (index == 0) return cleaned
+                    val item = mutable.removeAt(index)
+                    mutable.add(0, item)
+                }
+                SourceMoveAction.UP -> {
+                    if (index == 0) return cleaned
+                    val tmp = mutable[index - 1]
+                    mutable[index - 1] = mutable[index]
+                    mutable[index] = tmp
+                }
+                SourceMoveAction.DOWN -> {
+                    if (index >= mutable.lastIndex) return cleaned
+                    val tmp = mutable[index + 1]
+                    mutable[index + 1] = mutable[index]
+                    mutable[index] = tmp
+                }
+            }
+            return mutable
+        }
+
+        fun resolveEffectiveSearchSourceId(
+            enabledSourceIds: List<String>,
+            sessionSelectedId: String?,
+            savedSelectedId: String?,
+        ): String? {
+            if (enabledSourceIds.isEmpty()) return null
+            sessionSelectedId?.takeIf { it.isNotBlank() && it in enabledSourceIds }?.let { return it }
+            savedSelectedId?.takeIf { it.isNotBlank() && it in enabledSourceIds }?.let { return it }
+            return enabledSourceIds.first()
+        }
     }
+}
+
+enum class SourceMoveAction {
+    TOP,
+    UP,
+    DOWN,
 }

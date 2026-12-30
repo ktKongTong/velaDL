@@ -31,6 +31,8 @@ interface SettingsRepository {
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()
+    suspend fun setSearchSourceOrder(order: List<String>) {}
+    suspend fun setSelectedSearchSourceId(sourceId: String) {}
     suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?)
     suspend fun setScraperProviderConfig(provider: ScraperProviderKey, baseUrl: String = "", token: String = "")
     suspend fun setDhtEnabled(enabled: Boolean)

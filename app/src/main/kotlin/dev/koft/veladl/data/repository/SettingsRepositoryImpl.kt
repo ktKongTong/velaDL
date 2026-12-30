@@ -75,6 +75,12 @@ class SettingsRepositoryImpl(
     override suspend fun clearSearchHistory() =
         dataStore.clearSearchHistory()
 
+    override suspend fun setSearchSourceOrder(order: List<String>) =
+        dataStore.setSearchSourceOrder(order)
+
+    override suspend fun setSelectedSearchSourceId(sourceId: String) =
+        dataStore.setSelectedSearchSourceId(sourceId)
+
     override suspend fun updatePluginSourceOverride(pluginId: String, override: PluginSourceOverride?) =
         dataStore.updatePluginSourceOverride(pluginId, override)
 

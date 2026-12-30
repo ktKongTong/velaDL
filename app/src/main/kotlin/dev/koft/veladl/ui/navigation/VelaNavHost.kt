@@ -410,6 +410,7 @@ fun VelaAppShell(
                                             manifestsById = manifestsById,
                                             userPluginIds = userPluginIds,
                                             onToggleSource = settingsViewModel::toggleSource,
+                                            onMoveSource = settingsViewModel::moveSource,
                                             onProbeMirror = settingsViewModel::probeMirror,
                                             onSaveConfig = settingsViewModel::updateSourceConfig,
                                             onRemovePlugin = settingsViewModel::removePlugin,

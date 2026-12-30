@@ -25,11 +25,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +56,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import dev.koft.veladl.data.plugin.SourceMoveAction
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginConfigFieldSpec
 import dev.koft.veladl.domain.plugin.PluginInstanceConfig
@@ -85,6 +89,7 @@ internal fun SourcesDetailScreen(
     manifestsById: Map<String, PluginManifest>,
     userPluginIds: Set<String>,
     onToggleSource: (String, Boolean) -> Unit,
+    onMoveSource: (String, SourceMoveAction) -> Unit = { _, _ -> },
     onProbeMirror: suspend (SearchSource) -> SourceProbeState,
     onSaveConfig: (sourceId: String, config: Map<String, String>) -> Unit,
     onRemovePlugin: (pluginId: String) -> Unit,
@@ -153,7 +158,7 @@ internal fun SourcesDetailScreen(
             item(key = "source_list") {
                 val primaryValueColor = MaterialTheme.colorScheme.primary
                 PrismSection(title = null, isFirst = true) {
-                    sources.forEach { source ->
+                    sources.forEachIndexed { index, source ->
                         val manifest = manifestsById[source.id]
                         val loadedPlugin = loadedPlugins.firstOrNull { it.id == source.id }
                         val needsConfig = manifest?.isConfigured(source.config) == false
@@ -192,17 +197,45 @@ internal fun SourcesDetailScreen(
                             },
                             onLongClick = {
                                 if (rowBounds != Rect.Zero) {
-                                    liquidMenu?.show(
-                                        anchorBoundsInRoot = rowBounds,
-                                        alignEnd = true,
-                                        items = listOf(
+                                    val menuItems = buildList {
+                                        if (index > 0) {
+                                            add(
+                                                LiquidMenuItem(
+                                                    label = "置顶",
+                                                    icon = Icons.Rounded.VerticalAlignTop,
+                                                    onClick = { onMoveSource(source.id, SourceMoveAction.TOP) },
+                                                ),
+                                            )
+                                            add(
+                                                LiquidMenuItem(
+                                                    label = "上移",
+                                                    icon = Icons.Rounded.ArrowUpward,
+                                                    onClick = { onMoveSource(source.id, SourceMoveAction.UP) },
+                                                ),
+                                            )
+                                        }
+                                        if (index < sources.lastIndex) {
+                                            add(
+                                                LiquidMenuItem(
+                                                    label = "下移",
+                                                    icon = Icons.Rounded.ArrowDownward,
+                                                    onClick = { onMoveSource(source.id, SourceMoveAction.DOWN) },
+                                                ),
+                                            )
+                                        }
+                                        add(
                                             LiquidMenuItem(
                                                 label = "移除插件",
                                                 icon = Icons.Rounded.DeleteOutline,
                                                 isDestructive = true,
                                                 onClick = { pendingRemove = source },
                                             ),
-                                        ),
+                                        )
+                                    }
+                                    liquidMenu?.show(
+                                        anchorBoundsInRoot = rowBounds,
+                                        alignEnd = true,
+                                        items = menuItems,
                                     )
                                 }
                             },

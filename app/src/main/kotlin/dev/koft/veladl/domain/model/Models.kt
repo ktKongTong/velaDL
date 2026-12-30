@@ -76,6 +76,8 @@ data class AppSettings(
     val customTrackers: List<String> = emptyList(),
     val searchProxyUrl: String = "",
     val searchHistory: List<String> = emptyList(),
+    val searchSourceOrder: List<String> = emptyList(),
+    val selectedSearchSourceId: String = "",
     val sources: List<SearchSource> = emptyList(),
     val metaTubeBaseUrl: String = "",
     val metaTubeToken: String = "",
