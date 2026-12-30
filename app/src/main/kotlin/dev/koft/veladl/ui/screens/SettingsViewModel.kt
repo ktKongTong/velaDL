@@ -36,6 +36,8 @@ import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.CellularDownloadGuard
 import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.player.OpenSubtitlesClient
+import dev.koft.veladl.player.OpenSubtitlesConfig
 import dev.koft.veladl.engine.EngineDescriptor
 import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
@@ -94,6 +96,7 @@ class SettingsViewModel(
     private val appUpdateInstaller: AppUpdateInstaller,
     private val pluginIndexClient: PluginIndexClient,
     val backupManager: BackupManager,
+    private val openSubtitlesClient: OpenSubtitlesClient,
 ) : ViewModel() {
     val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
     val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
@@ -319,6 +322,24 @@ class SettingsViewModel(
             settingsRepository.setPreferredPlayerPackage(packageName)
         }
     }
+
+    fun setOpenSubtitlesConfig(apiKey: String, username: String, password: String) {
+        viewModelScope.launch {
+            settingsRepository.setOpenSubtitlesConfig(apiKey, username, password)
+        }
+    }
+
+    suspend fun testOpenSubtitlesConfig(
+        apiKey: String,
+        username: String,
+        password: String,
+    ): Result<String> = openSubtitlesClient.verifyConfig(
+        OpenSubtitlesConfig(
+            apiKey = apiKey,
+            username = username,
+            password = password,
+        ),
+    )
 
     fun setPreferTcpSpeed(enabled: Boolean) {
         viewModelScope.launch {

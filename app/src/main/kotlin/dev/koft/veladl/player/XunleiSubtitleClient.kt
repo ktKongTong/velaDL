@@ -5,27 +5,19 @@ import dev.koft.veladl.domain.media.ReleaseTitleParser
 import dev.koft.veladl.domain.model.MAX_AUTO_SUBTITLE_BYTES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 @Immutable
 data class OnlineSubtitleCandidate(
@@ -38,11 +30,23 @@ data class OnlineSubtitleCandidate(
     val score: Double = 0.0,
     val fingerprintScore: Double = 0.0,
     val durationMs: Long = 0L,
+    val providerId: String = OnlineSubtitleProviderId.XUNLEI.wireId,
+    val remoteFileId: Long? = null,
+    val downloadCount: Int = 0,
+    val uploader: String = "",
+    val releaseName: String = "",
+    val hearingImpaired: Boolean = false,
+    val machineTranslated: Boolean = false,
+    val aiTranslated: Boolean = false,
+    val isHashMatched: Boolean = false,
 ) {
-    val isExactMatch: Boolean get() = fingerprintScore > 0.0
+    val isExactMatch: Boolean get() = fingerprintScore > 0.0 || isHashMatched
 
     fun displayDetail(): String = buildList {
-        if (isExactMatch) add("精确匹配")
+        when {
+            isHashMatched -> add("Hash匹配")
+            fingerprintScore > 0.0 -> add("精确匹配")
+        }
         val langs = languages.map { it.trim() }.filter { it.isNotBlank() && it != "默认" }
         if (langs.isNotEmpty()) {
             add(langs.joinToString("/"))
@@ -51,9 +55,22 @@ data class OnlineSubtitleCandidate(
         }
         val normalizedExt = ext.trim().uppercase(Locale.US)
         if (normalizedExt.isNotBlank()) add(normalizedExt)
+        if (providerId == OnlineSubtitleProviderId.OPENSUBTITLES.wireId) {
+            if (score > 0.0) add("★${"%.1f".format(Locale.US, score)}")
+            if (downloadCount > 0) add(formatDownloadCount(downloadCount))
+            if (machineTranslated) add("机翻")
+            if (aiTranslated) add("AI")
+            if (hearingImpaired) add("HI")
+            if (uploader.isNotBlank()) add(uploader)
+        }
         val note = extraName.trim().trim('（', '）', '(', ')')
         if (note.isNotBlank()) add(note)
     }.joinToString(" · ")
+
+    private fun formatDownloadCount(count: Int): String = when {
+        count >= 1_000 -> "${"%.1f".format(Locale.US, count / 1000.0)}k下载"
+        else -> "${count}下载"
+    }
 }
 
 @Serializable
@@ -142,12 +159,22 @@ class XunleiSubtitleClient(
     private val okHttpClient: OkHttpClient,
     json: Json,
     private val baseUrl: String = DEFAULT_BASE_URL,
-) {
+) : SubtitleProvider {
+    override val id: OnlineSubtitleProviderId = OnlineSubtitleProviderId.XUNLEI
+
     private val lenientJson = Json(json) {
         ignoreUnknownKeys = true
         isLenient = true
         coerceInputValues = true
     }
+
+    override suspend fun search(
+        request: SubtitleSearchRequest,
+    ): Result<List<OnlineSubtitleCandidate>> = search(
+        query = request.query,
+        cid = request.xunleiCid,
+        fallbackQuery = request.fallbackQuery,
+    )
 
     suspend fun search(
         query: String,
@@ -193,11 +220,11 @@ class XunleiSubtitleClient(
             .get()
             .build()
 
-        val bodyText = executeCancellable(request) { response ->
+        val bodyText = okHttpClient.executeCancellable(request) { response ->
             if (!response.isSuccessful) {
                 error("字幕搜索失败：HTTP ${response.code}")
             }
-            val bytes = readBounded(response.body.byteStream(), MAX_RESPONSE_BYTES)
+            val bytes = readBoundedBytes(response.body.byteStream(), MAX_RESPONSE_BYTES)
             String(bytes, Charsets.UTF_8)
         }
 
@@ -249,7 +276,7 @@ class XunleiSubtitleClient(
             .toList()
     }
 
-    suspend fun downloadToCache(
+    override suspend fun downloadToCache(
         candidate: OnlineSubtitleCandidate,
         cacheDir: File,
     ): Result<PlayerSubtitleItem> = try {
@@ -265,11 +292,11 @@ class XunleiSubtitleClient(
             .get()
             .build()
 
-        val rawBytes = executeCancellable(request) { response ->
+        val rawBytes = okHttpClient.executeCancellable(request) { response ->
             if (!response.isSuccessful) {
                 error("下载字幕失败：HTTP ${response.code}")
             }
-            readBounded(response.body.byteStream(), MAX_SUBTITLE_BYTES)
+            readBoundedBytes(response.body.byteStream(), MAX_SUBTITLE_BYTES)
         }
         require(rawBytes.isNotEmpty()) { "下载的字幕文件为空" }
 
@@ -314,48 +341,6 @@ class XunleiSubtitleClient(
         Result.failure(t)
     }
 
-    private suspend fun <T> executeCancellable(
-        request: Request,
-        onResponse: (Response) -> T,
-    ): T = suspendCancellableCoroutine { cont ->
-        val call = okHttpClient.newCall(request)
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (cont.isActive) {
-                    cont.resumeWithException(e)
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    val value = response.use(onResponse)
-                    if (cont.isActive) {
-                        cont.resume(value)
-                    }
-                } catch (t: Throwable) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(t)
-                    }
-                }
-            }
-        })
-    }
-
-    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val read = stream.read(buf)
-            if (read <= 0) break
-            total += read
-            require(total <= maxBytes) { "字幕文件过大（上限 ${maxBytes / (1024 * 1024)} MB）" }
-            out.write(buf, 0, read)
-        }
-        return out.toByteArray()
-    }
-
     private fun looksLikeZip(bytes: ByteArray): Boolean =
         bytes.size >= 4 &&
             bytes[0] == 0x50.toByte() &&
@@ -381,7 +366,7 @@ class XunleiSubtitleClient(
                 if (fallback != null && !isPreferredZh) {
                     continue
                 }
-                val bytes = readBounded(zis, MAX_SUBTITLE_BYTES)
+                val bytes = readBoundedBytes(zis, MAX_SUBTITLE_BYTES)
                 if (bytes.isEmpty()) continue
                 if (isPreferredZh) {
                     return baseName to bytes

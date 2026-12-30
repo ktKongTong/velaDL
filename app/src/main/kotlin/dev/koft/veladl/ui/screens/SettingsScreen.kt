@@ -60,6 +60,7 @@ import dev.koft.veladl.ui.screens.settings.GeneralSectionCard
 import dev.koft.veladl.ui.screens.settings.PlaybackSectionCard
 import dev.koft.veladl.ui.screens.settings.PreferredPlayerSheet
 import dev.koft.veladl.player.ExternalPlayerLauncher
+import dev.koft.veladl.ui.screens.settings.OpenSubtitlesConfigSheet
 import dev.koft.veladl.ui.screens.settings.ScraperSectionCard
 import dev.koft.veladl.ui.screens.settings.ScraperProviderSheet
 import dev.koft.veladl.domain.model.ScraperProviderKey
@@ -156,6 +157,7 @@ fun SettingsScreen(
     val enginePluginRestartRequired by viewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
     var showSearchProxySheet by remember { mutableStateOf(false) }
     var showPreferredPlayerSheet by remember { mutableStateOf(false) }
+    var showOpenSubtitlesSheet by remember { mutableStateOf(false) }
     val installedPlayers by produceState<List<dev.koft.veladl.player.InstalledVideoPlayer>>(
         initialValue = emptyList(),
         key1 = context,
@@ -234,6 +236,7 @@ fun SettingsScreen(
                     preferredPlayerLabel = preferredLabel,
                     onToggleUseBuiltinPlayer = viewModel::setUseBuiltinPlayer,
                     onEditPreferredPlayer = { showPreferredPlayerSheet = true },
+                    onEditOpenSubtitles = { showOpenSubtitlesSheet = true },
                 )
             }
 
@@ -509,6 +512,20 @@ fun SettingsScreen(
                 appToast?.show(if (proxyUrl.isBlank()) "已切换为直连" else "已保存代理设置")
             },
             onDismiss = { showSearchProxySheet = false },
+        )
+    }
+    if (showOpenSubtitlesSheet) {
+        OpenSubtitlesConfigSheet(
+            settings = settings,
+            onSave = { apiKey, username, password ->
+                viewModel.setOpenSubtitlesConfig(apiKey, username, password)
+                showOpenSubtitlesSheet = false
+                appToast?.show("已保存 OpenSubtitles 设置")
+            },
+            onProbe = { apiKey, username, password ->
+                viewModel.testOpenSubtitlesConfig(apiKey, username, password)
+            },
+            onDismiss = { showOpenSubtitlesSheet = false },
         )
     }
     if (showThemeColorSheet) {

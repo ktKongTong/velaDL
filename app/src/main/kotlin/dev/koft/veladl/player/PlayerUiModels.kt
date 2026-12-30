@@ -138,15 +138,78 @@ data class PlayerStreamTelemetry(
 )
 
 @Immutable
+data class OnlineSubtitleProviderState(
+    val hasSearched: Boolean = false,
+    val isSearching: Boolean = false,
+    val results: List<OnlineSubtitleCandidate> = emptyList(),
+    val errorMessage: String? = null,
+)
+
+@Immutable
 data class OnlineSubtitleUiState(
     val query: String = "",
+    val activeProviderId: OnlineSubtitleProviderId = OnlineSubtitleProviderId.XUNLEI,
+    val openSubtitlesConfigured: Boolean = false,
     val hasSearched: Boolean = false,
     val isSearching: Boolean = false,
     val downloadingId: String? = null,
     val results: List<OnlineSubtitleCandidate> = emptyList(),
     val downloadedIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
-)
+    val providerStates: Map<OnlineSubtitleProviderId, OnlineSubtitleProviderState> = emptyMap(),
+) {
+    fun stateFor(providerId: OnlineSubtitleProviderId): OnlineSubtitleProviderState =
+        providerStates[providerId] ?: if (providerId == activeProviderId) {
+            OnlineSubtitleProviderState(
+                hasSearched = hasSearched,
+                isSearching = isSearching,
+                results = results,
+                errorMessage = errorMessage,
+            )
+        } else {
+            OnlineSubtitleProviderState()
+        }
+
+    fun withProviderState(
+        providerId: OnlineSubtitleProviderId,
+        providerState: OnlineSubtitleProviderState,
+    ): OnlineSubtitleUiState {
+        val nextMap = providerStates + (providerId to providerState)
+        return if (providerId == activeProviderId) {
+            copy(
+                hasSearched = providerState.hasSearched,
+                isSearching = providerState.isSearching,
+                results = providerState.results,
+                errorMessage = providerState.errorMessage,
+                providerStates = nextMap,
+            )
+        } else {
+            copy(providerStates = nextMap)
+        }
+    }
+
+    fun switchProvider(providerId: OnlineSubtitleProviderId): OnlineSubtitleUiState {
+        val currentMap = if (activeProviderId in providerStates) {
+            providerStates
+        } else {
+            providerStates + (activeProviderId to OnlineSubtitleProviderState(
+                hasSearched = hasSearched,
+                isSearching = isSearching,
+                results = results,
+                errorMessage = errorMessage,
+            ))
+        }
+        val target = currentMap[providerId] ?: OnlineSubtitleProviderState()
+        return copy(
+            activeProviderId = providerId,
+            hasSearched = target.hasSearched,
+            isSearching = target.isSearching,
+            results = target.results,
+            errorMessage = target.errorMessage,
+            providerStates = currentMap,
+        )
+    }
+}
 
 @Immutable
 data class PlayerUiState(

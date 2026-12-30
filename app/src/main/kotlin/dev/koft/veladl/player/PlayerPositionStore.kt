@@ -19,6 +19,8 @@ data class SavedSubtitleSelection(
     val onlineUrl: String? = null,
     val onlineName: String? = null,
     val onlineExt: String? = null,
+    val onlineProvider: String? = null,
+    val onlineFileId: Long? = null,
 )
 
 /**

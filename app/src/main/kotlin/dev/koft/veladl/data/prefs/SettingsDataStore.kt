@@ -66,6 +66,9 @@ class SettingsDataStore(
         val imdbCinemetaBaseUrl = stringPreferencesKey("imdb_cinemeta_base_url")
         val tmdbBaseUrl = stringPreferencesKey("tmdb_base_url")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
+        val openSubtitlesApiKey = stringPreferencesKey("opensubtitles_api_key")
+        val openSubtitlesUsername = stringPreferencesKey("opensubtitles_username")
+        val openSubtitlesPassword = stringPreferencesKey("opensubtitles_password")
         val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
         val updateChannel = stringPreferencesKey("update_channel")
         val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
@@ -171,6 +174,9 @@ class SettingsDataStore(
             imdbCinemetaBaseUrl = prefs[Keys.imdbCinemetaBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://v3-cinemeta.strem.io",
             tmdbBaseUrl = prefs[Keys.tmdbBaseUrl]?.takeIf { it.isNotBlank() } ?: "https://api.themoviedb.org/3",
             tmdbApiKey = prefs[Keys.tmdbApiKey] ?: "",
+            openSubtitlesApiKey = prefs[Keys.openSubtitlesApiKey] ?: "",
+            openSubtitlesUsername = prefs[Keys.openSubtitlesUsername] ?: "",
+            openSubtitlesPassword = prefs[Keys.openSubtitlesPassword] ?: "",
             autoCheckUpdate = prefs[Keys.autoCheckUpdate] ?: true,
             updateChannel = prefs[Keys.updateChannel]
                 ?.let { raw -> runCatching { dev.koft.veladl.domain.model.UpdateChannel.valueOf(raw) }.getOrNull() }
@@ -267,6 +273,14 @@ class SettingsDataStore(
 
     suspend fun setPreferredPlayerPackage(packageName: String) {
         context.velaDataStore.edit { it[Keys.preferredPlayer] = packageName }
+    }
+
+    suspend fun setOpenSubtitlesConfig(apiKey: String, username: String, password: String) {
+        context.velaDataStore.edit { prefs ->
+            prefs[Keys.openSubtitlesApiKey] = apiKey.trim()
+            prefs[Keys.openSubtitlesUsername] = username.trim()
+            prefs[Keys.openSubtitlesPassword] = password
+        }
     }
 
     suspend fun addSearchHistory(query: String) {

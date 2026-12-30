@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Upload
@@ -91,7 +92,13 @@ internal fun PlaybackSectionCard(
     preferredPlayerLabel: String,
     onToggleUseBuiltinPlayer: (Boolean) -> Unit,
     onEditPreferredPlayer: () -> Unit,
+    onEditOpenSubtitles: () -> Unit,
 ) {
+    val openSubtitlesSummary = when {
+        settings.openSubtitlesApiKey.isBlank() -> "未配置"
+        settings.openSubtitlesUsername.isNotBlank() && settings.openSubtitlesPassword.isNotBlank() -> "已配置 · 账号"
+        else -> "已配置 · 匿名"
+    }
     SettingsTonalCard {
         SettingsToggleRow(
             title = "内置播放器",
@@ -99,6 +106,15 @@ internal fun PlaybackSectionCard(
             subtitle = "支持长按倍速、滑动变速、画中画与外挂字幕",
             checked = settings.useBuiltinPlayer,
             onCheckedChange = onToggleUseBuiltinPlayer,
+        )
+
+        SettingsDivider(insetStartDp = 52)
+
+        SettingsValueRow(
+            title = "OpenSubtitles 字幕",
+            icon = Icons.Rounded.Subtitles,
+            value = openSubtitlesSummary,
+            onClick = onEditOpenSubtitles,
         )
 
         SettingsDivider(insetStartDp = 52)
