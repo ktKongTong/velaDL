@@ -438,9 +438,9 @@ class XunleiSubtitleClient(
             val parsed = ReleaseTitleParser.parse(raw)
             val clean = parsed.cleanTitle?.trim()?.takeIf { it.isNotBlank() } ?: return null
             val season = parsed.season
-            val ep = parsed.episode
+            val ep = parsed.episode?.trim()?.takeIf { it.isNotBlank() }
             return when {
-                season != null && ep != null -> "%s S%02dE%02d".format(Locale.US, clean, season, ep)
+                season != null && ep != null -> "%s S%02dE%s".format(Locale.US, clean, season, ep)
                 else -> clean
             }
         }
