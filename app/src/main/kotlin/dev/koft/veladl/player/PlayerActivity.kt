@@ -95,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
     private var hasEvaluatedAutoSubtitle = false
     private var userChangedSubtitleThisItem = false
     private var hasAutoMountedOnlineFallback = false
+    private var lastCompanionBoostAtMs = 0L
     private var boostedCompanionSourceKey: String? = null
     private var pendingCompanionSubtitleIndices: Set<Int> = emptySet()
     private var onlineSubtitleMetaById: MutableMap<String, OnlineSubtitleCandidate> = mutableMapOf()
@@ -646,23 +647,25 @@ class PlayerActivity : ComponentActivity() {
         telemetryJob = lifecycleScope.launch {
             while (isActive) {
                 val req = request
-                if (req != null && req.taskId.isNotBlank() && !req.isLocalFile) {
+                if (req != null && req.taskId.isNotBlank()) {
                     val task = withContext(Dispatchers.IO) {
                         runCatching { taskRepository.getTask(req.taskId.lowercase()) }.getOrNull()
                     }
                     if (task != null) {
                         val fileEntry = task.files.firstOrNull { it.index == req.fileIndex }
-                        val progress = fileEntry?.progress ?: task.progress
-                        val completed = task.status == TaskStatus.COMPLETED ||
-                            (fileEntry != null && fileEntry.sizeBytes > 0L && fileEntry.downloadedBytes >= fileEntry.sizeBytes)
-                        uiState = uiState.copy(
-                            telemetry = PlayerStreamTelemetry(
-                                isStreaming = true,
-                                downloadSpeedBytes = task.downloadSpeedBytes,
-                                downloadProgress = progress,
-                                isCompleted = completed,
-                            ),
-                        )
+                        if (!req.isLocalFile) {
+                            val progress = fileEntry?.progress ?: task.progress
+                            val completed = task.status == TaskStatus.COMPLETED ||
+                                (fileEntry != null && fileEntry.sizeBytes > 0L && fileEntry.downloadedBytes >= fileEntry.sizeBytes)
+                            uiState = uiState.copy(
+                                telemetry = PlayerStreamTelemetry(
+                                    isStreaming = true,
+                                    downloadSpeedBytes = task.downloadSpeedBytes,
+                                    downloadProgress = progress,
+                                    isCompleted = completed,
+                                ),
+                            )
+                        }
                         if (fileEntry != null) {
                             checkAndMountReadyCompanionSubtitles(req, task, fileEntry)
                         }
@@ -688,21 +691,24 @@ class PlayerActivity : ComponentActivity() {
         val existingIds = externalSubtitles.mapTo(HashSet()) { it.id }
         val allowStreamFallback = !XunleiHeatmapClient.isRemoteHttpUrl(req.sourceUri)
 
-        // Boost missing pieces for companion subtitles once per streaming item so they finish quickly.
-        if (boostedCompanionSourceKey != sourceKey) {
-            boostedCompanionSourceKey = sourceKey
-            val incompleteIndices = matchedEntries.asSequence()
-                .filter { sub ->
-                    val subId = "task_sub:${task.infoHash}:${sub.index}"
-                    subId !in existingIds &&
-                        (sub.sizeBytes <= 0L || sub.downloadedBytes < sub.sizeBytes)
-                }
-                .map { it.index }
-                .toList()
-            pendingCompanionSubtitleIndices = incompleteIndices.toSet()
-            if (incompleteIndices.isNotEmpty()) {
-                downloadTaskManager.boostCompanionSubtitles(task.infoHash, incompleteIndices)
+        // Boost missing pieces for companion subtitles immediately and periodically re-assert
+        // priority every 3s while incomplete so late torrent handles or seeks never starve them.
+        val incompleteIndices = matchedEntries.asSequence()
+            .filter { sub ->
+                val subId = "task_sub:${task.infoHash}:${sub.index}"
+                subId !in existingIds &&
+                    (sub.sizeBytes <= 0L || sub.downloadedBytes < sub.sizeBytes)
             }
+            .map { it.index }
+            .toList()
+        pendingCompanionSubtitleIndices = incompleteIndices.toSet()
+        val nowMs = System.currentTimeMillis()
+        if (incompleteIndices.isNotEmpty() &&
+            (boostedCompanionSourceKey != sourceKey || nowMs - lastCompanionBoostAtMs >= 3_000L)
+        ) {
+            boostedCompanionSourceKey = sourceKey
+            lastCompanionBoostAtMs = nowMs
+            downloadTaskManager.boostCompanionSubtitles(task.infoHash, incompleteIndices)
         }
 
         // Fast-exit when all matching companion subtitles are already mounted.
@@ -1071,6 +1077,7 @@ class PlayerActivity : ComponentActivity() {
         userChangedSubtitleThisItem = false
         hasAutoMountedOnlineFallback = false
         boostedCompanionSourceKey = null
+        lastCompanionBoostAtMs = 0L
         pendingCompanionSubtitleIndices = emptySet()
 
         savedSubtitleSelection = saved

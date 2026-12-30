@@ -1618,6 +1618,7 @@ class TorrentEngineManager(
         val hash = taskId.lowercase()
         pausedSet += hash
         rangeCoordinator.clearForHash(hash)
+        activeCompanionPieces.remove(hash)
         notifyPieceFinished(hash)
         findHandle(hash)?.let { handle ->
             if (handle.isValid) {
@@ -1645,6 +1646,7 @@ class TorrentEngineManager(
         }
         lastAppliedPolicySignature = null
         rangeCoordinator.clearForHash(hash)
+        activeCompanionPieces.remove(hash)
         notifyPieceFinished(hash)
         pieceSignals.remove(hash)
 
@@ -2063,6 +2065,8 @@ class TorrentEngineManager(
                     handle.clearPieceDeadlines()
                 } catch (_: Throwable) {
                 }
+                // Preserve TOP_PRIORITY deadlines on companion subtitle pieces across video seeks.
+                reapplyCompanionPieceDeadlines(handle, hash)
                 val newWindowEnd = min(lastPiece + computePrefetchPieceCount(ti), maxFilePiece)
                 val previousWindow = rangeCoordinator.getAndUpdateBoostedWindow(
                     key = coordKey,
@@ -2206,33 +2210,67 @@ class TorrentEngineManager(
         }
     }
 
+    private val activeCompanionPieces = java.util.concurrent.ConcurrentHashMap<String, Set<Int>>()
+
     /**
      * Boosts missing pieces for small companion files (such as same-folder subtitles) without
      * altering the active video's sequential range or range coordinator state.
+     * Uses TOP_PRIORITY on both file and piece level so libtorrent's async file-priority update
+     * cannot downgrade companion pieces back to DEFAULT, and remembers them across seeks.
      */
     fun boostCompanionFiles(infoHash: String, fileIndices: List<Int>) {
         if (fileIndices.isEmpty()) return
-        val handle = findHandle(infoHash.lowercase()) ?: return
+        val hash = infoHash.lowercase()
+        val handle = findHandle(hash) ?: return
         val ti = handle.torrentFile() ?: return
         val numFiles = ti.numFiles()
-        var boostedPieces = 0
+        val piecesToBoost = LinkedHashSet<Int>()
+        val selectedToAdd = LinkedHashSet<Int>()
         for (fileIndex in fileIndices.distinct()) {
             if (fileIndex !in 0 until numFiles) continue
             val size = ti.files().fileSize(fileIndex)
             if (size <= 0L) continue
-            if (handle.filePriority(fileIndex) == Priority.IGNORE) {
-                handle.filePriority(fileIndex, Priority.DEFAULT)
+            selectedToAdd += fileIndex
+            if (handle.filePriority(fileIndex) != Priority.TOP_PRIORITY) {
+                handle.filePriority(fileIndex, Priority.TOP_PRIORITY)
             }
             val startPiece = ti.mapFile(fileIndex, 0L, 1).piece()
             val endPiece = ti.mapFile(fileIndex, (size - 1L).coerceAtLeast(0L), 1).piece()
             for (p in startPiece..endPiece) {
-                if (boostedPieces >= MAX_COMPANION_BOOST_PIECES) return
+                if (piecesToBoost.size >= MAX_COMPANION_BOOST_PIECES) break
                 if (!handle.havePiece(p)) {
-                    handle.piecePriority(p, Priority.TOP_PRIORITY)
-                    handle.setPieceDeadline(p, 0)
-                    boostedPieces++
+                    piecesToBoost += p
                 }
             }
+        }
+        if (selectedToAdd.isNotEmpty()) {
+            desiredSelectionMap.compute(hash) { _, existing ->
+                if (existing == null || existing.isEmpty()) existing else existing + selectedToAdd
+            }
+        }
+        if (piecesToBoost.isEmpty()) {
+            activeCompanionPieces.remove(hash)
+            return
+        }
+        activeCompanionPieces[hash] = piecesToBoost
+        reapplyCompanionPieceDeadlines(handle, hash)
+    }
+
+    private fun reapplyCompanionPieceDeadlines(handle: TorrentHandle, hash: String) {
+        val tracked = activeCompanionPieces[hash] ?: return
+        if (tracked.isEmpty()) return
+        val stillMissing = LinkedHashSet<Int>()
+        for (p in tracked) {
+            if (!handle.havePiece(p)) {
+                handle.piecePriority(p, Priority.TOP_PRIORITY)
+                handle.setPieceDeadline(p, 0)
+                stillMissing += p
+            }
+        }
+        if (stillMissing.isEmpty()) {
+            activeCompanionPieces.remove(hash)
+        } else if (stillMissing.size != tracked.size) {
+            activeCompanionPieces[hash] = stillMissing
         }
     }
 

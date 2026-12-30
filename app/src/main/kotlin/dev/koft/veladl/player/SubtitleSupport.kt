@@ -116,6 +116,8 @@ object SubtitleSupport {
             .toList()
     }
 
+    private val COMPANION_SUBDIRS = setOf("subs", "subtitles", "sub", "subtitle", "字幕")
+
     fun findMatchingTaskCompanionEntries(
         task: DownloadTask,
         targetVideo: TorrentFileEntry,
@@ -127,15 +129,30 @@ object SubtitleSupport {
         }
         val singleVideoDir = sameDirVideos <= 1
 
+        fun isCompanionDir(entryPath: String): Boolean {
+            val parent = entryPath.replace('\\', '/').substringBeforeLast('/', "")
+            if (parent == videoParent) return true
+            val prefix = if (videoParent.isEmpty()) "" else "$videoParent/"
+            if (!parent.startsWith(prefix)) return false
+            val rel = parent.removePrefix(prefix)
+            val firstSegment = rel.substringBefore('/').lowercase()
+            return firstSegment in COMPANION_SUBDIRS
+        }
+
         return task.files.asSequence()
             .filter { entry ->
                 isTextSubtitleFileName(entry.path) &&
                     entry.sizeBytes in 1L..MAX_AUTO_SUBTITLE_BYTES &&
-                    entry.path.replace('\\', '/').substringBeforeLast('/', "") == videoParent
+                    isCompanionDir(entry.path)
             }
             .filter { entry ->
                 val subStem = entry.name.substringBeforeLast('.').lowercase()
-                singleVideoDir || subStem == videoStem || subStem.startsWith("$videoStem.")
+                singleVideoDir ||
+                    subStem == videoStem ||
+                    subStem.startsWith("$videoStem.") ||
+                    subStem.startsWith("$videoStem ") ||
+                    subStem.startsWith("${videoStem}_") ||
+                    subStem.startsWith("${videoStem}-")
             }
             .sortedBy { it.name.lowercase() }
             .toList()

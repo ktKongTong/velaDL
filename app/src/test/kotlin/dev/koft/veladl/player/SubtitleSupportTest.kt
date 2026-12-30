@@ -411,5 +411,11 @@ class SubtitleSupportTest {
 
         val matched = SubtitleSupport.findMatchingTaskCompanionEntries(task, video1)
         assertEquals(listOf(matchIncomplete), matched)
+
+        // Subtitles inside standard Subs/Subtitles subdirectories are also matched.
+        val subFolderEntry = TorrentFileEntry(index = 6, path = "Show/Subs/Ep01 chs.srt", sizeBytes = 40_000L, downloadedBytes = 0L, selected = false, isVideo = false)
+        val taskWithSubdir = task.copy(files = task.files + subFolderEntry)
+        val matchedWithSubdir = SubtitleSupport.findMatchingTaskCompanionEntries(taskWithSubdir, video1)
+        assertEquals(listOf(subFolderEntry, matchIncomplete).sortedBy { it.name.lowercase() }, matchedWithSubdir)
     }
 }
