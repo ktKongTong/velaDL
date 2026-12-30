@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import dalvik.system.DexClassLoader
+import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
 import dev.koft.veladl.data.plugin.PluginIndexEntry
+import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.data.remote.readBytesBounded
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -209,14 +211,29 @@ class EnginePluginManager(
     suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> =
         PluginIndexClient.fetchIndexDocument(httpClient, json, indexUrl)
 
-    suspend fun installFromIndexEntry(entry: PluginIndexEntry): Result<EnginePluginInstallResult> =
+    suspend fun installFromIndexEntry(
+        entry: PluginIndexEntry,
+        versionEntry: PluginVersionEntry? = null,
+        hostVersionCode: Int = BuildConfig.VERSION_CODE,
+    ): Result<EnginePluginInstallResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val remoteApi = entry.apiVersion
+                val target = versionEntry
+                    ?: entry.recommendedVersion(
+                        hostApiVersion = ENGINE_PLUGIN_API_VERSION,
+                        hostVersionCode = hostVersionCode,
+                    )
+                    ?: entry.effectiveVersions().firstOrNull()
+                    ?: throw IllegalArgumentException("索引中无可用版本")
+                val remoteApi = target.apiVersion ?: entry.apiVersion
                 require(remoteApi == null || remoteApi == ENGINE_PLUGIN_API_VERSION) {
                     "API 版本不兼容（插件 v$remoteApi，宿主 v$ENGINE_PLUGIN_API_VERSION）"
                 }
-                val url = entry.downloadUrl.trim()
+                val minAppCode = target.minAppVersionCode ?: entry.minAppVersionCode
+                require(minAppCode == null || hostVersionCode >= minAppCode) {
+                    "当前应用版本过低，需要 versionCode >= $minAppCode（当前 $hostVersionCode）"
+                }
+                val url = target.downloadUrl.trim()
                 require(
                     url.startsWith("https://", ignoreCase = true) ||
                         url.startsWith("http://", ignoreCase = true),
@@ -228,14 +245,18 @@ class EnginePluginManager(
                     "下载插件失败（HTTP ${response.status.value}）"
                 }
                 val bytes = response.readBytesBounded(MAX_PACKAGE_BYTES)
-                val expectedSha = entry.sha256.trim().lowercase()
+                val expectedSha = target.sha256.trim().lowercase()
                 if (expectedSha.isNotEmpty()) {
                     val actualSha = PluginIndexClient.sha256Hex(bytes)
                     require(actualSha.equals(expectedSha, ignoreCase = true)) {
                         "插件校验失败（SHA-256 不匹配）"
                     }
                 }
-                installFromBytes(bytes, expectedId = entry.id)
+                installFromBytes(
+                    bytes = bytes,
+                    expectedId = entry.id,
+                    expectedVersion = target.version.trim().ifEmpty { null },
+                )
             }
         }
 
@@ -258,6 +279,7 @@ class EnginePluginManager(
     internal suspend fun installFromBytes(
         bytes: ByteArray,
         expectedId: String? = null,
+        expectedVersion: String? = null,
     ): EnginePluginInstallResult = withContext(Dispatchers.IO) {
         require(bytes.isNotEmpty()) { "引擎插件包为空" }
         require(bytes.size <= MAX_PACKAGE_BYTES) { "引擎插件包超过 64MB 限制" }
@@ -296,6 +318,11 @@ class EnginePluginManager(
             }
         }
         require(VERSION_REGEX.matches(manifest.version)) { "无效的版本号: ${manifest.version}" }
+        if (expectedVersion != null) {
+            require(manifest.version == expectedVersion) {
+                "插件包版本与索引不一致（期望 $expectedVersion，实际 ${manifest.version}）"
+            }
+        }
         require(manifest.apiVersion == ENGINE_PLUGIN_API_VERSION) {
             "API 版本不兼容（插件 v${manifest.apiVersion}，宿主 v$ENGINE_PLUGIN_API_VERSION）"
         }

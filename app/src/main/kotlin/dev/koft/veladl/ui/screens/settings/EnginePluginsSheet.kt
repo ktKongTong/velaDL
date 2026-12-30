@@ -1,5 +1,7 @@
 package dev.koft.veladl.ui.screens.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +68,7 @@ import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
 import dev.koft.veladl.data.plugin.PluginIndexEntry
+import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.domain.model.formatBytes
 import dev.koft.veladl.engine.plugin.ENGINE_PLUGIN_API_VERSION
 import dev.koft.veladl.ui.components.AppBottomSheet
@@ -90,6 +94,8 @@ private enum class EngineIndexStatus {
 
 private data class EngineIndexRowItem(
     val entry: PluginIndexEntry,
+    val targetVersion: PluginVersionEntry,
+    val versions: List<PluginVersionEntry>,
     val installed: InstalledEnginePlugin?,
     val status: EngineIndexStatus,
 )
@@ -103,19 +109,21 @@ internal fun EnginePluginsDetailScreen(
     plugins: List<InstalledEnginePlugin>,
     restartRequired: Boolean,
     onFetchIndex: suspend (String) -> Result<PluginIndexDocument>,
-    onInstallFromIndex: suspend (PluginIndexEntry) -> Result<EnginePluginInstallResult>,
+    onInstallFromIndex: suspend (PluginIndexEntry, PluginVersionEntry?) -> Result<EnginePluginInstallResult>,
     onInstallFromUrl: suspend (String) -> Result<EnginePluginInstallResult>,
     onInstallFromUri: suspend (Uri) -> Result<EnginePluginInstallResult>,
     onRemove: (String) -> Unit,
     onRestartApp: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
     val indexUrl = BuildConfig.ENGINE_PLUGIN_INDEX_URL
 
     var loading by remember { mutableStateOf(false) }
     var installingId by remember { mutableStateOf<String?>(null) }
+    var installingVersion by remember { mutableStateOf<String?>(null) }
     var isRestarting by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var document by remember { mutableStateOf<PluginIndexDocument?>(null) }
@@ -123,6 +131,8 @@ internal fun EnginePluginsDetailScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var inspectingItem by remember { mutableStateOf<EngineIndexRowItem?>(null) }
     var pendingRemove by remember { mutableStateOf<InstalledEnginePlugin?>(null) }
+    var inspectingError by remember { mutableStateOf<InstalledEnginePlugin?>(null) }
+    var pendingSwitch by remember { mutableStateOf<Pair<EngineIndexRowItem, PluginVersionEntry>?>(null) }
 
     fun refresh() {
         if (loading) return
@@ -167,17 +177,24 @@ internal fun EnginePluginsDetailScreen(
     val installedById = remember(plugins) { plugins.associateBy { it.id } }
 
     val indexItems = remember(document, installedById) {
+        val hostVersionCode = BuildConfig.VERSION_CODE
         document?.plugins.orEmpty()
             .sortedBy { it.name.lowercase() }
-            .map { entry ->
+            .mapNotNull { entry ->
+                val versions = entry.effectiveVersions()
+                val recommended = entry.recommendedVersion(
+                    hostApiVersion = ENGINE_PLUGIN_API_VERSION,
+                    hostVersionCode = hostVersionCode,
+                )
+                val targetVersion = recommended ?: versions.firstOrNull() ?: return@mapNotNull null
                 val local = installedById[entry.id]
-                val incompatible = entry.apiVersion != null && entry.apiVersion != ENGINE_PLUGIN_API_VERSION
+                val incompatible = recommended == null
                 val localVersion = local?.pendingVersion ?: local?.version
                 val status = when {
                     incompatible -> EngineIndexStatus.INCOMPATIBLE_API
                     local == null || local.pendingRemoval -> EngineIndexStatus.NOT_INSTALLED
                     else -> {
-                        val cmp = PluginIndexClient.comparePluginVersions(entry.version, localVersion.orEmpty())
+                        val cmp = PluginIndexClient.comparePluginVersions(targetVersion.version, localVersion.orEmpty())
                         when {
                             cmp > 0 -> EngineIndexStatus.UPDATE_AVAILABLE
                             cmp == 0 && (local.pendingUpdate || local.pendingVersion != null) ->
@@ -187,27 +204,41 @@ internal fun EnginePluginsDetailScreen(
                         }
                     }
                 }
-                EngineIndexRowItem(entry = entry, installed = local, status = status)
+                EngineIndexRowItem(
+                    entry = entry,
+                    targetVersion = targetVersion,
+                    versions = versions,
+                    installed = local,
+                    status = status,
+                )
             }
     }
 
-    fun installFromIndex(item: EngineIndexRowItem) {
+    fun installVersionFromIndex(item: EngineIndexRowItem, targetVersion: PluginVersionEntry) {
         if (installingId != null) return
-        val isUpdate = item.status == EngineIndexStatus.UPDATE_AVAILABLE
+        val localVer = item.installed?.takeIf { !it.pendingRemoval }?.let { it.pendingVersion ?: it.version }
+        val actionLabel = when {
+            localVer == null -> "安装"
+            PluginIndexClient.comparePluginVersions(targetVersion.version, localVer) > 0 -> "更新"
+            PluginIndexClient.comparePluginVersions(targetVersion.version, localVer) < 0 -> "切换"
+            else -> "重装"
+        }
         installingId = item.entry.id
+        installingVersion = targetVersion.version
         scope.launch {
-            onInstallFromIndex(item.entry)
+            onInstallFromIndex(item.entry, targetVersion)
                 .onSuccess { res ->
-                    toast?.show(
-                        "已${if (isUpdate) "更新" else "安装"} ${res.name} v${res.version}，重启后生效",
-                    )
+                    toast?.show("已${actionLabel} ${res.name} v${res.version}，重启后生效")
                 }
                 .onFailure { err ->
                     toast?.show(err.message ?: "安装失败")
                 }
             installingId = null
+            installingVersion = null
         }
     }
+
+    fun installFromIndex(item: EngineIndexRowItem) = installVersionFromIndex(item, item.targetVersion)
 
     AppDetailScaffold(
         title = "引擎插件",
@@ -343,7 +374,12 @@ internal fun EnginePluginsDetailScreen(
                                 actionRow(
                                     title = plugin.name,
                                     subtitle = statusText,
-                                    showChevron = false,
+                                    showChevron = plugin.loadError != null,
+                                    onClick = if (plugin.loadError != null) {
+                                        { inspectingError = plugin }
+                                    } else {
+                                        null
+                                    },
                                     leading = {
                                         Box(
                                             modifier = Modifier
@@ -508,8 +544,19 @@ internal fun EnginePluginsDetailScreen(
         EnginePluginIndexDetailSheet(
             item = liveItem,
             isInstalling = installingId == liveItem.entry.id,
+            installingVersion = if (installingId == liveItem.entry.id) installingVersion else null,
             busy = installingId != null,
             onInstallOrUpdate = { installFromIndex(liveItem) },
+            onSelectVersion = { versionEntry ->
+                val localVer = liveItem.installed
+                    ?.takeIf { !it.pendingRemoval }
+                    ?.let { it.pendingVersion ?: it.version }
+                if (localVer != null && PluginIndexClient.comparePluginVersions(versionEntry.version, localVer) < 0) {
+                    pendingSwitch = liveItem to versionEntry
+                } else {
+                    installVersionFromIndex(liveItem, versionEntry)
+                }
+            },
             onRequestRemove = {
                 liveItem.installed?.let { installed ->
                     inspectingItem = null
@@ -517,6 +564,53 @@ internal fun EnginePluginsDetailScreen(
                 }
             },
             onDismiss = { inspectingItem = null },
+        )
+    }
+
+    pendingSwitch?.let { (item, targetVersion) ->
+        AlertDialog(
+            onDismissRequest = { pendingSwitch = null },
+            title = { Text("切换到 v${targetVersion.version}") },
+            text = { Text("将从当前版本切换到旧版本 v${targetVersion.version}，重启应用后生效，插件配置将保留。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingSwitch = null
+                        installVersionFromIndex(item, targetVersion)
+                    },
+                ) { Text("确认切换") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSwitch = null }) { Text("取消") }
+            },
+        )
+    }
+
+    inspectingError?.let { plugin ->
+        val errMessage = plugin.loadError.orEmpty()
+        AlertDialog(
+            onDismissRequest = { inspectingError = null },
+            title = { Text("${plugin.name} 加载失败") },
+            text = {
+                Text(
+                    text = errMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("${plugin.id} error", errMessage))
+                        toast?.show("已复制错误信息")
+                        inspectingError = null
+                    },
+                ) { Text("复制错误") }
+            },
+            dismissButton = {
+                TextButton(onClick = { inspectingError = null }) { Text("关闭") }
+            },
         )
     }
 
@@ -597,11 +691,12 @@ private fun EngineIndexCard(
     modifier: Modifier = Modifier,
 ) {
     val entry = item.entry
+    val targetVersion = item.targetVersion
     val localVer = item.installed?.pendingVersion ?: item.installed?.version
     val versionLabel = if (item.status == EngineIndexStatus.UPDATE_AVAILABLE && localVer != null) {
-        "v$localVer → v${entry.version}"
+        "v$localVer → v${targetVersion.version}"
     } else {
-        "v${entry.version}"
+        "v${targetVersion.version}"
     }
 
     Surface(
@@ -652,9 +747,9 @@ private fun EngineIndexCard(
                         maxLines = 1,
                         softWrap = false,
                     )
-                    if (entry.size > 0L) {
+                    if (targetVersion.size > 0L) {
                         Text(
-                            text = formatBytes(entry.size),
+                            text = formatBytes(targetVersion.size),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
@@ -883,15 +978,22 @@ private fun AddEnginePluginSheet(
 private fun EnginePluginIndexDetailSheet(
     item: EngineIndexRowItem,
     isInstalling: Boolean,
+    installingVersion: String?,
     busy: Boolean,
     onInstallOrUpdate: () -> Unit,
+    onSelectVersion: (PluginVersionEntry) -> Unit,
     onRequestRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val toast = LocalAppToastController.current
     val entry = item.entry
+    val target = item.targetVersion
+    val localVersion = item.installed?.takeIf { !it.pendingRemoval }?.let { it.pendingVersion ?: it.version }
     val safeDocsUrl = entry.docsUrl.trim().takeIf { isValidHttpUrl(it) }
+    val hostVersionCode = BuildConfig.VERSION_CODE
+    val showVersionsSection = item.versions.size > 1 ||
+        item.versions.any { it.changelog.isNotBlank() || it.minAppVersionCode != null }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -940,7 +1042,7 @@ private fun EnginePluginIndexDetailSheet(
         Spacer(modifier = Modifier.height(14.dp))
 
         PrismSection(title = "信息", isFirst = false) {
-            actionRow(title = "仓库版本", value = "v${entry.version}", showChevron = false)
+            actionRow(title = "仓库版本", value = "v${target.version}", showChevron = false)
             item.installed?.let { local ->
                 actionRow(
                     title = "本地版本",
@@ -948,11 +1050,11 @@ private fun EnginePluginIndexDetailSheet(
                     showChevron = false,
                 )
             }
-            if (entry.size > 0L) {
-                actionRow(title = "包体积", value = formatBytes(entry.size), showChevron = false)
+            if (target.size > 0L) {
+                actionRow(title = "包体积", value = formatBytes(target.size), showChevron = false)
             }
-            if (entry.sha256.isNotBlank()) {
-                actionRow(title = "SHA-256", value = entry.sha256.take(12), showChevron = false)
+            if (target.sha256.isNotBlank()) {
+                actionRow(title = "SHA-256", value = target.sha256.take(12), showChevron = false)
             }
             if (safeDocsUrl != null) {
                 actionRow(
@@ -970,6 +1072,123 @@ private fun EnginePluginIndexDetailSheet(
                             .onFailure { toast?.show("无法打开文档链接") }
                     },
                 )
+            }
+        }
+
+        if (showVersionsSection) {
+            Spacer(modifier = Modifier.height(14.dp))
+            PrismSection(title = "历史版本", isFirst = false) {
+                item.versions.forEach { ver ->
+                    val compatible = entry.isVersionCompatible(
+                        target = ver,
+                        hostApiVersion = ENGINE_PLUGIN_API_VERSION,
+                        hostVersionCode = hostVersionCode,
+                    )
+                    val isCurrent = localVersion == ver.version &&
+                        item.installed.pendingUpdate != true &&
+                        item.installed.pendingVersion == null
+                    val isPending = localVersion == ver.version &&
+                        (item.installed.pendingUpdate == true || item.installed.pendingVersion != null)
+                    val isRecommended = ver.version == target.version && compatible
+                    val isThisInstalling = isInstalling && installingVersion == ver.version
+                    val metaParts = buildList {
+                        if (isCurrent) add("当前")
+                        if (isPending) add("待重启")
+                        if (isRecommended && !isCurrent && !isPending) add("推荐")
+                        if (!compatible) {
+                            val minCode = ver.minAppVersionCode ?: entry.minAppVersionCode
+                            val effApi = ver.apiVersion ?: entry.apiVersion
+                            if (effApi != null && effApi != ENGINE_PLUGIN_API_VERSION) {
+                                add("API 不兼容")
+                            } else if (minCode != null && hostVersionCode < minCode) {
+                                add("需更高版本 ($minCode)")
+                            } else {
+                                add("不兼容")
+                            }
+                        }
+                        if (ver.size > 0L) add(formatBytes(ver.size))
+                        if (ver.releasedAt.isNotBlank()) add(ver.releasedAt.take(10))
+                    }
+                    val subtitle = buildList {
+                        if (metaParts.isNotEmpty()) add(metaParts.joinToString(" · "))
+                        if (ver.changelog.isNotBlank()) add(ver.changelog.trim())
+                    }.joinToString("\n").ifBlank { null }
+                    val isDowngrade = localVersion != null &&
+                        PluginIndexClient.comparePluginVersions(ver.version, localVersion) < 0
+                    val actionText = when {
+                        localVersion == null -> "安装"
+                        isDowngrade -> "回滚"
+                        else -> "更新"
+                    }
+
+                    actionRow(
+                        title = "v${ver.version}",
+                        subtitle = subtitle,
+                        showChevron = false,
+                        enabled = compatible,
+                        trailing = when {
+                            isThisInstalling -> {
+                                {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+
+                            isCurrent -> {
+                                {
+                                    Text(
+                                        text = "当前",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            isPending -> {
+                                {
+                                    Text(
+                                        text = "待重启",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            !compatible -> {
+                                {
+                                    Text(
+                                        text = "不兼容",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                {
+                                    FilledTonalButton(
+                                        onClick = { onSelectVersion(ver) },
+                                        enabled = !busy && !isInstalling,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        Text(
+                                            text = actionText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -1001,7 +1220,7 @@ private fun EnginePluginIndexDetailSheet(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
-                        if (item.status == EngineIndexStatus.UPDATE_AVAILABLE) "更新到 v${entry.version}" else "安装插件",
+                        if (item.status == EngineIndexStatus.UPDATE_AVAILABLE) "更新到 v${target.version}" else "安装插件",
                     )
                 }
             }

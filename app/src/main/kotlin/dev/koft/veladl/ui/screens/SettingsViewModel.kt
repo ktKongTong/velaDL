@@ -11,6 +11,7 @@ import dev.koft.veladl.data.backup.BackupManager
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
 import dev.koft.veladl.data.plugin.PluginIndexEntry
+import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginProbeResult
 import dev.koft.veladl.data.update.AppUpdateInstallState
@@ -123,8 +124,11 @@ class SettingsViewModel(
     suspend fun fetchEnginePluginIndex(indexUrl: String): Result<PluginIndexDocument> =
         enginePluginManager.fetchIndex(indexUrl)
 
-    suspend fun installEnginePluginFromIndex(entry: PluginIndexEntry): Result<EnginePluginInstallResult> =
-        enginePluginManager.installFromIndexEntry(entry)
+    suspend fun installEnginePluginFromIndex(
+        entry: PluginIndexEntry,
+        versionEntry: PluginVersionEntry? = null,
+    ): Result<EnginePluginInstallResult> =
+        enginePluginManager.installFromIndexEntry(entry, versionEntry)
 
     suspend fun installEnginePluginFromUrl(url: String): Result<EnginePluginInstallResult> =
         enginePluginManager.installFromUrl(url)

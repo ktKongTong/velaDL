@@ -18,6 +18,18 @@ data class PluginIndexDocument(
 )
 
 @Serializable
+data class PluginVersionEntry(
+    val version: String,
+    val downloadUrl: String,
+    val sha256: String = "",
+    val size: Long = 0L,
+    val apiVersion: Int? = null,
+    val minAppVersionCode: Int? = null,
+    val changelog: String = "",
+    val releasedAt: String = "",
+)
+
+@Serializable
 data class PluginIndexEntry(
     val id: String,
     val name: String,
@@ -31,7 +43,65 @@ data class PluginIndexEntry(
     val docsUrl: String = "",
     val docsLabel: String = "",
     val apiVersion: Int? = null,
-)
+    val minAppVersionCode: Int? = null,
+    val versions: List<PluginVersionEntry> = emptyList(),
+) {
+    /**
+     * Returns all published versions sorted newest-first and deduplicated by version string.
+     * Falls back to the legacy top-level fields when [versions] is absent.
+     */
+    fun effectiveVersions(): List<PluginVersionEntry> {
+        val raw = if (versions.isNotEmpty()) {
+            versions
+        } else {
+            listOf(
+                PluginVersionEntry(
+                    version = version,
+                    downloadUrl = downloadUrl,
+                    sha256 = sha256,
+                    size = size,
+                    apiVersion = apiVersion,
+                    minAppVersionCode = minAppVersionCode,
+                ),
+            )
+        }
+        return raw
+            .filter { it.version.isNotBlank() && it.downloadUrl.isNotBlank() }
+            .distinctBy { it.version.trim() }
+            .sortedWith { a, b ->
+                PluginIndexClient.comparePluginVersions(b.version, a.version)
+            }
+    }
+
+    /**
+     * Returns the highest version compatible with the current host, or `null` if none match.
+     */
+    fun recommendedVersion(
+        hostApiVersion: Int,
+        hostVersionCode: Int,
+    ): PluginVersionEntry? =
+        effectiveVersions().firstOrNull { candidate ->
+            val effectiveApi = candidate.apiVersion ?: apiVersion
+            val effectiveMinCode = candidate.minAppVersionCode ?: minAppVersionCode
+            PluginIndexClient.isVersionCompatible(
+                pluginApiVersion = effectiveApi,
+                pluginMinAppVersionCode = effectiveMinCode,
+                hostApiVersion = hostApiVersion,
+                hostVersionCode = hostVersionCode,
+            )
+        }
+
+    fun isVersionCompatible(
+        target: PluginVersionEntry,
+        hostApiVersion: Int,
+        hostVersionCode: Int,
+    ): Boolean = PluginIndexClient.isVersionCompatible(
+        pluginApiVersion = target.apiVersion ?: apiVersion,
+        pluginMinAppVersionCode = target.minAppVersionCode ?: minAppVersionCode,
+        hostApiVersion = hostApiVersion,
+        hostVersionCode = hostVersionCode,
+    )
+}
 
 /**
  * Fetches static `plugins-index.json` catalogs (e.g. hosted via GitHub Pages) and installs
@@ -139,5 +209,16 @@ class PluginIndexClient(
         /** Returns `true` if [remote] is strictly newer than [local]. */
         fun isNewerPluginVersion(remote: String, local: String): Boolean =
             comparePluginVersions(remote, local) > 0
+
+        fun isVersionCompatible(
+            pluginApiVersion: Int?,
+            pluginMinAppVersionCode: Int?,
+            hostApiVersion: Int,
+            hostVersionCode: Int,
+        ): Boolean {
+            if (pluginApiVersion != null && pluginApiVersion != hostApiVersion) return false
+            if (pluginMinAppVersionCode != null && hostVersionCode < pluginMinAppVersionCode) return false
+            return true
+        }
     }
 }
