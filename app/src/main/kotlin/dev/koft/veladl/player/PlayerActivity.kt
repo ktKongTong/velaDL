@@ -50,14 +50,17 @@ import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.ui.theme.VelaTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import java.io.File
+import kotlin.coroutines.coroutineContext
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -66,6 +69,7 @@ class PlayerActivity : ComponentActivity() {
     private val localStreamServer: LocalStreamServer by inject()
     private val taskRepository: TaskRepository by inject()
     private val xunleiSubtitleClient: XunleiSubtitleClient by inject()
+    private val xunleiHeatmapClient: XunleiHeatmapClient by inject()
 
     private lateinit var positionStore: PlayerPositionStore
     private lateinit var player: ExoPlayer
@@ -82,6 +86,8 @@ class PlayerActivity : ComponentActivity() {
     private var switchEpisodeJob: Job? = null
     private var onlineSubtitleSearchJob: Job? = null
     private var onlineSubtitleDownloadJob: Job? = null
+    private var heatmapJob: Job? = null
+    private var activeHeatmapSourceKey: String? = null
     private var hasAppliedResumePosition = false
     private var handedOffToExternal = false
     private var isOrientationInitialized = false
@@ -311,6 +317,7 @@ class PlayerActivity : ComponentActivity() {
         switchEpisodeJob?.cancel()
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
+        cancelHeatmapLoad(clearUi = false)
         releaseStreamingSessionIfNeeded(previousReq, nextReq)
         request = nextReq
         externalSubtitles = nextReq.subtitles.toMutableList()
@@ -332,6 +339,7 @@ class PlayerActivity : ComponentActivity() {
                 ),
             ),
             telemetry = PlayerStreamTelemetry(isStreaming = !nextReq.isLocalFile),
+            heatmapPoints = emptyList(),
         )
         loadMedia(nextReq, preservePositionMs = null)
     }
@@ -394,6 +402,7 @@ class PlayerActivity : ComponentActivity() {
         switchEpisodeJob?.cancel()
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
+        cancelHeatmapLoad(clearUi = false)
         saveCurrentPosition()
         unregisterPipReceiver()
         if (::player.isInitialized) {
@@ -485,6 +494,7 @@ class PlayerActivity : ComponentActivity() {
         val subsDisabled = uiState.subtitlesDisabled
 
         // Build Media3 subtitle configurations (UTF-8 normalized for local companion files).
+        loadHeatmapForRequest(req)
         loadMediaJob?.cancel()
         loadMediaJob = lifecycleScope.launch {
             val normalizedSubs = withContext(Dispatchers.IO) {
@@ -1039,6 +1049,71 @@ class PlayerActivity : ComponentActivity() {
         return XunleiCidHasher.computeCidFromWindows(head, mid, tail)
     }
 
+    private fun cancelHeatmapLoad(clearUi: Boolean) {
+        heatmapJob?.cancel()
+        heatmapJob = null
+        activeHeatmapSourceKey = null
+        if (clearUi && uiState.heatmapPoints.isNotEmpty()) {
+            uiState = uiState.copy(heatmapPoints = emptyList())
+        }
+    }
+
+    private fun loadHeatmapForRequest(req: PlayerRequest) {
+        val sourceKey = "${req.positionKey}|${req.sourceUri}|${req.isLocalFile}"
+        if (activeHeatmapSourceKey == sourceKey && (heatmapJob?.isActive == true || uiState.heatmapPoints.isNotEmpty())) {
+            return
+        }
+        heatmapJob?.cancel()
+        activeHeatmapSourceKey = sourceKey
+        heatmapJob = lifecycleScope.launch {
+            try {
+                val resolved = withContext(Dispatchers.IO) {
+                    resolveHeatmapGcid(req)
+                } ?: return@launch
+                if (isDestroyed || activeHeatmapSourceKey != sourceKey) return@launch
+                val (gcid, isLocal) = resolved
+                val points = xunleiHeatmapClient.fetchHeatmap(gcid = gcid, isLocal = isLocal)
+                if (isDestroyed || activeHeatmapSourceKey != sourceKey) return@launch
+                uiState = uiState.copy(heatmapPoints = points)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Heatmap is strictly optional; degrade silently without interrupting playback.
+            }
+        }
+    }
+
+    private suspend fun resolveHeatmapGcid(req: PlayerRequest): Pair<String, Boolean>? {
+        val ctx = coroutineContext
+        if (req.isLocalFile) {
+            val file = runCatching { File(Uri.parse(req.sourceUri).path ?: "") }.getOrNull() ?: return null
+            val gcid = XunleiGcidHasher.computeGcidCached(file) { ctx.ensureActive() }
+                ?: return null
+            return gcid to true
+        }
+
+        if (req.taskId.isNotBlank()) {
+            val task = runCatching { taskRepository.getTask(req.taskId.lowercase()) }.getOrNull()
+            val entry = task?.files?.firstOrNull { it.index == req.fileIndex }
+            if (task != null && entry != null) {
+                val localFile = downloadTaskManager.resolveCompletedLocalFile(task, entry)
+                if (localFile != null) {
+                    val gcid = XunleiGcidHasher.computeGcidCached(localFile) { ctx.ensureActive() }
+                        ?: return null
+                    return gcid to true
+                }
+            }
+        }
+
+        if (XunleiHeatmapClient.isRemoteHttpUrl(req.sourceUri)) {
+            val gcid = xunleiHeatmapClient.queryGcidForUrl(req.sourceUri) ?: return null
+            return gcid to false
+        }
+
+        // Incomplete BitTorrent streams served via loopback skip heatmap so playback never stalls.
+        return null
+    }
+
     private fun shiftEpisode(delta: Int) {
         val episodes = uiState.episodes
         val currentIdx = episodes.indexOfFirst { it.fileIndex == uiState.currentFileIndex }
@@ -1122,6 +1197,7 @@ class PlayerActivity : ComponentActivity() {
             releaseStreamingSessionIfNeeded(currentReq, nextReq)
             onlineSubtitleSearchJob?.cancel()
             onlineSubtitleDownloadJob?.cancel()
+            cancelHeatmapLoad(clearUi = false)
             request = nextReq
             externalSubtitles = companionSubs.toMutableList()
             lastSelectedSubtitleId = null
@@ -1140,6 +1216,7 @@ class PlayerActivity : ComponentActivity() {
                     ),
                 ),
                 telemetry = PlayerStreamTelemetry(isStreaming = !isLocal),
+                heatmapPoints = emptyList(),
             )
             loadMedia(nextReq, preservePositionMs = null)
         }

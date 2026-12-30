@@ -10,6 +10,7 @@ import android.util.TypedValue
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -50,6 +51,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -132,6 +134,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -1646,10 +1649,10 @@ private fun PlayerBottomBar(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        // Slim unified progress bar with snug timestamps.
+        // Slim unified progress bar with optional heatmap crest and snug timestamps aligned to the track.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -1657,7 +1660,10 @@ private fun PlayerBottomBar(
                 color = Color.White.copy(alpha = 0.92f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.widthIn(min = 38.dp),
+                modifier = Modifier
+                    .widthIn(min = 38.dp)
+                    .height(28.dp)
+                    .wrapContentHeight(Alignment.CenterVertically),
             )
 
             PlayerProgressBar(
@@ -1667,6 +1673,11 @@ private fun PlayerBottomBar(
                     state.telemetry.downloadProgress.coerceIn(0f, 1f)
                 } else {
                     0f
+                },
+                heatmapPoints = if (!state.isLocked && !state.isInPipMode) {
+                    state.heatmapPoints
+                } else {
+                    emptyList()
                 },
                 isScrubbing = isScrubbing,
                 durationMs = duration,
@@ -1683,7 +1694,10 @@ private fun PlayerBottomBar(
                 color = Color.White.copy(alpha = 0.76f),
                 fontSize = 11.sp,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 38.dp),
+                modifier = Modifier
+                    .widthIn(min = 38.dp)
+                    .height(28.dp)
+                    .wrapContentHeight(Alignment.CenterVertically),
             )
         }
 
@@ -1824,6 +1838,7 @@ private fun PlayerProgressBar(
     progressRatio: Float,
     bufferedRatio: Float,
     downloadRatio: Float,
+    heatmapPoints: List<HeatmapPoint>,
     isScrubbing: Boolean,
     durationMs: Long,
     enabled: Boolean,
@@ -1838,6 +1853,12 @@ private fun PlayerProgressBar(
     val bufferedColor = Color.White.copy(alpha = 0.44f)
     val trackBgColor = Color.White.copy(alpha = 0.22f)
     val thumbHaloColor = Color.White.copy(alpha = 0.28f)
+    val hasHeatmap = heatmapPoints.isNotEmpty()
+    val heatmapHeight by animateDpAsState(
+        targetValue = if (hasHeatmap) 20.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "heatmapHeight",
+    )
     var barWidthPx by remember { mutableFloatStateOf(0f) }
 
     val latestEnabled by rememberUpdatedState(enabled)
@@ -1848,7 +1869,7 @@ private fun PlayerProgressBar(
 
     Box(
         modifier = modifier
-            .height(28.dp)
+            .height(28.dp + heatmapHeight)
             .onSizeChanged { barWidthPx = it.width.toFloat() }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1882,18 +1903,109 @@ private fun PlayerProgressBar(
                     }
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.BottomCenter,
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp),
+                .height(28.dp + heatmapHeight),
         ) {
             val trackH = if (isScrubbing) 4.dp.toPx() else 2.8.dp.toPx()
-            val centerY = size.height / 2f
+            val centerY = size.height - 14.dp.toPx()
             val left = 0f
             val right = size.width
             val capRadius = trackH / 2f
+            val ratio = progressRatio.coerceIn(0f, 1f)
+            val playedX = right * ratio
+
+            // Smooth anonymous playback heatmap directly above the track line.
+            if (hasHeatmap && heatmapHeight > 0.dp && right > 0f) {
+                val baselineY = centerY - trackH / 2f - 1.5.dp.toPx()
+                val maxH = (heatmapHeight.toPx() - 2.dp.toPx()).coerceAtLeast(0f)
+                val geometry = HeatmapCurveMath.buildCurveGeometry(
+                    points = heatmapPoints,
+                    width = right,
+                    baselineY = baselineY,
+                    maxHeight = maxH,
+                )
+                if (geometry.segments.isNotEmpty()) {
+                    val first = geometry.coordinates.first()
+                    val last = geometry.coordinates.last()
+                    val curvePath = Path().apply {
+                        moveTo(first.first, first.second)
+                        for (seg in geometry.segments) {
+                            cubicTo(seg.x1, seg.y1, seg.x2, seg.y2, seg.x3, seg.y3)
+                        }
+                    }
+                    val areaPath = Path().apply {
+                        moveTo(first.first, baselineY)
+                        lineTo(first.first, first.second)
+                        for (seg in geometry.segments) {
+                            cubicTo(seg.x1, seg.y1, seg.x2, seg.y2, seg.x3, seg.y3)
+                        }
+                        lineTo(last.first, baselineY)
+                        close()
+                    }
+                    val curveStroke = Stroke(
+                        width = 1.15.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    val topY = baselineY - maxH
+                    val unplayedFill = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.02f)),
+                        startY = topY,
+                        endY = baselineY,
+                    )
+                    drawPath(path = areaPath, brush = unplayedFill)
+                    drawPath(
+                        path = curvePath,
+                        color = Color.White.copy(alpha = 0.42f),
+                        style = curveStroke,
+                    )
+
+                    if (playedX > 0f) {
+                        val playedFill = Brush.verticalGradient(
+                            colors = listOf(activeColor.copy(alpha = 0.36f), activeColor.copy(alpha = 0.04f)),
+                            startY = topY,
+                            endY = baselineY,
+                        )
+                        clipRect(left = 0f, top = 0f, right = playedX, bottom = size.height) {
+                            drawPath(path = areaPath, brush = playedFill)
+                            drawPath(
+                                path = curvePath,
+                                color = activeColor.copy(alpha = 0.85f),
+                                style = curveStroke,
+                            )
+                        }
+                    }
+                } else if (geometry.coordinates.size == 1) {
+                    val (px, py) = geometry.coordinates.first()
+                    val dotColor = if (px <= playedX) activeColor else Color.White.copy(alpha = 0.65f)
+                    drawCircle(
+                        color = dotColor,
+                        radius = 2.dp.toPx(),
+                        center = Offset(px, py),
+                    )
+                }
+
+                // Subtle crest markers on prominent local peaks.
+                for (peakIdx in geometry.peakIndices) {
+                    val (px, py) = geometry.coordinates[peakIdx]
+                    val isPlayedPeak = px <= playedX
+                    val peakColor = if (isPlayedPeak) activeColor else Color.White.copy(alpha = 0.82f)
+                    drawCircle(
+                        color = peakColor.copy(alpha = 0.24f),
+                        radius = 3.4.dp.toPx(),
+                        center = Offset(px, py),
+                    )
+                    drawCircle(
+                        color = peakColor,
+                        radius = 1.7.dp.toPx(),
+                        center = Offset(px, py),
+                    )
+                }
+            }
 
             // Base track.
             drawLine(
@@ -1929,8 +2041,6 @@ private fun PlayerProgressBar(
             }
 
             // Played progress segment.
-            val ratio = progressRatio.coerceIn(0f, 1f)
-            val playedX = right * ratio
             if (ratio > 0f) {
                 drawLine(
                     color = activeColor,
@@ -1958,7 +2068,7 @@ private fun PlayerProgressBar(
             )
         }
 
-        // Floating scrub time preview bubble directly above thumb.
+        // Floating scrub time preview bubble directly above thumb and heatmap crest.
         if (isScrubbing && durationMs > 0L && barWidthPx > 0f) {
             val previewMs = (progressRatio.coerceIn(0f, 1f) * durationMs).roundToLong()
             val bubbleOffsetX = ((progressRatio.coerceIn(0f, 1f) - 0.5f) * (barWidthPx - 64f)).roundToInt()
@@ -1967,7 +2077,7 @@ private fun PlayerProgressBar(
                 color = Color.Black.copy(alpha = 0.78f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset { IntOffset(bubbleOffsetX, -32.dp.roundToPx()) }
+                    .offset { IntOffset(bubbleOffsetX, -28.dp.roundToPx()) }
                     .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             ) {
                 Text(

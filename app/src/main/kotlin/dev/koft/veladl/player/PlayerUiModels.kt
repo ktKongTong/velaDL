@@ -173,6 +173,7 @@ data class PlayerUiState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val noticeMessage: String? = null,
+    val heatmapPoints: List<HeatmapPoint> = emptyList(),
 )
 
 internal sealed interface PlayerOverlaySheet {
