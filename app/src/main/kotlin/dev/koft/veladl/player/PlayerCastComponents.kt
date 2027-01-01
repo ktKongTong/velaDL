@@ -69,6 +69,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -439,6 +440,12 @@ internal enum class CastDragGestureMode {
 }
 
 internal object CastRemoteGestures {
+    /**
+     * Treats `ScrollState.maxValue`'s initial pre-measure sentinel (`Int.MAX_VALUE`) as non-scrollable
+     * so vertical volume drag works immediately on screens where content fits without overflow.
+     */
+    fun isVerticallyScrollable(maxValue: Int): Boolean = maxValue in 1 until Int.MAX_VALUE
+
     fun resolveDragMode(
         dragDeltaX: Float,
         dragDeltaY: Float,
@@ -492,12 +499,17 @@ internal object CastRemoteGestures {
         .roundToInt()
         .coerceIn(0, 100)
 
-    fun buildGestureHint(durationMs: Long, supportsVolume: Boolean): String {
+    fun buildGestureHint(
+        durationMs: Long,
+        supportsVolume: Boolean,
+        canScrollVertically: Boolean = false,
+    ): String {
         val canSeek = durationMs > 0L
+        val canAdjustVolume = supportsVolume && !canScrollVertically
         return when {
-            canSeek && supportsVolume -> "左右滑动调进度 · 上下滑动调音量 · 双击快进/快退"
+            canSeek && canAdjustVolume -> "左右滑动调进度 · 上下滑动调音量 · 双击快进/快退"
             canSeek -> "左右滑动调进度 · 双击快进/快退"
-            supportsVolume -> "上下滑动调音量 · 双击快进/快退"
+            canAdjustVolume -> "上下滑动调音量 · 双击快进/快退"
             else -> "双击左/中/右侧可快退、播停或快进"
         }
     }
@@ -556,6 +568,12 @@ internal fun CastRemoteOverlay(
 
     val portraitScrollState = rememberScrollState()
     val landscapeScrollState = rememberScrollState()
+    val canScrollPortrait by remember(portraitScrollState) {
+        derivedStateOf { CastRemoteGestures.isVerticallyScrollable(portraitScrollState.maxValue) }
+    }
+    val canScrollLandscape by remember(landscapeScrollState) {
+        derivedStateOf { CastRemoteGestures.isVerticallyScrollable(landscapeScrollState.maxValue) }
+    }
 
     val latestSession by rememberUpdatedState(session)
     val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
@@ -586,12 +604,6 @@ internal fun CastRemoteOverlay(
     }
 
     val mediaTitle = state.title.ifBlank { state.fileName }
-    val gestureHint = remember(durationMs > 0L, session.supportsVolume) {
-        CastRemoteGestures.buildGestureHint(
-            durationMs = durationMs,
-            supportsVolume = session.supportsVolume,
-        )
-    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -606,9 +618,15 @@ internal fun CastRemoteOverlay(
             .navigationBarsPadding(),
     ) {
         val isCompactLandscape = maxHeight < 520.dp && maxWidth >= 520.dp
-        val latestCanScrollVertically by rememberUpdatedState(
-            if (isCompactLandscape) landscapeScrollState.maxValue > 0 else portraitScrollState.maxValue > 0,
-        )
+        val canScrollVertically = if (isCompactLandscape) canScrollLandscape else canScrollPortrait
+        val latestCanScrollVertically by rememberUpdatedState(canScrollVertically)
+        val gestureHint = remember(durationMs > 0L, session.supportsVolume, canScrollVertically) {
+            CastRemoteGestures.buildGestureHint(
+                durationMs = durationMs,
+                supportsVolume = session.supportsVolume,
+                canScrollVertically = canScrollVertically,
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -644,11 +662,15 @@ internal fun CastRemoteOverlay(
                                 val ev = awaitPointerEvent(PointerEventPass.Main)
                                 if (ev.changes.count { it.pressed } >= 2) {
                                     // Abort cleanly on multi-touch without committing seek/volume.
+                                    lastTapTimeMs = 0L
+                                    lastTapZone = Int.MIN_VALUE
                                     break
                                 }
                                 val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (change.isConsumed) {
                                     childConsumed = true
+                                    lastTapTimeMs = 0L
+                                    lastTapZone = Int.MIN_VALUE
                                     break
                                 }
 
@@ -661,6 +683,8 @@ internal fun CastRemoteOverlay(
                                         break
                                     }
                                     if (hypot(dx, dy) > touchSlopPx) {
+                                        lastTapTimeMs = 0L
+                                        lastTapZone = Int.MIN_VALUE
                                         val nextMode = CastRemoteGestures.resolveDragMode(
                                             dragDeltaX = dx,
                                             dragDeltaY = dy,
@@ -678,16 +702,27 @@ internal fun CastRemoteOverlay(
                                                 seekStartMs = latestSession.positionMs.coerceAtLeast(0L)
                                                 seekDurationMs = latestSession.durationMs.coerceAtLeast(0L)
                                                 dragSeekDurationMs = seekDurationMs
-                                                dragSeekPreviewMs = seekStartMs
-                                                dragSeekDeltaMs = 0L
+                                                val initialResult = CastRemoteGestures.computeSeekTargetAndDelta(
+                                                    startPositionMs = seekStartMs,
+                                                    dragDeltaX = dx,
+                                                    widthPx = w,
+                                                    durationMs = seekDurationMs,
+                                                )
+                                                dragSeekPreviewMs = initialResult?.first ?: seekStartMs
+                                                dragSeekDeltaMs = initialResult?.second ?: 0L
                                             }
                                             CastDragGestureMode.VOLUME -> {
                                                 volumeHideJob?.cancel()
                                                 volumeHideJob = null
                                                 startVolumePercent = latestSession.volumePercent.coerceIn(0, 100)
-                                                lastVolumeNorm = startVolumePercent / 100f
-                                                dragVolumePercent = startVolumePercent
-                                                volumeHudNorm = lastVolumeNorm
+                                                val initialNorm = CastRemoteGestures.computeVolumeNorm(
+                                                    startVolumePercent = startVolumePercent,
+                                                    dragDeltaY = dy,
+                                                    heightPx = h,
+                                                )
+                                                lastVolumeNorm = initialNorm
+                                                dragVolumePercent = (initialNorm * 100f).roundToInt().coerceIn(0, 100)
+                                                volumeHudNorm = initialNorm
                                             }
                                             else -> Unit
                                         }
@@ -798,194 +833,71 @@ internal fun CastRemoteOverlay(
                 },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 4.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
-                        tint = Color.White,
-                    )
-                }
-                Text(
-                    text = "投屏遥控",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    onClick = onOpenDevices,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    Text("切换设备", fontSize = 12.sp)
-                }
-            }
-
-            if (isCompactLandscape) {
-                // Two-column landscape layout so every control fits cleanly without scrolling.
+                // Minimal top bar
                 Row(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        .padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 4.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Left: device badge + media info
-                    Column(
-                        modifier = Modifier.weight(0.9f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CastConnected,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                        Text(
-                            text = deviceName,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White,
                         )
-                        Text(
-                            text = mediaTitle,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = statusLabel,
-                            color = Color.White.copy(alpha = 0.64f),
-                            fontSize = 12.sp,
-                        )
-                        Text(
-                            text = gestureHint,
-                            color = Color.White.copy(alpha = 0.42f),
-                            fontSize = 10.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (!session.errorMessage.isNullOrBlank()) {
-                            Text(
-                                text = session.errorMessage,
-                                color = Color(0xFFFFB4AB),
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
-
-                    // Right: seek, transport, volume, quick actions
-                    Column(
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .verticalScroll(landscapeScrollState),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Text(
+                        text = "投屏遥控",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = onOpenDevices,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
                     ) {
-                        CastSeekSection(
-                            sliderFraction = sliderFraction,
-                            durationMs = effectiveDurationMs,
-                            effectivePositionMs = effectivePositionMs,
-                            compact = true,
-                            onSeekChange = { ratio ->
-                                isSeeking = true
-                                seekSliderValue = ratio
-                            },
-                            onSeekFinish = {
-                                val target = (seekSliderValue * durationMs).roundToLong()
-                                isSeeking = false
-                                onSeekTo(target)
-                            },
-                        )
-                        CastTransportRow(
-                            isPlaying = session.isPlaying,
-                            isBuffering = session.isBuffering,
-                            compact = true,
-                            onSeekBy = onSeekBy,
-                            onTogglePlayPause = onTogglePlayPause,
-                        )
-                        if (session.supportsVolume) {
-                            CastVolumeRow(
-                                volumePercent = session.volumePercent,
-                                overrideVolumePercent = dragVolumePercent,
-                                compact = true,
-                                onSetVolume = onSetVolume,
-                            )
-                        }
-                        CastQuickActionsRow(
-                            showEpisodes = state.episodes.size > 1,
-                            compact = true,
-                            onOpenEpisodes = onOpenEpisodes,
-                            onCopyLanLink = onCopyLanLink,
-                            onStopCast = onStopCast,
-                        )
+                        Text("切换设备", fontSize = 12.sp)
                     }
                 }
-            } else {
-                // Portrait layout
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(portraitScrollState),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
+
+                if (isCompactLandscape) {
+                    // Two-column landscape layout so every control fits cleanly without scrolling.
+                    Row(
                         modifier = Modifier
-                            .widthIn(max = 460.dp)
+                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CastConnected,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
+                        // Left: device badge + media info
                         Column(
+                            modifier = Modifier.weight(0.9f),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CastConnected,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
                             Text(
                                 text = deviceName,
                                 color = MaterialTheme.colorScheme.primary,
@@ -997,7 +909,7 @@ internal fun CastRemoteOverlay(
                             Text(
                                 text = mediaTitle,
                                 color = Color.White,
-                                fontSize = 17.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
@@ -1008,65 +920,188 @@ internal fun CastRemoteOverlay(
                                 color = Color.White.copy(alpha = 0.64f),
                                 fontSize = 12.sp,
                             )
-                        }
-                        if (!session.errorMessage.isNullOrBlank()) {
                             Text(
-                                text = session.errorMessage,
-                                color = Color(0xFFFFB4AB),
-                                fontSize = 12.sp,
+                                text = gestureHint,
+                                color = Color.White.copy(alpha = 0.42f),
+                                fontSize = 10.sp,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!session.errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = session.errorMessage,
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        // Right: seek, transport, volume, quick actions
+                        Column(
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .verticalScroll(landscapeScrollState, enabled = canScrollLandscape),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CastSeekSection(
+                                sliderFraction = sliderFraction,
+                                durationMs = effectiveDurationMs,
+                                effectivePositionMs = effectivePositionMs,
+                                compact = true,
+                                onSeekChange = { ratio ->
+                                    isSeeking = true
+                                    seekSliderValue = ratio
+                                },
+                                onSeekFinish = {
+                                    val target = (seekSliderValue * durationMs).roundToLong()
+                                    isSeeking = false
+                                    onSeekTo(target)
+                                },
+                            )
+                            CastTransportRow(
+                                isPlaying = session.isPlaying,
+                                isBuffering = session.isBuffering,
+                                compact = true,
+                                onSeekBy = onSeekBy,
+                                onTogglePlayPause = onTogglePlayPause,
+                            )
+                            if (session.supportsVolume) {
+                                CastVolumeRow(
+                                    volumePercent = session.volumePercent,
+                                    overrideVolumePercent = dragVolumePercent,
+                                    compact = true,
+                                    onSetVolume = onSetVolume,
+                                )
+                            }
+                            CastQuickActionsRow(
+                                showEpisodes = state.episodes.size > 1,
+                                compact = true,
+                                onOpenEpisodes = onOpenEpisodes,
+                                onCopyLanLink = onCopyLanLink,
+                                onStopCast = onStopCast,
                             )
                         }
-                        CastSeekSection(
-                            sliderFraction = sliderFraction,
-                            durationMs = effectiveDurationMs,
-                            effectivePositionMs = effectivePositionMs,
-                            compact = false,
-                            onSeekChange = { ratio ->
-                                isSeeking = true
-                                seekSliderValue = ratio
-                            },
-                            onSeekFinish = {
-                                val target = (seekSliderValue * durationMs).roundToLong()
-                                isSeeking = false
-                                onSeekTo(target)
-                            },
-                        )
-                        CastTransportRow(
-                            isPlaying = session.isPlaying,
-                            isBuffering = session.isBuffering,
-                            compact = false,
-                            onSeekBy = onSeekBy,
-                            onTogglePlayPause = onTogglePlayPause,
-                        )
-                        if (session.supportsVolume) {
-                            CastVolumeRow(
-                                volumePercent = session.volumePercent,
-                                overrideVolumePercent = dragVolumePercent,
+                    }
+                } else {
+                    // Portrait layout
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(portraitScrollState, enabled = canScrollPortrait),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CastConnected,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = deviceName,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = mediaTitle,
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    color = Color.White.copy(alpha = 0.64f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (!session.errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = session.errorMessage,
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            CastSeekSection(
+                                sliderFraction = sliderFraction,
+                                durationMs = effectiveDurationMs,
+                                effectivePositionMs = effectivePositionMs,
                                 compact = false,
-                                onSetVolume = onSetVolume,
+                                onSeekChange = { ratio ->
+                                    isSeeking = true
+                                    seekSliderValue = ratio
+                                },
+                                onSeekFinish = {
+                                    val target = (seekSliderValue * durationMs).roundToLong()
+                                    isSeeking = false
+                                    onSeekTo(target)
+                                },
+                            )
+                            CastTransportRow(
+                                isPlaying = session.isPlaying,
+                                isBuffering = session.isBuffering,
+                                compact = false,
+                                onSeekBy = onSeekBy,
+                                onTogglePlayPause = onTogglePlayPause,
+                            )
+                            if (session.supportsVolume) {
+                                CastVolumeRow(
+                                    volumePercent = session.volumePercent,
+                                    overrideVolumePercent = dragVolumePercent,
+                                    compact = false,
+                                    onSetVolume = onSetVolume,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            CastQuickActionsRow(
+                                showEpisodes = state.episodes.size > 1,
+                                compact = false,
+                                onOpenEpisodes = onOpenEpisodes,
+                                onCopyLanLink = onCopyLanLink,
+                                onStopCast = onStopCast,
+                            )
+                            Text(
+                                text = gestureHint,
+                                color = Color.White.copy(alpha = 0.42f),
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        CastQuickActionsRow(
-                            showEpisodes = state.episodes.size > 1,
-                            compact = false,
-                            onOpenEpisodes = onOpenEpisodes,
-                            onCopyLanLink = onCopyLanLink,
-                            onStopCast = onStopCast,
-                        )
-                        Text(
-                            text = gestureHint,
-                            color = Color.White.copy(alpha = 0.42f),
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center,
-                        )
                     }
                 }
             }
-        }
 
             // Seek preview HUD pill for horizontal drag gesture.
             val seekPreview = dragSeekPreviewMs

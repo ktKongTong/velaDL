@@ -1,10 +1,22 @@
 package dev.koft.veladl.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CastRemoteGesturesTest {
+
+    @Test
+    fun `isVerticallyScrollable ignores zero and pre-measure Int MAX_VALUE sentinel`() {
+        assertFalse(CastRemoteGestures.isVerticallyScrollable(-1))
+        assertFalse(CastRemoteGestures.isVerticallyScrollable(0))
+        assertFalse(CastRemoteGestures.isVerticallyScrollable(Int.MAX_VALUE))
+        assertTrue(CastRemoteGestures.isVerticallyScrollable(1))
+        assertTrue(CastRemoteGestures.isVerticallyScrollable(240))
+        assertTrue(CastRemoteGestures.isVerticallyScrollable(Int.MAX_VALUE - 1))
+    }
 
     @Test
     fun `resolveDragMode picks seek on horizontal drag when duration is known`() {
@@ -118,7 +130,7 @@ class CastRemoteGesturesTest {
     }
 
     @Test
-    fun `buildGestureHint reflects available cast capabilities`() {
+    fun `buildGestureHint reflects available cast capabilities and scrollability`() {
         assertEquals(
             "左右滑动调进度 · 上下滑动调音量 · 双击快进/快退",
             CastRemoteGestures.buildGestureHint(durationMs = 60_000L, supportsVolume = true),
@@ -128,8 +140,24 @@ class CastRemoteGesturesTest {
             CastRemoteGestures.buildGestureHint(durationMs = 60_000L, supportsVolume = false),
         )
         assertEquals(
+            "左右滑动调进度 · 双击快进/快退",
+            CastRemoteGestures.buildGestureHint(
+                durationMs = 60_000L,
+                supportsVolume = true,
+                canScrollVertically = true,
+            ),
+        )
+        assertEquals(
             "上下滑动调音量 · 双击快进/快退",
             CastRemoteGestures.buildGestureHint(durationMs = 0L, supportsVolume = true),
+        )
+        assertEquals(
+            "双击左/中/右侧可快退、播停或快进",
+            CastRemoteGestures.buildGestureHint(
+                durationMs = 0L,
+                supportsVolume = true,
+                canScrollVertically = true,
+            ),
         )
         assertEquals(
             "双击左/中/右侧可快退、播停或快进",
