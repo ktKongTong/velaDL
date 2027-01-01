@@ -1,6 +1,5 @@
 package dev.koft.veladl.ui.navigation
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -13,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -440,38 +438,28 @@ fun VelaAppShell(
                                     )
                                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                         val activeInlinePane = settingsPaneHost.current
-                                        AnimatedContent(
-                                            targetState = activeInlinePane?.key ?: splitSettingsRoute,
-                                            transitionSpec = {
-                                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                                                    fadeOut(tween(120, easing = FastOutSlowInEasing))
-                                            },
-                                            label = "settings_third_pane",
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) { paneKey ->
-                                            val inlineEntry = settingsPaneHost.current?.takeIf { it.key == paneKey }
-                                            if (inlineEntry != null) {
-                                                inlineEntry.renderer()
-                                            } else {
-                                                val routeKey = (paneKey as? String) ?: splitSettingsRoute
-                                                SettingsDetailRouteContent(
-                                                    route = routeKey,
-                                                    settingsViewModel = settingsViewModel,
-                                                    isCheckingUpdate = isCheckingUpdate,
-                                                    availableUpdate = availableUpdate,
-                                                    onOpenPluginStore = {
-                                                        settingsPaneHost.dismissCurrent()
-                                                        splitSettingsRoute = "plugin_store"
-                                                    },
-                                                    onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
-                                                    onBack = {
-                                                        if (splitSettingsRoute == "plugin_store") {
-                                                            splitSettingsRoute = "sources"
-                                                        }
-                                                    },
-                                                    appToastController = appToastController,
-                                                )
+                                        if (activeInlinePane != null) {
+                                            androidx.compose.runtime.key(activeInlinePane.key) {
+                                                activeInlinePane.renderer()
                                             }
+                                        } else {
+                                            SettingsDetailRouteContent(
+                                                route = splitSettingsRoute,
+                                                settingsViewModel = settingsViewModel,
+                                                isCheckingUpdate = isCheckingUpdate,
+                                                availableUpdate = availableUpdate,
+                                                onOpenPluginStore = {
+                                                    settingsPaneHost.dismissCurrent()
+                                                    splitSettingsRoute = "plugin_store"
+                                                },
+                                                onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
+                                                onBack = {
+                                                    if (splitSettingsRoute == "plugin_store") {
+                                                        splitSettingsRoute = "sources"
+                                                    }
+                                                },
+                                                appToastController = appToastController,
+                                            )
                                         }
                                     }
                                 }
