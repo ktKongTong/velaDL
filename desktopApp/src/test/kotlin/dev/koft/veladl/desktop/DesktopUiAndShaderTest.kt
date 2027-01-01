@@ -30,6 +30,9 @@ import dev.koft.veladl.ui.platform.platformDecodePixelsForQuantize
 import dev.koft.veladl.ui.platform.platformReadPresetBackgroundBytes
 import dev.koft.veladl.ui.screens.search.SearchResultsList
 import dev.koft.veladl.ui.screens.settings.CustomBackgroundDialog
+import dev.koft.veladl.ui.screens.settings.DOWNLOAD_RATE_STEPS
+import dev.koft.veladl.ui.screens.settings.RateLimitSliderSheet
+import dev.koft.veladl.ui.screens.settings.UPLOAD_RATE_STEPS
 import dev.koft.veladl.ui.theme.LiquidGlassIntensity
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import dev.koft.veladl.ui.theme.VelaPresetBackground
@@ -370,6 +373,52 @@ class DesktopUiAndShaderTest {
             assertEquals("RightSideSheetHost must stay empty when inline pane is active", 0, sideHost.entries.size)
             savePng(img, "inline-pane-background.png")
             img.close()
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun discreteLimitSliderSheetHandlesShrinkingLabelsWithoutIndexOutOfBounds() = withDesktopTheme {
+        val useShortList = androidx.compose.runtime.mutableStateOf(false)
+        val scene = ImageComposeScene(width = 1200, height = 800, density = Density(1f)) {
+            VelaTheme(darkTheme = false, dynamicColor = false) {
+                val sideHost = remember { RightSideSheetHost() }
+                CompositionLocalProvider(
+                    LocalVelaWindowSizeClass provides VelaWindowSizeClass.Expanded,
+                    LocalRightSideSheetHost provides sideHost,
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().background(Color(0xFFF2F4F8))) {
+                        if (!useShortList.value) {
+                            RateLimitSliderSheet(
+                                title = "下载限速",
+                                currentKbps = DOWNLOAD_RATE_STEPS.last().kbps,
+                                steps = DOWNLOAD_RATE_STEPS,
+                                onSelect = {},
+                                onDismiss = {},
+                            )
+                        } else {
+                            RateLimitSliderSheet(
+                                title = "上传限速",
+                                currentKbps = UPLOAD_RATE_STEPS.last().kbps,
+                                steps = UPLOAD_RATE_STEPS,
+                                onSelect = {},
+                                onDismiss = {},
+                            )
+                        }
+                        RightSideSheetOverlay(host = sideHost, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        try {
+            for (i in 0..4) {
+                scene.render(nanoTime = i * 40_000_000L).close()
+            }
+            useShortList.value = true
+            for (i in 5..12) {
+                scene.render(nanoTime = i * 40_000_000L).close()
+            }
         } finally {
             scene.close()
         }

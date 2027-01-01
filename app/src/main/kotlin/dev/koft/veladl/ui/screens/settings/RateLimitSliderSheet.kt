@@ -232,15 +232,15 @@ private fun DiscreteLimitSliderSheet(
 ) {
     val safeLastIndex = labels.lastIndex.coerceAtLeast(0)
     val clampedInitial = initialIndex.coerceIn(0, safeLastIndex)
-    var selectedIndex by remember(clampedInitial, labels) { mutableIntStateOf(clampedInitial) }
-    val sliderState = remember(clampedInitial, safeLastIndex) {
+    var selectedIndex by remember(title, clampedInitial, labels) { mutableIntStateOf(clampedInitial) }
+    val sliderState = remember(title, clampedInitial, safeLastIndex) {
         SliderState(
             clampedInitial.toFloat(),
             0,
             0f..safeLastIndex.toFloat(),
         )
     }
-    val sliderAnim = remember(clampedInitial, labels) { Animatable(clampedInitial.toFloat()) }
+    val sliderAnim = remember(title, clampedInitial, labels) { Animatable(clampedInitial.toFloat()) }
     var animJob by remember { mutableStateOf<Job?>(null) }
     var isDragging by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -330,7 +330,7 @@ private fun DiscreteLimitSliderSheet(
                         label = "slider_step_label",
                     ) { idx ->
                         Text(
-                            text = labels[idx],
+                            text = labels.getOrElse(idx.coerceIn(0, safeLastIndex)) { "" },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = primary,

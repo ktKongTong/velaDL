@@ -373,7 +373,8 @@ fun SettingsScreen(
         )
     }
 
-    CompositionLocalProvider(LocalInlinePaneHost provides LocalSettingsPaneHost.current) {
+    // Save-and-dismiss edit forms stay in RightSideSheet on Medium/Expanded so closing them
+    // never jumps the third pane back to an unrelated previous settings page.
     editingScraperProvider?.let { provider ->
         val label = when (provider) {
             ScraperProviderKey.METATUBE -> "Metatube"
@@ -475,6 +476,9 @@ fun SettingsScreen(
             onDismiss = { showSearchProxySheet = false },
         )
     }
+
+    // Persistent, live-preview appearance pages render directly in the third pane when Expanded.
+    CompositionLocalProvider(LocalInlinePaneHost provides LocalSettingsPaneHost.current) {
     if (showThemeColorSheet) {
         val selectedThemePresetBgId by ThemePresetStore.selectedThemePresetBackgroundId.collectAsStateWithLifecycle()
         val customSeedColor by ThemePresetStore.customThemeSeedColor.collectAsStateWithLifecycle()
