@@ -6,13 +6,14 @@ import dev.koft.veladl.data.backup.BackupManager
 import dev.koft.veladl.data.backup.BackupRestoreReport
 import dev.koft.veladl.data.backup.WebDavBackupFile
 import dev.koft.veladl.data.backup.WebDavConfig
+import dev.koft.veladl.data.engineplugin.EngineHostTarget
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
+import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
-import dev.koft.veladl.data.plugin.PluginIndexDocument
-import dev.koft.veladl.data.plugin.PluginIndexEntry
 import dev.koft.veladl.data.plugin.PluginManager
-import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.data.plugin.ensureInitialized
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.AppUpdateChecker
@@ -80,13 +81,14 @@ class AndroidPlatformServices(
     }
 
     override val enginePluginPort: EnginePluginPort = object : EnginePluginPort {
+        override val hostTarget: EngineHostTarget = enginePluginManager.hostTarget
         override val pluginsFlow: StateFlow<List<InstalledEnginePlugin>> = enginePluginManager.pluginsFlow
         override val restartRequiredFlow: StateFlow<Boolean> = enginePluginManager.restartRequiredFlow
-        override suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> =
+        override suspend fun fetchIndex(indexUrl: String): Result<EnginePluginIndexDocument> =
             enginePluginManager.fetchIndex(indexUrl)
         override suspend fun installFromIndexEntry(
-            entry: PluginIndexEntry,
-            versionEntry: PluginVersionEntry?,
+            entry: EnginePluginIndexEntry,
+            versionEntry: EnginePluginVersionEntry?,
         ): Result<EnginePluginInstallResult> =
             enginePluginManager.installFromIndexEntry(entry, versionEntry)
         override suspend fun installFromUrl(url: String): Result<EnginePluginInstallResult> =

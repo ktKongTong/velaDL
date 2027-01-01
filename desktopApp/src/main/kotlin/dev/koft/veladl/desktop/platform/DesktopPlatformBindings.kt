@@ -382,7 +382,7 @@ class DesktopPlatformActions(
     override val supportsDynamicColor: Boolean = false
     override val supportsDesktopWallpaperSync: Boolean = false
     override val supportsAppUpdateInstall: Boolean = true
-    override val supportsEnginePlugins: Boolean = false
+    override val supportsEnginePlugins: Boolean = true
     override val supportsStorageModeSwitch: Boolean = false
     override val supportsBuiltinPlayerToggle: Boolean = false
     override val supportsCellularLimit: Boolean = false
@@ -449,7 +449,7 @@ class DesktopPlatformActions(
     }
 
     override fun pickEnginePluginFile(onResult: (PickedFile?) -> Unit) {
-        onResult(null)
+        openNativeFileDialog("选择引擎插件包", listOf("zip"), maxBytes = 64 * 1024 * 1024, onResult)
     }
 
     override fun pickImageFile(onResult: (PickedFile?) -> Unit) {

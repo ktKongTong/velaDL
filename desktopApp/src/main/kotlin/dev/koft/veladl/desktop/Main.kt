@@ -15,12 +15,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.di.createDesktopModule
+import dev.koft.veladl.desktop.platform.DesktopAppRestartController
 import dev.koft.veladl.desktop.platform.DesktopOs
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
 import dev.koft.veladl.domain.model.AppSettings
@@ -105,12 +107,16 @@ fun main() {
     val pluginManager = koin.get<PluginManager>()
     val bundledSource = koin.get<DesktopBundledPluginSource>()
     val engineRegistry = koin.get<EngineRegistry>()
+    val enginePluginManager = koin.get<SharedEnginePluginManager>()
+    val restartController = koin.get<DesktopAppRestartController>()
     val torrentEngine = koin.get<TorrentEngineManager>()
     val taskManager = koin.get<DownloadTaskManager>()
     val trackerAutoSyncer = koin.get<TrackerAutoSyncer>()
     val streamServer = koin.get<LocalStreamServer>()
     val appUpdateChecker = koin.get<AppUpdateChecker>()
     val settingsRepoRef = settingsRepo
+
+    enginePluginManager.initializeAndLoad(engineRegistry)
 
     appScope.launch {
         runCatching {
@@ -149,14 +155,25 @@ fun main() {
 
     application {
         val windowState = rememberWindowState(width = 1180.dp, height = 780.dp)
+        val shutdownAndExit: (Boolean) -> Unit = { relaunch ->
+            appScope.cancel()
+            streamServer.stop()
+            engineRegistry.stopAll()
+            koinApp.close()
+            if (relaunch) {
+                val cmd = ProcessHandle.current().info().command().orElse(null)
+                val isPackagedBinary = cmd != null &&
+                    !File(cmd).name.startsWith("java", ignoreCase = true)
+                if (isPackagedBinary) {
+                    runCatching { ProcessBuilder(cmd).start() }
+                        .onFailure { LOGGER.warning("Failed to relaunch $cmd: ${it.message}") }
+                }
+            }
+            exitApplication()
+        }
+        restartController.onRestart = { shutdownAndExit(true) }
         Window(
-            onCloseRequest = {
-                appScope.cancel()
-                streamServer.stop()
-                engineRegistry.stopAll()
-                koinApp.close()
-                exitApplication()
-            },
+            onCloseRequest = { shutdownAndExit(false) },
             onPreviewKeyEvent = { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     DesktopBackDispatcher.dispatch()

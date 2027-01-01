@@ -74,6 +74,7 @@ sourceSets {
                 "dev/koft/veladl/data/backup/BackupModels.kt",
                 "dev/koft/veladl/data/backup/WebDavClient.kt",
                 "dev/koft/veladl/data/engineplugin/EnginePluginModels.kt",
+                "dev/koft/veladl/data/engineplugin/SharedEnginePluginManager.kt",
                 "dev/koft/veladl/data/update/AppUpdateChecker.kt",
                 "dev/koft/veladl/data/update/AppUpdateModels.kt",
                 "dev/koft/veladl/download/DownloadSpecBridge.kt",

@@ -58,12 +58,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.ui.platform.LocalPlatformActions
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
+import dev.koft.veladl.data.engineplugin.EngineHostTarget
+import dev.koft.veladl.data.engineplugin.EnginePluginArtifact
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
+import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.plugin.PluginIndexClient
-import dev.koft.veladl.data.plugin.PluginIndexDocument
-import dev.koft.veladl.data.plugin.PluginIndexEntry
-import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.domain.model.formatBytes
 import dev.koft.veladl.engine.plugin.ENGINE_PLUGIN_API_VERSION
 import dev.koft.veladl.ui.components.AppBottomSheet
@@ -85,12 +87,14 @@ private enum class EngineIndexStatus {
     UP_TO_DATE,
     LOCAL_NEWER,
     INCOMPATIBLE_API,
+    UNSUPPORTED_PLATFORM,
 }
 
 private data class EngineIndexRowItem(
-    val entry: PluginIndexEntry,
-    val targetVersion: PluginVersionEntry,
-    val versions: List<PluginVersionEntry>,
+    val entry: EnginePluginIndexEntry,
+    val targetVersion: EnginePluginVersionEntry,
+    val targetArtifact: EnginePluginArtifact?,
+    val versions: List<EnginePluginVersionEntry>,
     val installed: InstalledEnginePlugin?,
     val status: EngineIndexStatus,
 )
@@ -103,8 +107,9 @@ private data class EngineIndexRowItem(
 internal fun EnginePluginsDetailScreen(
     plugins: List<InstalledEnginePlugin>,
     restartRequired: Boolean,
-    onFetchIndex: suspend (String) -> Result<PluginIndexDocument>,
-    onInstallFromIndex: suspend (PluginIndexEntry, PluginVersionEntry?) -> Result<EnginePluginInstallResult>,
+    hostTarget: EngineHostTarget,
+    onFetchIndex: suspend (String) -> Result<EnginePluginIndexDocument>,
+    onInstallFromIndex: suspend (EnginePluginIndexEntry, EnginePluginVersionEntry?) -> Result<EnginePluginInstallResult>,
     onInstallFromUrl: suspend (String) -> Result<EnginePluginInstallResult>,
     onInstallFromBytes: suspend (ByteArray, String) -> Result<EnginePluginInstallResult>,
     onRemove: (String) -> Unit,
@@ -121,13 +126,13 @@ internal fun EnginePluginsDetailScreen(
     var installingVersion by remember { mutableStateOf<String?>(null) }
     var isRestarting by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
-    var document by remember { mutableStateOf<PluginIndexDocument?>(null) }
+    var document by remember { mutableStateOf<EnginePluginIndexDocument?>(null) }
 
     var showAddSheet by remember { mutableStateOf(false) }
     var inspectingItem by remember { mutableStateOf<EngineIndexRowItem?>(null) }
     var pendingRemove by remember { mutableStateOf<InstalledEnginePlugin?>(null) }
     var inspectingError by remember { mutableStateOf<InstalledEnginePlugin?>(null) }
-    var pendingSwitch by remember { mutableStateOf<Pair<EngineIndexRowItem, PluginVersionEntry>?>(null) }
+    var pendingSwitch by remember { mutableStateOf<Pair<EngineIndexRowItem, EnginePluginVersionEntry>?>(null) }
 
     fun refresh() {
         if (loading) return
@@ -153,7 +158,7 @@ internal fun EnginePluginsDetailScreen(
 
     val installedById = remember(plugins) { plugins.associateBy { it.id } }
 
-    val indexItems = remember(document, installedById) {
+    val indexItems = remember(document, installedById, hostTarget) {
         val hostVersionCode = VelaAppBuildInfo.current.versionCode
         document?.plugins.orEmpty()
             .sortedBy { it.name.lowercase() }
@@ -162,13 +167,17 @@ internal fun EnginePluginsDetailScreen(
                 val recommended = entry.recommendedVersion(
                     hostApiVersion = ENGINE_PLUGIN_API_VERSION,
                     hostVersionCode = hostVersionCode,
+                    hostTarget = hostTarget,
                 )
                 val targetVersion = recommended ?: versions.firstOrNull() ?: return@mapNotNull null
+                val targetArtifact = targetVersion.resolveArtifact(hostTarget)
+                val apiOk = entry.isApiAndAppCompatible(targetVersion, ENGINE_PLUGIN_API_VERSION, hostVersionCode)
                 val local = installedById[entry.id]
-                val incompatible = recommended == null
                 val localVersion = local?.pendingVersion ?: local?.version
                 val status = when {
-                    incompatible -> EngineIndexStatus.INCOMPATIBLE_API
+                    recommended == null && !apiOk -> EngineIndexStatus.INCOMPATIBLE_API
+                    recommended == null && targetArtifact == null -> EngineIndexStatus.UNSUPPORTED_PLATFORM
+                    recommended == null -> EngineIndexStatus.INCOMPATIBLE_API
                     local == null || local.pendingRemoval -> EngineIndexStatus.NOT_INSTALLED
                     else -> {
                         val cmp = PluginIndexClient.comparePluginVersions(targetVersion.version, localVersion.orEmpty())
@@ -184,6 +193,7 @@ internal fun EnginePluginsDetailScreen(
                 EngineIndexRowItem(
                     entry = entry,
                     targetVersion = targetVersion,
+                    targetArtifact = targetArtifact,
                     versions = versions,
                     installed = local,
                     status = status,
@@ -191,7 +201,7 @@ internal fun EnginePluginsDetailScreen(
             }
     }
 
-    fun installVersionFromIndex(item: EngineIndexRowItem, targetVersion: PluginVersionEntry) {
+    fun installVersionFromIndex(item: EngineIndexRowItem, targetVersion: EnginePluginVersionEntry) {
         if (installingId != null) return
         val localVer = item.installed?.takeIf { !it.pendingRemoval }?.let { it.pendingVersion ?: it.version }
         val actionLabel = when {
@@ -534,6 +544,7 @@ internal fun EnginePluginsDetailScreen(
         val liveItem = indexItems.firstOrNull { it.entry.id == current.entry.id } ?: current
         EnginePluginIndexDetailSheet(
             item = liveItem,
+            hostTarget = hostTarget,
             isInstalling = installingId == liveItem.entry.id,
             installingVersion = if (installingId == liveItem.entry.id) installingVersion else null,
             busy = installingId != null,
@@ -737,9 +748,10 @@ private fun EngineIndexCard(
                         maxLines = 1,
                         softWrap = false,
                     )
-                    if (targetVersion.size > 0L) {
+                    val displaySize = item.targetArtifact?.size ?: targetVersion.size
+                    if (displaySize > 0L) {
                         Text(
-                            text = formatBytes(targetVersion.size),
+                            text = formatBytes(displaySize),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
@@ -794,6 +806,14 @@ private fun EngineIndexCard(
                     text = "不兼容",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+
+                item.status == EngineIndexStatus.UNSUPPORTED_PLATFORM -> Text(
+                    text = "未适配",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
@@ -967,11 +987,12 @@ private fun AddEnginePluginSheet(
 @Composable
 private fun EnginePluginIndexDetailSheet(
     item: EngineIndexRowItem,
+    hostTarget: EngineHostTarget,
     isInstalling: Boolean,
     installingVersion: String?,
     busy: Boolean,
     onInstallOrUpdate: () -> Unit,
-    onSelectVersion: (PluginVersionEntry) -> Unit,
+    onSelectVersion: (EnginePluginVersionEntry) -> Unit,
     onRequestRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -979,6 +1000,7 @@ private fun EnginePluginIndexDetailSheet(
     val toast = LocalAppToastController.current
     val entry = item.entry
     val target = item.targetVersion
+    val targetArtifact = item.targetArtifact
     val localVersion = item.installed?.takeIf { !it.pendingRemoval }?.let { it.pendingVersion ?: it.version }
     val safeDocsUrl = entry.docsUrl.trim().takeIf { isValidHttpUrl(it) }
     val hostVersionCode = VelaAppBuildInfo.current.versionCode
@@ -1040,11 +1062,14 @@ private fun EnginePluginIndexDetailSheet(
                     showChevron = false,
                 )
             }
-            if (target.size > 0L) {
-                actionRow(title = "包体积", value = formatBytes(target.size), showChevron = false)
+            actionRow(title = "目标平台", value = hostTarget.primaryTarget, showChevron = false)
+            val artifactSize = targetArtifact?.size ?: target.size
+            if (artifactSize > 0L) {
+                actionRow(title = "包体积", value = formatBytes(artifactSize), showChevron = false)
             }
-            if (target.sha256.isNotBlank()) {
-                actionRow(title = "SHA-256", value = target.sha256.take(12), showChevron = false)
+            val artifactSha = (targetArtifact?.sha256 ?: target.sha256).trim()
+            if (artifactSha.isNotBlank()) {
+                actionRow(title = "SHA-256", value = artifactSha.take(12), showChevron = false)
             }
             if (safeDocsUrl != null) {
                 actionRow(
@@ -1069,11 +1094,13 @@ private fun EnginePluginIndexDetailSheet(
             Spacer(modifier = Modifier.height(14.dp))
             PrismSection(title = "历史版本", isFirst = false) {
                 item.versions.forEach { ver ->
-                    val compatible = entry.isVersionCompatible(
+                    val verArtifact = ver.resolveArtifact(hostTarget)
+                    val apiOk = entry.isApiAndAppCompatible(
                         target = ver,
                         hostApiVersion = ENGINE_PLUGIN_API_VERSION,
                         hostVersionCode = hostVersionCode,
                     )
+                    val compatible = apiOk && verArtifact != null
                     val isCurrent = localVersion == ver.version &&
                         item.installed.pendingUpdate != true &&
                         item.installed.pendingVersion == null
@@ -1092,11 +1119,14 @@ private fun EnginePluginIndexDetailSheet(
                                 add("API 不兼容")
                             } else if (minCode != null && hostVersionCode < minCode) {
                                 add("需更高版本 ($minCode)")
+                            } else if (verArtifact == null) {
+                                add("不支持当前平台")
                             } else {
                                 add("不兼容")
                             }
                         }
-                        if (ver.size > 0L) add(formatBytes(ver.size))
+                        val verSize = verArtifact?.size ?: ver.size
+                        if (verSize > 0L) add(formatBytes(verSize))
                         if (ver.releasedAt.isNotBlank()) add(ver.releasedAt.take(10))
                     }
                     val subtitle = buildList {
@@ -1151,9 +1181,13 @@ private fun EnginePluginIndexDetailSheet(
                             !compatible -> {
                                 {
                                     Text(
-                                        text = "不兼容",
+                                        text = if (!apiOk) "不兼容" else "未适配",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
+                                        color = if (!apiOk) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                        },
                                         maxLines = 1,
                                     )
                                 }

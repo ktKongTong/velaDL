@@ -2,6 +2,7 @@ package dev.koft.veladl.desktop.di
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.local.AppDatabase
 import dev.koft.veladl.data.local.MIGRATION_7_8
 import dev.koft.veladl.data.media.DefaultMediaMetadataResolver
@@ -38,6 +39,8 @@ import dev.koft.veladl.data.update.selectPreferredDesktopAsset
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.data.DesktopSettingsStore
 import dev.koft.veladl.desktop.engine.DesktopTorrentPlatformEnv
+import dev.koft.veladl.desktop.engine.JvmEnginePluginAdapter
+import dev.koft.veladl.desktop.platform.DesktopAppRestartController
 import dev.koft.veladl.desktop.platform.DesktopPlatformInfo
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
 import dev.koft.veladl.desktop.platform.DesktopPlatformServices
@@ -328,6 +331,20 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             updatesDir = File(info.appDataDir, "cache/updates"),
         )
     }
+    single {
+        val info = get<DesktopPlatformInfo>()
+        SharedEnginePluginManager(
+            rootDirProvider = { File(info.appDataDir, SharedEnginePluginManager.ROOT_DIR_NAME) },
+            httpClient = get(),
+            json = get(),
+            settingsRepository = get(),
+            adapter = JvmEnginePluginAdapter(
+                platformInfo = info,
+                hostVersionCode = VelaAppBuildInfo.current.versionCode,
+            ),
+        )
+    }
+    single { DesktopAppRestartController() }
     single<PlatformServices> {
         DesktopPlatformServices(
             platformInfo = get(),
@@ -336,6 +353,8 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             streamServer = get(),
             settingsRepository = get(),
             pluginRegistry = get(),
+            enginePluginManager = get(),
+            restartController = get(),
             appUpdatePort = get(),
             okHttpClient = get(),
             json = get(),

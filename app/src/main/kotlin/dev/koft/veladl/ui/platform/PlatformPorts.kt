@@ -3,12 +3,13 @@ package dev.koft.veladl.ui.platform
 import dev.koft.veladl.data.backup.BackupRestoreReport
 import dev.koft.veladl.data.backup.WebDavBackupFile
 import dev.koft.veladl.data.backup.WebDavConfig
+import dev.koft.veladl.data.engineplugin.EngineHostTarget
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
+import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
-import dev.koft.veladl.data.plugin.PluginIndexDocument
-import dev.koft.veladl.data.plugin.PluginIndexEntry
 import dev.koft.veladl.data.plugin.PluginManager
-import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.AppUpdateInstallState
 import dev.koft.veladl.data.update.UpdateCheckResult
@@ -39,12 +40,13 @@ interface BackupPort {
 }
 
 interface EnginePluginPort {
+    val hostTarget: EngineHostTarget
     val pluginsFlow: StateFlow<List<InstalledEnginePlugin>>
     val restartRequiredFlow: StateFlow<Boolean>
-    suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument>
+    suspend fun fetchIndex(indexUrl: String): Result<EnginePluginIndexDocument>
     suspend fun installFromIndexEntry(
-        entry: PluginIndexEntry,
-        versionEntry: PluginVersionEntry?,
+        entry: EnginePluginIndexEntry,
+        versionEntry: EnginePluginVersionEntry?,
     ): Result<EnginePluginInstallResult>
     suspend fun installFromUrl(url: String): Result<EnginePluginInstallResult>
     suspend fun installFromBytes(bytes: ByteArray, fileName: String): Result<EnginePluginInstallResult>
@@ -97,19 +99,23 @@ interface PlatformServices {
 }
 
 object NoopEnginePluginPort : EnginePluginPort {
+    override val hostTarget: EngineHostTarget = EngineHostTarget.forDesktop(
+        osName = System.getProperty("os.name").orEmpty(),
+        arch = System.getProperty("os.arch").orEmpty(),
+    )
     override val pluginsFlow: StateFlow<List<InstalledEnginePlugin>> = MutableStateFlow(emptyList())
     override val restartRequiredFlow: StateFlow<Boolean> = MutableStateFlow(false)
-    override suspend fun fetchIndex(indexUrl: String): Result<PluginIndexDocument> =
-        Result.failure(UnsupportedOperationException("桌面端暂不支持动态 DEX 引擎插件"))
+    override suspend fun fetchIndex(indexUrl: String): Result<EnginePluginIndexDocument> =
+        Result.failure(UnsupportedOperationException("当前平台暂不支持动态引擎插件"))
     override suspend fun installFromIndexEntry(
-        entry: PluginIndexEntry,
-        versionEntry: PluginVersionEntry?,
+        entry: EnginePluginIndexEntry,
+        versionEntry: EnginePluginVersionEntry?,
     ): Result<EnginePluginInstallResult> =
-        Result.failure(UnsupportedOperationException("桌面端暂不支持动态 DEX 引擎插件"))
+        Result.failure(UnsupportedOperationException("当前平台暂不支持动态引擎插件"))
     override suspend fun installFromUrl(url: String): Result<EnginePluginInstallResult> =
-        Result.failure(UnsupportedOperationException("桌面端暂不支持动态 DEX 引擎插件"))
+        Result.failure(UnsupportedOperationException("当前平台暂不支持动态引擎插件"))
     override suspend fun installFromBytes(bytes: ByteArray, fileName: String): Result<EnginePluginInstallResult> =
-        Result.failure(UnsupportedOperationException("桌面端暂不支持动态 DEX 引擎插件"))
+        Result.failure(UnsupportedOperationException("当前平台暂不支持动态引擎插件"))
     override suspend fun scheduleRemoval(pluginId: String) = Unit
     override fun restartApp() = Unit
 }

@@ -8,6 +8,13 @@ import dev.koft.veladl.data.backup.BackupSettings
 import dev.koft.veladl.data.backup.WebDavBackupFile
 import dev.koft.veladl.data.backup.WebDavClient
 import dev.koft.veladl.data.backup.WebDavConfig
+import dev.koft.veladl.data.engineplugin.EngineHostTarget
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
+import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
+import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
+import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
+import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
@@ -21,7 +28,6 @@ import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.ui.platform.AppUpdatePort
 import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.ui.platform.EnginePluginPort
-import dev.koft.veladl.ui.platform.NoopEnginePluginPort
 import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.ui.theme.ThemePresetStore
@@ -41,6 +47,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+class DesktopAppRestartController {
+    @Volatile
+    var onRestart: (() -> Unit)? = null
+
+    fun restart() {
+        onRestart?.invoke()
+    }
+}
+
 class DesktopPlatformServices(
     private val platformInfo: DesktopPlatformInfo,
     private val bundledPlugins: DesktopBundledPluginSource,
@@ -48,13 +63,32 @@ class DesktopPlatformServices(
     private val streamServer: LocalStreamServer,
     private val settingsRepository: SettingsRepository,
     private val pluginRegistry: PluginRegistry,
+    private val enginePluginManager: SharedEnginePluginManager,
+    private val restartController: DesktopAppRestartController,
     override val appUpdatePort: AppUpdatePort,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
 ) : PlatformServices {
 
     override val networkState: StateFlow<NetworkSnapshot> = MutableStateFlow(NetworkSnapshot.DESKTOP_DEFAULT)
-    override val enginePluginPort: EnginePluginPort = NoopEnginePluginPort
+    override val enginePluginPort: EnginePluginPort = object : EnginePluginPort {
+        override val hostTarget: EngineHostTarget = enginePluginManager.hostTarget
+        override val pluginsFlow: StateFlow<List<InstalledEnginePlugin>> = enginePluginManager.pluginsFlow
+        override val restartRequiredFlow: StateFlow<Boolean> = enginePluginManager.restartRequiredFlow
+        override suspend fun fetchIndex(indexUrl: String): Result<EnginePluginIndexDocument> =
+            enginePluginManager.fetchIndex(indexUrl)
+        override suspend fun installFromIndexEntry(
+            entry: EnginePluginIndexEntry,
+            versionEntry: EnginePluginVersionEntry?,
+        ): Result<EnginePluginInstallResult> =
+            enginePluginManager.installFromIndexEntry(entry, versionEntry)
+        override suspend fun installFromUrl(url: String): Result<EnginePluginInstallResult> =
+            enginePluginManager.installFromUrl(url)
+        override suspend fun installFromBytes(bytes: ByteArray, fileName: String): Result<EnginePluginInstallResult> =
+            enginePluginManager.installFromBytes(bytes)
+        override suspend fun scheduleRemoval(pluginId: String) = enginePluginManager.scheduleRemoval(pluginId)
+        override fun restartApp() = restartController.restart()
+    }
 
     private val webDavClient = WebDavClient(okHttpClient)
     private val webDavConfigState = MutableStateFlow(loadWebDavConfig())

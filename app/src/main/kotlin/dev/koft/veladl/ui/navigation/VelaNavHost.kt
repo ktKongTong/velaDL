@@ -766,6 +766,7 @@ private fun SettingsDetailRouteContent(
             EnginePluginsDetailScreen(
                 plugins = enginePlugins,
                 restartRequired = engineRestartRequired,
+                hostTarget = settingsViewModel.enginePluginHostTarget,
                 onFetchIndex = settingsViewModel::fetchEnginePluginIndex,
                 onInstallFromIndex = settingsViewModel::installEnginePluginFromIndex,
                 onInstallFromUrl = settingsViewModel::installEnginePluginFromUrl,

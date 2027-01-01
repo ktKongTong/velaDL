@@ -2,7 +2,11 @@ package dev.koft.veladl.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.koft.veladl.data.engineplugin.EngineHostTarget
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
+import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
+import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
@@ -111,15 +115,16 @@ class SettingsViewModel(
     val manifestsById: Map<String, PluginManifest>
         get() = pluginManager.manifestsById()
     val userPluginIds: StateFlow<Set<String>> = pluginManager.userPluginIdsFlow
+    val enginePluginHostTarget: EngineHostTarget = platformServices.enginePluginPort.hostTarget
     val enginePlugins: StateFlow<List<InstalledEnginePlugin>> = platformServices.enginePluginPort.pluginsFlow
     val enginePluginRestartRequired: StateFlow<Boolean> = platformServices.enginePluginPort.restartRequiredFlow
 
-    suspend fun fetchEnginePluginIndex(indexUrl: String): Result<PluginIndexDocument> =
+    suspend fun fetchEnginePluginIndex(indexUrl: String): Result<EnginePluginIndexDocument> =
         platformServices.enginePluginPort.fetchIndex(indexUrl)
 
     suspend fun installEnginePluginFromIndex(
-        entry: PluginIndexEntry,
-        versionEntry: PluginVersionEntry? = null,
+        entry: EnginePluginIndexEntry,
+        versionEntry: EnginePluginVersionEntry? = null,
     ): Result<EnginePluginInstallResult> =
         platformServices.enginePluginPort.installFromIndexEntry(entry, versionEntry)
 
