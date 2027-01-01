@@ -180,7 +180,11 @@ class AppUpdateChecker(
     private val autoCheckCooldownMs: Long = DEFAULT_AUTO_CHECK_COOLDOWN_MS,
 ) {
     private fun selectAsset(assets: List<GithubReleaseAssetDto>): GithubReleaseAssetDto? =
-        assetSelector?.invoke(assets) ?: selectPreferredApkAsset(assets, supportedAbisProvider())
+        if (assetSelector != null) {
+            assetSelector.invoke(assets)
+        } else {
+            selectPreferredApkAsset(assets, supportedAbisProvider())
+        }
     private val installedBaseline: String
         get() = currentReleaseTag.trim().ifEmpty { currentVersionName }
     private val _isChecking = MutableStateFlow(false)
