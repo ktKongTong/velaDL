@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -51,6 +53,8 @@ import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.cast.CastDevice
+import dev.koft.veladl.cast.CastSessionManager
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.ui.theme.VelaTheme
@@ -81,6 +85,7 @@ class PlayerActivity : ComponentActivity() {
     private val assrtSubtitleClient: AssrtSubtitleClient by inject()
     private val xunleiHeatmapClient: XunleiHeatmapClient by inject()
     private val playbackHistoryStore: PlaybackHistoryStore by inject()
+    private val castSessionManager: CastSessionManager by inject()
 
     private lateinit var positionStore: PlayerPositionStore
     private lateinit var player: ExoPlayer
@@ -348,6 +353,29 @@ class PlayerActivity : ComponentActivity() {
                     )
                 }
         }
+        lifecycleScope.launch {
+            var wasConnected = false
+            kotlinx.coroutines.flow.combine(
+                castSessionManager.state,
+                castSessionManager.devices,
+                castSessionManager.isScanning,
+                castSessionManager.scanError,
+            ) { session, devices, isScanning, scanError ->
+                CastUiState(
+                    session = session,
+                    devices = devices,
+                    isScanning = isScanning,
+                    scanError = scanError,
+                )
+            }.collect { castState ->
+                if (castState.isConnected && !wasConnected && ::player.isInitialized) {
+                    player.pause()
+                    updateKeepScreenOn(false)
+                }
+                wasConnected = castState.isConnected
+                uiState = uiState.copy(cast = castState)
+            }
+        }
 
         setContent {
             VelaTheme(darkTheme = true, dynamicColor = false) {
@@ -388,6 +416,17 @@ class PlayerActivity : ComponentActivity() {
                         updatePipParams()
                     },
                     onEnterPip = ::enterPipMode,
+                    onOpenCast = ::onOpenCastPanel,
+                    onRefreshCastDevices = { castSessionManager.startDiscovery() },
+                    onSelectCastDevice = ::castToDevice,
+                    onStopCast = ::stopCasting,
+                    onCastTogglePlayPause = { castSessionManager.togglePlayPause() },
+                    onCastSeekTo = { pos -> castSessionManager.seekTo(pos) },
+                    onCastSeekBy = { delta -> castSessionManager.seekBy(delta) },
+                    onCastSetVolume = { vol -> castSessionManager.setVolume(vol) },
+                    onCastToggleIncludeSubtitle = { include -> castSessionManager.setIncludeSubtitle(include) },
+                    onCopyLanLink = ::copyLanShareLink,
+                    onShareLanLink = ::shareLanShareLink,
                     onOpenExternal = ::handoffToExternalPlayer,
                     onRetry = {
                         request?.let { req ->
@@ -557,6 +596,9 @@ class PlayerActivity : ComponentActivity() {
             player.release()
         }
 
+        if (isFinishing && castSessionManager.isActiveForService) {
+            castSessionManager.stopCast(closeLanServer = true)
+        }
         val activeReq = request
         if (isFinishing && !handedOffToExternal && activeReq != null) {
             ActivePlaybackState.clear(activeReq.taskId, activeReq.fileIndex)
@@ -2090,8 +2132,157 @@ class PlayerActivity : ComponentActivity() {
                 telemetry = PlayerStreamTelemetry(isStreaming = !isLocal),
                 heatmapPoints = emptyList(),
             )
-            prepareAndLoadMedia(nextReq)
+            val activeCastDevice = castSessionManager.state.value.takeIf { it.isConnected }?.device
+            if (activeCastDevice != null) {
+                castToDevice(activeCastDevice, initialPositionMs = 0L, reqOverride = nextReq)
+            } else {
+                prepareAndLoadMedia(nextReq)
+            }
         }
+    }
+
+    private fun onOpenCastPanel() {
+        castSessionManager.startDiscovery()
+        val req = request ?: return
+        lifecycleScope.launch {
+            val localFile = withContext(Dispatchers.IO) { resolveLocalFileForRequest(req) }
+            withContext(Dispatchers.IO) {
+                TorrentForegroundService.ensureRunning(this@PlayerActivity)
+                castSessionManager.prepareLanShareUrl(
+                    taskId = req.taskId,
+                    fileIndex = req.fileIndex,
+                    fileName = req.fileName,
+                    completedLocalFile = localFile,
+                )
+            }
+        }
+    }
+
+    private fun castToDevice(
+        device: CastDevice,
+        initialPositionMs: Long? = null,
+        reqOverride: PlayerRequest? = null,
+    ) {
+        val req = reqOverride ?: request ?: return
+        val resumePosMs = initialPositionMs ?: if (::player.isInitialized) {
+            player.currentPosition.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        lifecycleScope.launch {
+            val (localFile, activeSub) = withContext(Dispatchers.IO) {
+                val file = resolveLocalFileForRequest(req)
+                val sub = resolveActiveLocalSubtitleFile()
+                file to sub
+            }
+            withContext(Dispatchers.IO) {
+                TorrentForegroundService.ensureRunning(this@PlayerActivity)
+                if (req.taskId.isNotBlank() && localFile == null) {
+                    downloadTaskManager.preparePlaybackPriority(
+                        req.taskId,
+                        req.fileIndex,
+                        req.sequentialStreaming,
+                    )
+                }
+            }
+            if (req.taskId.isNotBlank()) {
+                ActivePlaybackState.markActive(req.taskId, req.fileIndex)
+            }
+            if (::player.isInitialized) {
+                player.pause()
+                updateKeepScreenOn(false)
+            }
+            val sizeBytes = activeFileSizeBytes.takeIf { it > 0L } ?: (localFile?.length() ?: 0L)
+            castSessionManager.castToDevice(
+                device = device,
+                taskId = req.taskId,
+                fileIndex = req.fileIndex,
+                title = req.title,
+                fileName = req.fileName,
+                completedLocalFile = localFile,
+                sizeBytes = sizeBytes,
+                initialPositionMs = resumePosMs,
+                subtitleFile = activeSub?.first,
+                subtitleMimeType = activeSub?.second?.mimeType,
+                subtitleExtension = activeSub?.first?.extension?.ifBlank { "srt" },
+                subtitleLanguage = activeSub?.second?.language,
+                subtitleLabel = activeSub?.second?.label,
+            )
+            uiState = uiState.copy(noticeMessage = "正在连接到 ${device.friendlyName}…")
+        }
+    }
+
+    private fun stopCasting() {
+        val lastPosMs = castSessionManager.stopCast(closeLanServer = true)
+        if (::player.isInitialized) {
+            if (lastPosMs > 1_000L) {
+                player.seekTo(lastPosMs)
+            }
+            player.play()
+        }
+        uiState = uiState.copy(noticeMessage = "已断开投屏，恢复本机播放")
+    }
+
+    private fun copyLanShareLink() {
+        val req = request ?: return
+        lifecycleScope.launch {
+            val url = ensureLanShareUrl(req) ?: return@launch
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("velaDL 投屏链接", url))
+            uiState = uiState.copy(noticeMessage = "已复制局域网播放链接")
+        }
+    }
+
+    private fun shareLanShareLink() {
+        val req = request ?: return
+        lifecycleScope.launch {
+            val url = ensureLanShareUrl(req) ?: return@launch
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, req.title.ifBlank { req.fileName })
+                putExtra(Intent.EXTRA_TEXT, url)
+            }
+            runCatching {
+                startActivity(Intent.createChooser(shareIntent, "分享局域网播放链接"))
+            }.onFailure {
+                uiState = uiState.copy(noticeMessage = "无法打开系统分享")
+            }
+        }
+    }
+
+    private suspend fun ensureLanShareUrl(req: PlayerRequest): String? {
+        val existing = castSessionManager.state.value.lanShareUrl?.takeIf { it.isNotBlank() }
+        if (existing != null && castSessionManager.isActiveForService) return existing
+        val localFile = withContext(Dispatchers.IO) { resolveLocalFileForRequest(req) }
+        val result = withContext(Dispatchers.IO) {
+            TorrentForegroundService.ensureRunning(this@PlayerActivity)
+            castSessionManager.prepareLanShareUrl(
+                taskId = req.taskId,
+                fileIndex = req.fileIndex,
+                fileName = req.fileName,
+                completedLocalFile = localFile,
+            )
+        }
+        return result.getOrElse { err ->
+            uiState = uiState.copy(noticeMessage = err.message ?: "生成局域网链接失败")
+            null
+        }
+    }
+
+    private fun resolveLocalFileForRequest(req: PlayerRequest): File? {
+        if (!req.isLocalFile) return null
+        val path = runCatching { Uri.parse(req.sourceUri).path }.getOrNull().orEmpty()
+        if (path.isBlank()) return null
+        return File(path).takeIf { it.exists() && it.isFile }
+    }
+
+    private fun resolveActiveLocalSubtitleFile(): Pair<File, PlayerSubtitleItem>? {
+        if (uiState.subtitlesDisabled) return null
+        val selectedId = uiState.selectedExternalSubtitleId ?: return null
+        val item = externalSubtitles.firstOrNull { it.id == selectedId && it.isLocalFile } ?: return null
+        val path = runCatching { Uri.parse(item.uri).path }.getOrNull().orEmpty()
+        val file = if (path.isNotBlank()) File(path) else return null
+        return if (file.exists() && file.isFile) file to item else null
     }
 
     private fun handoffToExternalPlayer() {

@@ -36,6 +36,10 @@ class TorrentForegroundServiceNotificationTest {
         val streaming = TorrentForegroundService.formatNotificationText(emptyList(), isStreaming = true)
         assertEquals("正在播放", streaming)
         assertFalse(streaming.contains("127.0.0.1"))
+
+        val casting = TorrentForegroundService.formatNotificationText(emptyList(), isStreaming = false, isCasting = true)
+        assertEquals("正在投屏", casting)
+        assertFalse(casting.contains("127.0.0.1"))
     }
 
     @Test

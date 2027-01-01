@@ -25,6 +25,7 @@ import dev.koft.veladl.engine.EngineNetworkConfig
 import dev.koft.veladl.engine.fromSettings
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
+import dev.koft.veladl.cast.CastSessionManager
 import dev.koft.veladl.server.LocalStreamServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ class TorrentForegroundService : LifecycleService() {
     private val engineRegistry: EngineRegistry by inject()
     private val downloadTaskManager: DownloadTaskManager by inject()
     private val localStreamServer: LocalStreamServer by inject()
+    private val castSessionManager: CastSessionManager by inject()
     private val taskRepository: TaskRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
     private val trackerListClient: TrackerListClient by inject()
@@ -128,6 +130,7 @@ class TorrentForegroundService : LifecycleService() {
     override fun onDestroy() {
         syncJob?.cancel()
         syncJob = null
+        castSessionManager.stopAll()
         localStreamServer.stop()
         engineRegistry.stopAll()
         super.onDestroy()
@@ -137,9 +140,11 @@ class TorrentForegroundService : LifecycleService() {
         val tasks = taskRepository.getAllTasks()
         val activeCount = tasks.count(::isActiveNotificationTask)
         val stream = localStreamServer.status.value
+        val isCasting = castSessionManager.isActiveForService
         val text = formatNotificationText(
             tasks = tasks,
             isStreaming = stream.activeStreamUrl != null,
+            isCasting = isCasting,
         )
         val now = System.currentTimeMillis()
         val countChanged = activeCount != lastActiveCount
@@ -150,7 +155,7 @@ class TorrentForegroundService : LifecycleService() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, buildNotification(text))
         }
-        return activeCount == 0 && stream.activeStreamUrl == null
+        return activeCount == 0 && stream.activeStreamUrl == null && !isCasting
     }
 
     private fun ensureNotificationChannel() {
@@ -199,6 +204,7 @@ class TorrentForegroundService : LifecycleService() {
         internal fun formatNotificationText(
             tasks: List<DownloadTask>,
             isStreaming: Boolean,
+            isCasting: Boolean = false,
         ): String {
             val activeTasks = tasks.filter(::isActiveNotificationTask)
             val activeCount = activeTasks.size
@@ -220,6 +226,7 @@ class TorrentForegroundService : LifecycleService() {
             }
             return when {
                 parts.isNotEmpty() -> parts.joinToString(" · ")
+                isCasting -> "正在投屏"
                 isStreaming -> "正在播放"
                 else -> "下载服务运行中"
             }

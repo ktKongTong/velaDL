@@ -1,6 +1,8 @@
 package dev.koft.veladl.player
 
 import androidx.compose.runtime.Immutable
+import dev.koft.veladl.cast.CastDevice
+import dev.koft.veladl.cast.CastSessionState
 
 enum class PlayerAspectMode(val label: String) {
     FIT("适应"),
@@ -214,6 +216,16 @@ data class OnlineSubtitleUiState(
 }
 
 @Immutable
+data class CastUiState(
+    val session: CastSessionState = CastSessionState(),
+    val devices: List<CastDevice> = emptyList(),
+    val isScanning: Boolean = false,
+    val scanError: String? = null,
+) {
+    val isConnected: Boolean get() = session.isConnected
+}
+
+@Immutable
 data class PlayerUiState(
     val title: String = "",
     val fileName: String = "",
@@ -246,6 +258,7 @@ data class PlayerUiState(
     val videoHeight: Int = 0,
     val noticeMessage: String? = null,
     val heatmapPoints: List<HeatmapPoint> = emptyList(),
+    val cast: CastUiState = CastUiState(),
 )
 
 internal sealed interface PlayerOverlaySheet {
@@ -253,5 +266,6 @@ internal sealed interface PlayerOverlaySheet {
     data object Speed : PlayerOverlaySheet
     data object Aspect : PlayerOverlaySheet
     data object Episodes : PlayerOverlaySheet
+    data object Cast : PlayerOverlaySheet
     data object More : PlayerOverlaySheet
 }

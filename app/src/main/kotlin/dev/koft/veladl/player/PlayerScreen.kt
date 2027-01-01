@@ -69,6 +69,10 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -206,6 +210,17 @@ fun PlayerScreen(
     onSetOrientationMode: (PlayerOrientationMode) -> Unit,
     onToggleLock: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenCast: () -> Unit,
+    onRefreshCastDevices: () -> Unit,
+    onSelectCastDevice: (dev.koft.veladl.cast.CastDevice) -> Unit,
+    onStopCast: () -> Unit,
+    onCastTogglePlayPause: () -> Unit,
+    onCastSeekTo: (Long) -> Unit,
+    onCastSeekBy: (Long) -> Unit,
+    onCastSetVolume: (Int) -> Unit,
+    onCastToggleIncludeSubtitle: (Boolean) -> Unit,
+    onCopyLanLink: () -> Unit,
+    onShareLanLink: () -> Unit,
     onOpenExternal: () -> Unit,
     onRetry: () -> Unit,
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
@@ -772,6 +787,10 @@ fun PlayerScreen(
                     onBack = onBack,
                     onOpenSubtitles = { activeSheet = PlayerOverlaySheet.Subtitles },
                     onEnterPip = onEnterPip,
+                    onOpenCast = {
+                        onOpenCast()
+                        activeSheet = PlayerOverlaySheet.Cast
+                    },
                     onOpenExternal = onOpenExternal,
                     onOpenMore = { activeSheet = PlayerOverlaySheet.More },
                 )
@@ -1121,6 +1140,25 @@ fun PlayerScreen(
                 }
             }
 
+            // Active DLNA cast remote overlay replaces local video controls while casting.
+            if (state.cast.isConnected) {
+                CastRemoteOverlay(
+                    state = state,
+                    onBack = onBack,
+                    onTogglePlayPause = onCastTogglePlayPause,
+                    onSeekTo = onCastSeekTo,
+                    onSeekBy = onCastSeekBy,
+                    onSetVolume = onCastSetVolume,
+                    onOpenDevices = {
+                        onOpenCast()
+                        activeSheet = PlayerOverlaySheet.Cast
+                    },
+                    onOpenEpisodes = { activeSheet = PlayerOverlaySheet.Episodes },
+                    onCopyLanLink = onCopyLanLink,
+                    onStopCast = onStopCast,
+                )
+            }
+
             // Responsive overlay container: right-side translucent drawer in landscape,
             // ModalBottomSheet in portrait.
             if (isLandscape) {
@@ -1153,6 +1191,18 @@ fun PlayerScreen(
                             activeSheet = null
                             onSelectEpisode(ep)
                         },
+                        onRefreshCastDevices = onRefreshCastDevices,
+                        onSelectCastDevice = { device ->
+                            onSelectCastDevice(device)
+                            activeSheet = null
+                        },
+                        onStopCast = {
+                            activeSheet = null
+                            onStopCast()
+                        },
+                        onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                        onCopyLanLink = onCopyLanLink,
+                        onShareLanLink = onShareLanLink,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1188,6 +1238,18 @@ fun PlayerScreen(
                             activeSheet = null
                             onSelectEpisode(ep)
                         },
+                        onRefreshCastDevices = onRefreshCastDevices,
+                        onSelectCastDevice = { device ->
+                            onSelectCastDevice(device)
+                            activeSheet = null
+                        },
+                        onStopCast = {
+                            activeSheet = null
+                            onStopCast()
+                        },
+                        onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                        onCopyLanLink = onCopyLanLink,
+                        onShareLanLink = onShareLanLink,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1287,6 +1349,12 @@ private fun PlayerOverlayPanelContent(
     onSelectOnlineSubtitleProvider: (OnlineSubtitleProviderId) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
+    onRefreshCastDevices: () -> Unit,
+    onSelectCastDevice: (dev.koft.veladl.cast.CastDevice) -> Unit,
+    onStopCast: () -> Unit,
+    onCastToggleIncludeSubtitle: (Boolean) -> Unit,
+    onCopyLanLink: () -> Unit,
+    onShareLanLink: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
     when (sheet) {
@@ -1337,6 +1405,19 @@ private fun PlayerOverlayPanelContent(
                 onSelect = onSelectEpisode,
             )
         }
+        PlayerOverlaySheet.Cast -> {
+            CastPanelContent(
+                cast = state.cast,
+                hasActiveLocalSubtitle = !state.subtitlesDisabled && !state.selectedExternalSubtitleId.isNullOrBlank(),
+                isSideDrawer = isSideDrawer,
+                onRefreshDevices = onRefreshCastDevices,
+                onSelectDevice = onSelectCastDevice,
+                onStopCast = onStopCast,
+                onToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                onCopyLanLink = onCopyLanLink,
+                onShareLanLink = onShareLanLink,
+            )
+        }
         PlayerOverlaySheet.More -> {
             MorePanelContent(
                 audioTracks = state.audioTracks,
@@ -1365,6 +1446,7 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenCast: () -> Unit,
     onOpenExternal: () -> Unit,
     onOpenMore: () -> Unit,
 ) {
@@ -1447,6 +1529,18 @@ private fun PlayerTopBar(
                         )
                     }
                 }
+            }
+
+            IconButton(
+                onClick = onOpenCast,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.cast.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                    contentDescription = "投屏",
+                    tint = if (state.cast.isConnected) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
             }
 
             if (state.isPipSupported) {
