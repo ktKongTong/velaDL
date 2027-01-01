@@ -1,10 +1,11 @@
 package dev.koft.veladl.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -64,6 +66,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -72,8 +75,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -98,8 +103,10 @@ import dev.koft.veladl.domain.event.AppNoticeChannel
 import dev.koft.veladl.ui.components.AppToastController
 import dev.koft.veladl.ui.components.AppToastHost
 import dev.koft.veladl.ui.components.AppToastWindowRegistry
+import dev.koft.veladl.ui.components.InlinePaneHost
 import dev.koft.veladl.ui.components.LocalAppToastController
 import dev.koft.veladl.ui.components.LocalRightSideSheetHost
+import dev.koft.veladl.ui.components.LocalSettingsPaneHost
 import dev.koft.veladl.ui.components.MagnetPickerSheet
 import dev.koft.veladl.ui.components.RightSideSheetHost
 import dev.koft.veladl.ui.components.RightSideSheetOverlay
@@ -108,9 +115,10 @@ import dev.koft.veladl.ui.components.liquid.LiquidBottomTabs
 import dev.koft.veladl.ui.components.liquid.LiquidMenuController
 import dev.koft.veladl.ui.components.liquid.LiquidMenuOverlay
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
-import dev.koft.veladl.ui.theme.LocalLiquidGlassStyle
 import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.LocalTopWindowChromePadding
 import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
+import dev.koft.veladl.ui.platform.LocalWindowDragArea
 import dev.koft.veladl.ui.platform.PlatformBackHandler
 import dev.koft.veladl.ui.platform.PlatformIncomingInput
 import dev.koft.veladl.ui.platform.VelaWindowSizeClass
@@ -261,6 +269,7 @@ fun VelaAppShell(
 
     val liquidMenuController = remember { LiquidMenuController() }
     val rightSideSheetHost = remember { RightSideSheetHost() }
+    val settingsPaneHost = remember { InlinePaneHost() }
     var isSidebarExpanded by remember { mutableStateOf(true) }
     val appToastController: AppToastController = koinInject()
     val noticeChannel: AppNoticeChannel = koinInject()
@@ -281,25 +290,29 @@ fun VelaAppShell(
     val dockBackdrop = wallpaperBackdrop
 
     val statusPadding = WindowInsets.statusBars.asPaddingValues()
+    val topChromePadding = LocalTopWindowChromePadding.current
+    val windowDragArea = LocalWindowDragArea.current
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val windowSizeClass = VelaWindowSizeClass.fromWidth(maxWidth)
         val useSideRail = windowSizeClass.isMediumOrExpanded
         val useSplitSettings = windowSizeClass.isExpanded
-        val targetSidebarWidth = when {
-            !useSideRail -> 0.dp
-            isSidebarExpanded && useSplitSettings -> 200.dp
-            else -> 68.dp
-        }
-        val railReserveStart by animateDpAsState(
-            targetValue = targetSidebarWidth,
-            animationSpec = tween(durationMillis = 180),
-            label = "sidebar_width",
-        )
         val effectiveSidebarExpanded = useSideRail && isSidebarExpanded && useSplitSettings
+        // Single phase-locked progress drives width, label alpha, and bottom CTA in unison so
+        // icons never jump horizontally during collapse/expand.
+        val sidebarExpandProgress by animateFloatAsState(
+            targetValue = if (effectiveSidebarExpanded) 1f else 0f,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "sidebar_expand_progress",
+        )
+        val railReserveStart = if (useSideRail) {
+            lerp(68.dp, 200.dp, sidebarExpandProgress)
+        } else {
+            0.dp
+        }
         val screenPadding = PaddingValues(
-            top = statusPadding.calculateTopPadding(),
+            top = statusPadding.calculateTopPadding() + topChromePadding,
             bottom = if (useSideRail) navBarBottomPadding + 20.dp else navBarBottomPadding + 116.dp,
         )
 
@@ -327,9 +340,16 @@ fun VelaAppShell(
 
         val openSettingsRoute: (String) -> Unit = { route ->
             if (useSplitSettings) {
+                settingsPaneHost.dismissCurrent()
                 splitSettingsRoute = route
             } else {
                 detailStack.add(route)
+            }
+        }
+
+        LaunchedEffect(useSplitSettings) {
+            if (!useSplitSettings && settingsPaneHost.current != null) {
+                settingsPaneHost.dismissCurrent()
             }
         }
 
@@ -339,6 +359,7 @@ fun VelaAppShell(
             LocalAppToastController provides appToastController,
             LocalWallpaperBackdrop provides wallpaperBackdrop,
             LocalRightSideSheetHost provides rightSideSheetHost,
+            LocalSettingsPaneHost provides (if (useSplitSettings) settingsPaneHost else null),
         ) {
             Box(
                 modifier = Modifier
@@ -418,20 +439,40 @@ fun VelaAppShell(
                                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
                                     )
                                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                        SettingsDetailRouteContent(
-                                            route = splitSettingsRoute,
-                                            settingsViewModel = settingsViewModel,
-                                            isCheckingUpdate = isCheckingUpdate,
-                                            availableUpdate = availableUpdate,
-                                            onOpenPluginStore = { splitSettingsRoute = "plugin_store" },
-                                            onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
-                                            onBack = {
-                                                if (splitSettingsRoute == "plugin_store") {
-                                                    splitSettingsRoute = "sources"
-                                                }
+                                        val activeInlinePane = settingsPaneHost.current
+                                        AnimatedContent(
+                                            targetState = activeInlinePane?.key ?: splitSettingsRoute,
+                                            transitionSpec = {
+                                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                                    fadeOut(tween(120, easing = FastOutSlowInEasing))
                                             },
-                                            appToastController = appToastController,
-                                        )
+                                            label = "settings_third_pane",
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) { paneKey ->
+                                            val inlineEntry = settingsPaneHost.current?.takeIf { it.key == paneKey }
+                                            if (inlineEntry != null) {
+                                                inlineEntry.renderer()
+                                            } else {
+                                                val routeKey = (paneKey as? String) ?: splitSettingsRoute
+                                                SettingsDetailRouteContent(
+                                                    route = routeKey,
+                                                    settingsViewModel = settingsViewModel,
+                                                    isCheckingUpdate = isCheckingUpdate,
+                                                    availableUpdate = availableUpdate,
+                                                    onOpenPluginStore = {
+                                                        settingsPaneHost.dismissCurrent()
+                                                        splitSettingsRoute = "plugin_store"
+                                                    },
+                                                    onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
+                                                    onBack = {
+                                                        if (splitSettingsRoute == "plugin_store") {
+                                                            splitSettingsRoute = "sources"
+                                                        }
+                                                    },
+                                                    appToastController = appToastController,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -495,13 +536,25 @@ fun VelaAppShell(
                     }
                 }
 
+                // Transparent macOS titlebar drag zone above page content (below sheets & sidebar).
+                if (topChromePadding > 0.dp) {
+                    windowDragArea(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(topChromePadding),
+                    )
+                }
+
                 // Adaptive Navigation: FlClash-style collapsible left sidebar (Medium/Expanded) vs Bottom Dock (Compact)
                 if (useSideRail) {
                     CollapsibleSidebar(
                         selectedTabIndex = selectedTabIndex,
+                        expandProgress = sidebarExpandProgress,
                         expanded = effectiveSidebarExpanded,
                         canToggleExpand = useSplitSettings,
                         width = railReserveStart,
+                        topChromePadding = topChromePadding,
                         onToggleExpand = { isSidebarExpanded = !isSidebarExpanded },
                         onSelectTab = selectTabAdaptive,
                         onAddClick = { tasksViewModel.openAddMagnetSheet() },
@@ -793,9 +846,11 @@ private fun SettingsDetailRouteContent(
 @Composable
 private fun CollapsibleSidebar(
     selectedTabIndex: Int,
+    expandProgress: Float,
     expanded: Boolean,
     canToggleExpand: Boolean,
-    width: androidx.compose.ui.unit.Dp,
+    width: Dp,
+    topChromePadding: Dp,
     onToggleExpand: () -> Unit,
     onSelectTab: (VelaDestination) -> Unit,
     onAddClick: () -> Unit,
@@ -806,21 +861,31 @@ private fun CollapsibleSidebar(
     val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val selectedBg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isLightTheme) 0.08f else 0.12f)
     val accent = MaterialTheme.colorScheme.primary
+    // Fade labels in slightly after width starts expanding, and out before collapse finishes.
+    val labelAlpha = ((expandProgress - 0.18f) / 0.82f).coerceIn(0f, 1f)
+    val labelOffsetX = (1f - expandProgress) * -8f
 
     Row(modifier = modifier.width(width).background(sidebarBg)) {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+                .padding(
+                    start = 10.dp,
+                    end = 10.dp,
+                    top = topChromePadding + 10.dp,
+                    bottom = 14.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (canToggleExpand) {
+                // Collapsed inner width is 68 - 20 = 48dp; 38dp button at start=5dp stays centered
+                // when collapsed and keeps the exact same X coordinate when expanded.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    contentAlignment = if (expanded) Alignment.CenterStart else Alignment.Center,
+                        .padding(start = 5.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -865,12 +930,13 @@ private fun CollapsibleSidebar(
                                 .background(accent),
                         )
                     }
+                    // Collapsed inner width is 48dp; 20dp icon at start=14dp is centered when collapsed
+                    // and never shifts horizontally during expand/collapse.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (expanded) 14.dp else 0.dp),
+                            .padding(start = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (expanded) Arrangement.spacedBy(12.dp) else Arrangement.Center,
                     ) {
                         Icon(
                             imageVector = destination.icon,
@@ -878,7 +944,11 @@ private fun CollapsibleSidebar(
                             tint = if (selected) accent else contentTint,
                             modifier = Modifier.size(20.dp),
                         )
-                        if (expanded) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clipToBounds(),
+                        ) {
                             Text(
                                 text = destination.label,
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
@@ -886,7 +956,13 @@ private fun CollapsibleSidebar(
                                 color = contentTint,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier
+                                    .padding(start = 12.dp, end = 10.dp)
+                                    .graphicsLayer {
+                                        alpha = labelAlpha
+                                        translationX = labelOffsetX
+                                    },
                             )
                         }
                     }
@@ -895,57 +971,47 @@ private fun CollapsibleSidebar(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            if (expanded) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f),
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = onAddClick),
+            ) {
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClick = onAddClick),
+                        .fillMaxSize()
+                        .padding(start = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "添加磁力或种子",
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clipToBounds(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "添加下载",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = accent,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier
+                                .padding(start = 10.dp, end = 10.dp)
+                                .graphicsLayer {
+                                    alpha = labelAlpha
+                                    translationX = labelOffsetX
+                                },
                         )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(role = Role.Button, onClick = onAddClick),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "添加磁力或种子",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
                     }
                 }
             }

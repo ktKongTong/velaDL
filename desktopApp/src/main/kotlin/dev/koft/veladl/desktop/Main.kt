@@ -1,7 +1,9 @@
 package dev.koft.veladl.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -20,6 +22,7 @@ import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.di.createDesktopModule
 import dev.koft.veladl.desktop.download.DesktopTaskManager
 import dev.koft.veladl.desktop.engine.DesktopTorrentEngine
+import dev.koft.veladl.desktop.platform.DesktopOs
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
 import dev.koft.veladl.desktop.server.DesktopStreamServer
 import dev.koft.veladl.domain.model.AppSettings
@@ -33,6 +36,8 @@ import dev.koft.veladl.ui.platform.DesktopBackDispatcher
 import dev.koft.veladl.ui.platform.DesktopPlatformActions
 import dev.koft.veladl.ui.platform.DesktopThemeBackend
 import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.LocalTopWindowChromePadding
+import dev.koft.veladl.ui.platform.LocalWindowDragArea
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import dev.koft.veladl.ui.theme.VelaTheme
@@ -147,10 +152,26 @@ fun main() {
             state = windowState,
             title = "velaDL",
         ) {
+            val isMacOs = platformInfo.os == DesktopOs.MACOS
+            LaunchedEffect(window, isMacOs) {
+                if (isMacOs) {
+                    window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+                    window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+                    window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
+                }
+            }
             window.minimumSize = Dimension(420, 620)
             val platformActions = remember { DesktopPlatformActions(platformInfo.appDataDir, cacheDir) }
             val settings by settingsRepo.settings.collectAsState(initial = AppSettings(dynamicColorEnabled = false))
-            CompositionLocalProvider(LocalPlatformActions provides platformActions) {
+            CompositionLocalProvider(
+                LocalPlatformActions provides platformActions,
+                LocalTopWindowChromePadding provides (if (isMacOs) 38.dp else 0.dp),
+                LocalWindowDragArea provides { dragMod ->
+                    if (isMacOs) {
+                        WindowDraggableArea(modifier = dragMod)
+                    }
+                },
+            ) {
                 VelaTheme(
                     darkTheme = isSystemInDarkTheme(),
                     dynamicColor = settings.dynamicColorEnabled,

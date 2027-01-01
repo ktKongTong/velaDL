@@ -1,6 +1,8 @@
 package dev.koft.veladl.ui.platform
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -31,3 +33,15 @@ enum class VelaWindowSizeClass {
 }
 
 val LocalVelaWindowSizeClass = staticCompositionLocalOf { VelaWindowSizeClass.Compact }
+
+/**
+ * Extra top padding reserved for desktop window chrome (e.g., macOS native traffic lights inside a
+ * full-size transparent title bar). Always `0.dp` on Android and non-macOS Desktop.
+ */
+val LocalTopWindowChromePadding = staticCompositionLocalOf { 0.dp }
+
+/**
+ * Platform hook wrapping an empty top strip so users can drag the window on Desktop when using a
+ * transparent title bar. No-op on Android.
+ */
+val LocalWindowDragArea = staticCompositionLocalOf<@Composable (Modifier) -> Unit> { { _ -> } }

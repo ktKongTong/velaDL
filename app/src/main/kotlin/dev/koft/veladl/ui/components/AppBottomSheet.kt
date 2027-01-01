@@ -2,6 +2,8 @@ package dev.koft.veladl.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,8 +48,10 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +75,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.koft.veladl.ui.components.liquid.LiquidMenuController
 import dev.koft.veladl.ui.components.liquid.LiquidMenuOverlay
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
+import dev.koft.veladl.ui.platform.LocalTopWindowChromePadding
 import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
 import dev.koft.veladl.ui.platform.PlatformBackHandler
 
@@ -103,6 +108,7 @@ class RightSideSheetEntry(
 ) {
     var renderer: @Composable () -> Unit by mutableStateOf(renderer)
     var onDismiss: () -> Unit by mutableStateOf({})
+    val visibleState: MutableTransitionState<Boolean> = MutableTransitionState(false)
 }
 
 /**
@@ -116,26 +122,73 @@ class RightSideSheetHost {
 
     fun put(entry: RightSideSheetEntry) {
         if (entry !in entries) entries.add(entry)
+        entry.visibleState.targetState = true
     }
 
     fun remove(entry: RightSideSheetEntry) {
-        entries.remove(entry)
+        entry.visibleState.targetState = false
+    }
+
+    fun finalizeRemoval(entry: RightSideSheetEntry) {
+        if (!entry.visibleState.targetState && !entry.visibleState.currentState && entry.visibleState.isIdle) {
+            entries.remove(entry)
+        }
     }
 }
 
 val LocalRightSideSheetHost = staticCompositionLocalOf<RightSideSheetHost?> { null }
+
+/**
+ * Host for wide-screen (`Expanded`) inline third-pane detail views (e.g., Settings sub-panels).
+ * When mounted, [AppBottomSheet] renders directly inside the third pane instead of opening an
+ * overlaid [RightSideSheet], keeping Settings navigation visually consistent.
+ */
+@Stable
+class InlinePaneHost {
+    var current: RightSideSheetEntry? by mutableStateOf(null)
+        private set
+
+    fun put(entry: RightSideSheetEntry) {
+        val prev = current
+        if (prev !== entry && prev != null) {
+            prev.onDismiss()
+        }
+        current = entry
+    }
+
+    fun remove(entry: RightSideSheetEntry) {
+        if (current === entry) {
+            current = null
+        }
+    }
+
+    fun dismissCurrent() {
+        val active = current
+        current = null
+        active?.onDismiss?.invoke()
+    }
+}
+
+val LocalInlinePaneHost = staticCompositionLocalOf<InlinePaneHost?> { null }
+
+/**
+ * Scoped host passed only to Settings' top-level sub-panels so nested dialogs opened inside
+ * detail routes keep using [RightSideSheetOverlay] instead of replacing the route pane.
+ */
+val LocalSettingsPaneHost = staticCompositionLocalOf<InlinePaneHost?> { null }
 
 @Composable
 fun RightSideSheetOverlay(
     host: RightSideSheetHost,
     modifier: Modifier = Modifier,
 ) {
-    val active = host.entries.isNotEmpty()
+    val activeEntries = host.entries.filter { it.visibleState.targetState }
+    val active = activeEntries.isNotEmpty()
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = active,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(
@@ -146,29 +199,40 @@ fun RightSideSheetOverlay(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) {
-                        host.entries.lastOrNull()?.onDismiss?.invoke()
+                        host.entries.lastOrNull { it.visibleState.targetState }?.onDismiss?.invoke()
                     },
             )
         }
 
-        host.entries.forEachIndexed { index, entry ->
-            val isTop = index == host.entries.lastIndex
-            AnimatedVisibility(
-                visible = true,
-                enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(160)),
-                exit = slideOutHorizontally(tween(190)) { it } + fadeOut(tween(140)),
-                modifier = Modifier.align(Alignment.CenterEnd),
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxHeight(),
+        host.entries.forEach { entry ->
+            key(entry.key) {
+                val isTop = activeEntries.lastOrNull() === entry
+                LaunchedEffect(
+                    entry.visibleState.currentState,
+                    entry.visibleState.targetState,
+                    entry.visibleState.isIdle,
                 ) {
-                    entry.renderer()
-                    if (!isTop) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(Color.Black.copy(alpha = 0.14f)),
-                        )
+                    host.finalizeRemoval(entry)
+                }
+                AnimatedVisibility(
+                    visibleState = entry.visibleState,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    ) { it } + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    Box(modifier = Modifier.fillMaxHeight()) {
+                        entry.renderer()
+                        if (!isTop && entry.visibleState.targetState) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(Color.Black.copy(alpha = 0.14f)),
+                            )
+                        }
                     }
                 }
             }
@@ -204,6 +268,56 @@ fun AppBottomSheet(
     val pageColor = containerColor ?: defaultPageColor
     val effectiveLeadingClick = onLeadingClick ?: onDismissRequest
 
+    if (windowSizeClass.isExpanded) {
+        val inlineHost = LocalInlinePaneHost.current
+        if (inlineHost != null) {
+            val latestContent by rememberUpdatedState(content)
+            val latestActions by rememberUpdatedState(actions)
+            val latestTitle by rememberUpdatedState(title)
+            val latestPageKey by rememberUpdatedState(pageKey)
+            val latestPageColor by rememberUpdatedState(pageColor)
+            val latestLeadingClick by rememberUpdatedState(effectiveLeadingClick)
+            val latestOnLeadingClick by rememberUpdatedState(onLeadingClick)
+            val latestLeadingIcon by rememberUpdatedState(leadingIcon)
+            val latestLeadingDesc by rememberUpdatedState(leadingDescription)
+            val latestVariant by rememberUpdatedState(variant)
+            val latestScrollable by rememberUpdatedState(contentScrollable)
+            val latestModifier by rememberUpdatedState(modifier)
+
+            val entry = remember {
+                RightSideSheetEntry(key = Any()) {
+                    Box(
+                        modifier = latestModifier
+                            .fillMaxSize()
+                            .background(latestPageColor),
+                    ) {
+                        AppSheetInnerChrome(
+                            isSideSheet = true,
+                            variant = latestVariant,
+                            title = latestTitle,
+                            pageColor = latestPageColor,
+                            onLeadingClick = latestOnLeadingClick,
+                            effectiveLeadingClick = latestLeadingClick,
+                            leadingIcon = latestLeadingIcon,
+                            leadingDescription = latestLeadingDesc,
+                            actions = latestActions,
+                            pageKey = latestPageKey,
+                            contentScrollable = latestScrollable,
+                            content = latestContent,
+                        )
+                    }
+                }
+            }
+            entry.onDismiss = latestLeadingClick
+
+            DisposableEffect(inlineHost, entry) {
+                inlineHost.put(entry)
+                onDispose { inlineHost.remove(entry) }
+            }
+            return
+        }
+    }
+
     if (windowSizeClass.isMediumOrExpanded) {
         val sideWidth = if (variant == AppSheetVariant.ImmersiveDetail) 520.dp else 440.dp
         val host = LocalRightSideSheetHost.current
@@ -220,11 +334,12 @@ fun AppBottomSheet(
             val latestVariant by rememberUpdatedState(variant)
             val latestScrollable by rememberUpdatedState(contentScrollable)
             val latestModifier by rememberUpdatedState(modifier)
+            val latestSideWidth by rememberUpdatedState(sideWidth)
 
             val entry = remember {
                 RightSideSheetEntry(key = Any()) {
                     RightSideSheetSurface(
-                        sideWidth = sideWidth,
+                        sideWidth = latestSideWidth,
                         pageColor = latestPageColor,
                         variant = latestVariant,
                         title = latestTitle,
@@ -434,12 +549,16 @@ private fun AppSheetInnerChrome(
                     }
 
                     AppSheetVariant.Form -> {
+                        val topChromeDp = LocalTopWindowChromePadding.current
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
                                     if (isSideSheet) {
-                                        Modifier.fillMaxHeight().statusBarsPadding().padding(top = 12.dp)
+                                        Modifier
+                                            .fillMaxHeight()
+                                            .statusBarsPadding()
+                                            .padding(top = topChromeDp + 12.dp)
                                     } else {
                                         Modifier.statusBarsPadding().imePadding().navigationBarsPadding()
                                     },

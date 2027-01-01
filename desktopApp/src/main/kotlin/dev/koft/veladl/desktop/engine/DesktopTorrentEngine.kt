@@ -63,6 +63,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 import kotlin.math.min
 
@@ -94,6 +95,8 @@ class DesktopTorrentEngine(
 
     @Volatile
     private var sequentialGlobal = false
+
+    private val priorityTaskHash = AtomicReference<String?>(null)
 
     @Volatile
     private var nativeStatus: String = "未加载"
@@ -204,6 +207,10 @@ class DesktopTorrentEngine(
             } else {
                 SessionParams(settings)
             }
+            // Use POSIX pread/pwrite instead of libtorrent 2.x mmap_disk_io so libtorrent never
+            // replaces the JVM's process-wide SIGSEGV/SIGBUS handler (which caused random crashes
+            // with no hs_err on macOS/Desktop).
+            params.setPosixDiskIO()
             sm.start(params)
             nativeVersion()
             sessionManager = sm
@@ -818,10 +825,19 @@ class DesktopTorrentEngine(
     }
 
     override fun setPriorityTask(taskId: String?, throttleBackground: Boolean) {
-        val targetHash = taskId?.lowercase() ?: return
-        val handle = findHandle(sessionManager, targetHash) ?: return
-        if (handle.isValid) {
-            handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        val nextHash = taskId?.lowercase()
+        val prevHash = priorityTaskHash.getAndSet(nextHash)
+        if (prevHash != null && prevHash != nextHash && !sequentialGlobal) {
+            val prevHandle = findHandle(sessionManager, prevHash)
+            if (prevHandle != null && prevHandle.isValid) {
+                prevHandle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            }
+        }
+        if (nextHash != null) {
+            val handle = findHandle(sessionManager, nextHash) ?: return
+            if (handle.isValid) {
+                handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            }
         }
     }
 

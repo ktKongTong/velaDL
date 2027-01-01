@@ -33,6 +33,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.cos
 import dev.koft.veladl.ui.components.liquid.LiquidButton
+import dev.koft.veladl.ui.platform.LocalTopWindowChromePadding
 
 /**
  * Shared detail-page scaffold matching FLClash prism_ui (`PrismScaffold` + `AppBar` + `FloatingHeader`):
@@ -68,7 +69,8 @@ fun AppDetailScaffold(
         drawContent()
     }
     val density = LocalDensity.current
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    val topChromeDp = LocalTopWindowChromePadding.current
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density) + with(density) { topChromeDp.roundToPx() }
     val barBottom = with(density) { statusBarTopPx.toDp() } + 64.dp
     val topContentPadding = barBottom
 
@@ -114,6 +116,7 @@ fun AppDetailScaffold(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .padding(top = topChromeDp)
                 .height(64.dp)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,

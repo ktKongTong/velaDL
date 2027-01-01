@@ -192,20 +192,9 @@ class DesktopPlatformServices(
     override suspend fun onCellularLimitChanged(limitMb: Int) = Unit
 
     override suspend fun listInstalledVideoPlayers(): List<InstalledVideoPlayer> = withContext(Dispatchers.IO) {
-        val candidates = listOf(
-            "iina" to "IINA",
-            "vlc" to "VLC",
-            "mpv" to "mpv",
-        )
-        candidates.filter { (id, _) ->
-            val os = System.getProperty("os.name").lowercase()
-            if ("mac" in os || "darwin" in os) {
-                File("/Applications/$id.app").exists() || File("/Applications/${id.uppercase()}.app").exists() ||
-                    File("/Applications/IINA.app").exists() && id == "iina"
-            } else {
-                false
-            }
-        }.map { (id, label) -> InstalledVideoPlayer(packageName = id, label = label) }
+        DesktopSystemActions.detectExternalPlayers().map {
+            InstalledVideoPlayer(packageName = it.id, label = it.label)
+        }
     }
 
     override suspend fun playTaskFile(
@@ -233,16 +222,28 @@ class DesktopPlatformServices(
             withContext(Dispatchers.IO) { openStreamUrl(streamUrl, preferredPlayerPackage) }
         }
         if (!opened) {
-            onNotice("未能启动外部播放器，请确认已安装 IINA / VLC / mpv")
+            onNotice("未能启动外部播放器，请确认已安装 Infuse / IINA / VLC / mpv / Movist Pro")
         }
+    }
+
+    private fun resolvePlayerAppPath(preferred: String): String? {
+        val players = DesktopSystemActions.detectExternalPlayers()
+        if (players.isEmpty()) return null
+        val key = preferred.trim().lowercase()
+        if (key.isNotEmpty()) {
+            players.firstOrNull {
+                it.id.equals(key, ignoreCase = true) || it.label.equals(key, ignoreCase = true)
+            }?.let { return it.appPath }
+        }
+        return players.first().appPath
     }
 
     private fun openLocalFile(file: File, preferred: String): Boolean = runCatching {
         val os = System.getProperty("os.name").lowercase()
         if ("mac" in os || "darwin" in os) {
-            val appName = macAppNameFor(preferred)
-            if (appName != null) {
-                val code = ProcessBuilder("open", "-a", appName, file.absolutePath).start().waitFor()
+            val appPath = resolvePlayerAppPath(preferred)
+            if (appPath != null) {
+                val code = ProcessBuilder("open", "-a", appPath, file.absolutePath).start().waitFor()
                 if (code == 0) return@runCatching true
             }
             return@runCatching ProcessBuilder("open", file.absolutePath).start().waitFor() == 0
@@ -258,29 +259,12 @@ class DesktopPlatformServices(
     private fun openStreamUrl(url: String, preferred: String): Boolean = runCatching {
         val os = System.getProperty("os.name").lowercase()
         if ("mac" in os || "darwin" in os) {
-            val appName = macAppNameFor(preferred) ?: listOf("IINA", "VLC", "mpv").firstOrNull {
-                File("/Applications/$it.app").exists()
-            }
-            if (appName != null) {
-                val code = ProcessBuilder("open", "-a", appName, url).start().waitFor()
-                if (code == 0) return@runCatching true
-            }
-            return@runCatching ProcessBuilder("open", url).start().waitFor() == 0
+            // Never fall back to `open <http-url>`, which sends the stream URL to the default browser.
+            val appPath = resolvePlayerAppPath(preferred) ?: return@runCatching false
+            return@runCatching ProcessBuilder("open", "-a", appPath, url).start().waitFor() == 0
         }
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-            Desktop.getDesktop().browse(URI(url))
-            true
-        } else {
-            false
-        }
+        false
     }.getOrDefault(false)
-
-    private fun macAppNameFor(preferred: String): String? = when (preferred.lowercase()) {
-        "iina" -> "IINA"
-        "vlc" -> "VLC"
-        "mpv" -> "mpv"
-        else -> null
-    }
 }
 
 @Serializable

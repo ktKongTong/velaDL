@@ -372,7 +372,26 @@ class DesktopTaskManager(
             ?.takeIf { it.isNotBlank() }
 
     override suspend fun preparePlaybackPriority(taskId: String, fileIndex: Int, sequential: Boolean) {
-        markStreamingFile(taskId, fileIndex)
+        val hash = taskId.lowercase()
+        val task = mutex.withLock {
+            val existing = taskRepository.getTask(hash) ?: return
+            if (existing.status == TaskStatus.PAUSED || existing.status == TaskStatus.ERROR) {
+                pausedByUserHashes.remove(hash)
+                deletedHashes.remove(hash)
+                existing.copy(status = TaskStatus.WAITING, errorMessage = null).also {
+                    taskRepository.upsertTask(it)
+                }
+            } else {
+                existing
+            }
+        }
+        if (task.status != TaskStatus.COMPLETED) {
+            val engine = engineRegistry.resolveForTask(task.engineId, task.protocolFamily)
+            if (engine != null) {
+                runCatching { engine.startOrResume(task, sequential = sequential) }
+            }
+        }
+        markStreamingFile(hash, fileIndex)
     }
 
     override suspend fun clearPlaybackPriority() {

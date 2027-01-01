@@ -364,6 +364,41 @@ class DesktopMultiplatformTest {
     }
 
     @Test
+    fun preparePlaybackPriorityResumesPausedTask() = runTest {
+        val tempDir = Files.createTempDirectory("vela-tm-play-").toFile()
+        try {
+            val repo = InMemoryTaskRepository()
+            val engine = FakeEngine(id = "libtorrent")
+            val registry = EngineRegistry(initialDefaultTorrentEngineId = "libtorrent").apply { register(engine) }
+            val manager = DesktopTaskManager(repo, registry) { tempDir }
+            val hash = "cccccccccccccccccccccccccccccccccccccccc"
+            repo.upsertTask(
+                DownloadTask(
+                    infoHash = hash,
+                    title = "Paused Video",
+                    magnetUri = "magnet:?xt=urn:btih:$hash",
+                    savePath = tempDir.absolutePath,
+                    totalBytes = 1000L,
+                    downloadedBytes = 0L,
+                    downloadSpeedBytes = 0L,
+                    uploadSpeedBytes = 0L,
+                    peers = 0,
+                    status = TaskStatus.PAUSED,
+                    protocolFamily = ProtocolFamily.TORRENT,
+                    engineId = "libtorrent",
+                    createdAtEpochMs = 1L,
+                ),
+            )
+            manager.preparePlaybackPriority(hash, fileIndex = 0, sequential = true)
+            assertTrue("Expected preparePlaybackPriority to resume paused task", engine.startedHashes.contains(hash))
+            assertTrue("Expected streaming priority to be applied", engine.priorityCalls.contains(hash))
+            assertEquals(TaskStatus.WAITING, repo.getTask(hash)?.status)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun streamServerParsesRangeHeaders() {
         assertEquals(Triple(0L, 999L, false), DesktopStreamServer.parseRangeHeader(null, 1000L))
         assertEquals(Triple(100L, 199L, true), DesktopStreamServer.parseRangeHeader("bytes=100-199", 1000L))

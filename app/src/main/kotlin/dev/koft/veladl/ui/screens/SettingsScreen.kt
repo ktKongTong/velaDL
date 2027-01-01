@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +72,8 @@ import org.koin.compose.viewmodel.koinViewModel
 import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.components.LocalAppToastController
+import dev.koft.veladl.ui.components.LocalInlinePaneHost
+import dev.koft.veladl.ui.components.LocalSettingsPaneHost
 
 @Composable
 fun SettingsScreen(
@@ -370,6 +373,7 @@ fun SettingsScreen(
         )
     }
 
+    CompositionLocalProvider(LocalInlinePaneHost provides LocalSettingsPaneHost.current) {
     editingScraperProvider?.let { provider ->
         val label = when (provider) {
             ScraperProviderKey.METATUBE -> "Metatube"
@@ -524,5 +528,6 @@ fun SettingsScreen(
             },
             onDismiss = { showCustomBgDialog = false },
         )
+    }
     }
 }

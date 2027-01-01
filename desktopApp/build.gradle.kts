@@ -180,12 +180,16 @@ dependencies {
 
 compose.desktop {
     application {
+        javaHome = javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+        }.get().metadata.installationPath.asFile.absolutePath
         mainClass = "dev.koft.veladl.desktop.MainKt"
         jvmArgs(
             "-Dapple.awt.application.name=velaDL",
             "-Dapple.awt.application.appearance=system",
             "-Dfile.encoding=UTF-8",
             "--enable-native-access=ALL-UNNAMED",
+            "-XX:ErrorFile=/tmp/velaDL-hs_err_%p.log",
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
