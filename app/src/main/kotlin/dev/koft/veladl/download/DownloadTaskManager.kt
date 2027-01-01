@@ -1,11 +1,5 @@
 package dev.koft.veladl.download
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Environment
-import androidx.core.content.ContextCompat
 import dev.koft.veladl.domain.model.extractInfoHash
 import dev.koft.veladl.domain.model.extractMagnetDisplayName
 import dev.koft.veladl.domain.model.DownloadStorageMode
@@ -29,7 +23,6 @@ import dev.koft.veladl.engine.StreamUrlProvider
 import dev.koft.veladl.engine.TaskPrioritySchedulable
 import dev.koft.veladl.engine.TorrentCapability
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
-import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,32 +64,19 @@ internal fun remainingDownloadBytes(task: DownloadTask): Long =
  * playback bandwidth preemption, restore, pause/resume, and race-free deletion.
  */
 @OptIn(ExperimentalAtomicApi::class)
-class DownloadTaskManager internal constructor(
+class DownloadTaskManager(
     private val taskRepository: TaskRepository,
     private val engineRegistry: EngineRegistry,
     private val downloadDirResolver: () -> File,
     maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
     private val settingsRepository: SettingsRepository? = null,
+    private val downloadDirForMode: ((DownloadStorageMode) -> File)? = null,
+    private val subtitleCacheDirProvider: (() -> File)? = null,
 ) : DownloadTaskController {
-    private var appContext: Context? = null
     @Volatile
     private var storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE
     @Volatile
     private var maxConcurrentDownloads: Int = maxConcurrentDownloads.coerceAtLeast(1)
-
-    constructor(
-        context: Context,
-        taskRepository: TaskRepository,
-        engineRegistry: EngineRegistry,
-        settingsRepository: SettingsRepository? = null,
-    ) : this(
-        taskRepository = taskRepository,
-        engineRegistry = engineRegistry,
-        downloadDirResolver = { resolveAndroidDownloadDirectory(context, DownloadStorageMode.PRIVATE) },
-        settingsRepository = settingsRepository,
-    ) {
-        this.appContext = context.applicationContext
-    }
 
     internal constructor(
         taskRepository: TaskRepository,
@@ -317,14 +297,8 @@ class DownloadTaskManager internal constructor(
     private fun engineFor(task: DownloadTask): DownloadEngine? =
         engineRegistry.resolveForTask(task.engineId, task.protocolFamily)
 
-    fun resolveDownloadDirectory(): File {
-        val ctx = appContext
-        return if (ctx != null) {
-            resolveAndroidDownloadDirectory(ctx, storageMode)
-        } else {
-            downloadDirResolver()
-        }
-    }
+    fun resolveDownloadDirectory(): File =
+        downloadDirForMode?.invoke(storageMode) ?: downloadDirResolver()
 
     /**
      * Normalized enqueue entry point consuming a [DownloadSpec] produced by the standalone
@@ -922,7 +896,7 @@ class DownloadTaskManager internal constructor(
     }
 
     private fun cleanupCachedSubtitlesForTask(taskIdLower: String) {
-        val root = appContext?.let { File(it.filesDir, "subtitles") } ?: return
+        val root = subtitleCacheDirProvider?.invoke() ?: return
         if (!root.isDirectory) return
         val prefix = "${taskIdLower}_"
         root.listFiles()?.forEach { dir ->
@@ -1371,15 +1345,5 @@ class DownloadTaskManager internal constructor(
     companion object {
         const val DEFAULT_MAX_CONCURRENT = 5
         private const val PLAYBACK_BURST_GRACE_MS = 3_000L
-
-        fun hasPublicStorageAccess(context: Context): Boolean =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Environment.isExternalStorageManager()
-            } else {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ) == PackageManager.PERMISSION_GRANTED
-            }
     }
 }

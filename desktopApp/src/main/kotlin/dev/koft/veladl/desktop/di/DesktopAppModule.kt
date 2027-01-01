@@ -35,12 +35,10 @@ import dev.koft.veladl.data.repository.SearchRepositoryImpl
 import dev.koft.veladl.data.repository.TaskRepositoryImpl
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.data.DesktopSettingsStore
-import dev.koft.veladl.desktop.download.DesktopTaskManager
-import dev.koft.veladl.desktop.engine.DesktopTorrentEngine
+import dev.koft.veladl.desktop.engine.DesktopTorrentPlatformEnv
 import dev.koft.veladl.desktop.platform.DesktopPlatformInfo
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
 import dev.koft.veladl.desktop.platform.DesktopPlatformServices
-import dev.koft.veladl.desktop.server.DesktopStreamServer
 import dev.koft.veladl.domain.event.AppNoticeChannel
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
 import dev.koft.veladl.domain.repository.SearchRepository
@@ -49,7 +47,10 @@ import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.domain.resolver.RemoteTorrentFetcher
 import dev.koft.veladl.domain.resolver.TorrentMetadataPort
 import dev.koft.veladl.download.DownloadTaskController
+import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineRegistry
+import dev.koft.veladl.server.LocalStreamServer
+import dev.koft.veladl.torrent.TorrentEngineManager
 import dev.koft.veladl.player.AssrtSubtitleClient
 import dev.koft.veladl.player.OpenSubtitlesAuthMode
 import dev.koft.veladl.player.OpenSubtitlesClient
@@ -202,16 +203,19 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
     single {
         val info = get<DesktopPlatformInfo>()
         val settingsStore = get<DesktopSettingsStore>()
-        DesktopTorrentEngine(
-            fastResumeDir = DesktopPlatformPaths.fastResumeDir(info.appDataDir),
-            downloadDirProvider = {
-                settingsStore.currentDownloadDir().apply { mkdirs() }
-            },
+        val cacheDir = File(info.appDataDir, "cache").apply { mkdirs() }
+        TorrentEngineManager(
+            env = DesktopTorrentPlatformEnv(
+                appDataDir = info.appDataDir,
+                cacheDir = cacheDir,
+                downloadDirProvider = { settingsStore.currentDownloadDir().apply { mkdirs() } },
+            ),
+            settingsRepository = get(),
         )
     }
     single {
         EngineRegistry().apply {
-            register(get<DesktopTorrentEngine>())
+            register(get<TorrentEngineManager>())
         }
     }
     single<TorrentMetadataPort> {
@@ -253,16 +257,18 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
     single {
         val info = get<DesktopPlatformInfo>()
         val settingsStore = get<DesktopSettingsStore>()
-        DesktopTaskManager(
+        DownloadTaskManager(
             taskRepository = get(),
             engineRegistry = get(),
-            downloadDirProvider = {
+            downloadDirResolver = {
                 settingsStore.currentDownloadDir().apply { mkdirs() }
             },
+            settingsRepository = get(),
+            subtitleCacheDirProvider = { File(info.appDataDir, "subtitles") },
         )
     }
-    single<DownloadTaskController> { get<DesktopTaskManager>() }
-    single { DesktopStreamServer(get()) }
+    single<DownloadTaskController> { get<DownloadTaskManager>() }
+    single { LocalStreamServer(get(), get(), get()) }
     single { TrackerAutoSyncer.fromEngineRegistry(get(), get(), get()) }
     single { AppToastController() }
     single { AppNoticeChannel() }

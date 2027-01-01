@@ -26,7 +26,7 @@ import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.TaskStatus
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
-import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.download.hasAndroidPublicStorageAccess
 import dev.koft.veladl.intent.IncomingIntentParser
 import dev.koft.veladl.intent.PendingExternalInput
 import dev.koft.veladl.service.TorrentForegroundService
@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun maybeRequestAllFilesAccessPermission() {
-        if (DownloadTaskManager.hasPublicStorageAccess(this)) return
+        if (hasAndroidPublicStorageAccess(this)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                 data = Uri.parse("package:$packageName")

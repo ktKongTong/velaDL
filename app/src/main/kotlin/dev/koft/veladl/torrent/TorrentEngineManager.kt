@@ -1,14 +1,5 @@
 package dev.koft.veladl.torrent
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.LinkProperties
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.RouteInfo
-import android.os.Build
-import android.os.StatFs
-import android.util.Log
 import dev.koft.veladl.domain.model.extractInfoHash
 import dev.koft.veladl.domain.model.extractMagnetDisplayName
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
@@ -24,7 +15,6 @@ import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.BuiltinEngineDescriptors
 import dev.koft.veladl.engine.CompanionFileSupport
 import dev.koft.veladl.engine.DownloadEngine
-import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
 import dev.koft.veladl.engine.EngineDescriptor
 import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
@@ -94,6 +84,8 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
+import java.util.logging.Level
+import java.util.logging.Logger
 import kotlin.concurrent.withLock
 import kotlin.math.min
 import kotlin.random.Random
@@ -466,7 +458,7 @@ internal class SubpieceBlockTracker {
  */
 @OptIn(ExperimentalAtomicApi::class)
 class TorrentEngineManager(
-    private val context: Context,
+    private val env: TorrentPlatformEnv,
     private val settingsRepository: SettingsRepository? = null,
 ) : DownloadEngine, RangeReadable, TaskPrioritySchedulable, CompanionFileSupport, TorrentCapability {
 
@@ -475,6 +467,7 @@ class TorrentEngineManager(
     // Lazy: loading libtorrent4j native libraries and creating SessionManager is expensive (~0.4s),
     // and must never happen during app startup before the first frame is drawn.
     private val sessionManager: SessionManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        env.prepareNativeLibrary().getOrThrow()
         SessionManager()
     }
     private val _isRunning = MutableStateFlow(false)
@@ -541,7 +534,6 @@ class TorrentEngineManager(
     @Volatile
     private var lastDetectedGlobalIpv6: String? = null
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val networkReopenScheduler: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "vela-net-reopen").apply { isDaemon = true }
@@ -566,10 +558,10 @@ class TorrentEngineManager(
     }
 
     private val metadataCacheDir: File
-        get() = File(context.filesDir, "torrents").apply { mkdirs() }
+        get() = File(env.filesDir(), "torrents").apply { mkdirs() }
 
     private val magnetScratchDir: File
-        get() = File(context.cacheDir, "magnet_meta").apply { mkdirs() }
+        get() = File(env.cacheDir(), "magnet_meta").apply { mkdirs() }
 
     private val alertListener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
@@ -591,18 +583,18 @@ class TorrentEngineManager(
             try {
                 when (alert) {
                     is ListenSucceededAlert -> {
-                        Log.i(TAG, "Listen OK: ${alert.socketType()} ${alert.address()}:${alert.port()}")
+                        LOGGER.info("Listen OK: ${alert.socketType()} ${alert.address()}:${alert.port()}")
                     }
                     is ListenFailedAlert -> {
-                        Log.w(TAG, "Listen failed: ${alert.listenInterface()} (${alert.socketType()}) ${alert.error()?.message}")
+                        LOGGER.warning("Listen failed: ${alert.listenInterface()} (${alert.socketType()}) ${alert.error()?.message}")
                     }
                     is DhtBootstrapAlert -> {
-                        Log.i(TAG, "DHT bootstrap complete (nodes=${runCatching { sessionManager.dhtNodes() }.getOrDefault(0L)})")
+                        LOGGER.info("DHT bootstrap complete (nodes=${runCatching { sessionManager.dhtNodes() }.getOrDefault(0L)})")
                         saveSessionStateSafe()
                     }
                     is MetadataFailedAlert -> {
                         val hash = alert.handle()?.takeIf { it.isValid }?.infoHash()?.toHex()?.take(8)
-                        Log.w(TAG, "Metadata failed [$hash]: ${alert.error?.message}")
+                        LOGGER.warning("Metadata failed [$hash]: ${alert.error?.message}")
                     }
                     is AddTorrentAlert -> {
                         val handle = alert.handle()
@@ -697,7 +689,7 @@ class TorrentEngineManager(
                     }
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "Alert handler error: ${alert.type()}", t)
+                LOGGER.log(Level.SEVERE, "Alert handler error: ${alert.type()}", t)
             }
         }
     }
@@ -710,10 +702,10 @@ class TorrentEngineManager(
     }
 
     fun resolveDownloadDirectory(): File =
-        resolveAndroidDownloadDirectory(context, storageModeConfig)
+        env.resolveDownloadDirectory(storageModeConfig)
 
     override fun availableFreeSpaceBytes(): Long = runCatching {
-        StatFs(resolveDownloadDirectory().absolutePath).availableBytes
+        env.availableFreeSpaceBytes(resolveDownloadDirectory())
     }.getOrDefault(0L)
 
     private fun buildNetworkSettingsPack(): SettingsPack =
@@ -1056,44 +1048,10 @@ class TorrentEngineManager(
 
     private fun resolveListenInterfaces(): String {
         val port = resolveOrCreateListenPort()
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val activeNetwork = cm?.activeNetwork
-        val caps = activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
-        val lp = activeNetwork?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
-
-        val isVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        val hasIpv6DefaultRoute = lp?.routes?.any { route ->
-            val isDefaultV6 = route.isDefaultRoute && route.destination.address is Inet6Address
-            if (!isDefaultV6) {
-                false
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                route.type == RouteInfo.RTN_UNICAST
-            } else {
-                true
-            }
-        } ?: false
-
-        val addresses = lp?.linkAddresses?.map { it.address }.orEmpty()
-        val hasAnyUla = addresses.any { addr ->
-            addr is Inet6Address && !addr.isLinkLocalAddress && (addr.address.firstOrNull()?.toInt()?.and(0xfe) == 0xfc)
-        }
-        val isVpnBlackholed = isVpn && !hasIpv6DefaultRoute
-        val globalIpv6 = NetworkListenHelper.selectGlobalIpv6(
-            addresses = addresses,
-            hasIpv6DefaultRoute = hasIpv6DefaultRoute,
-            isVpnBlackholed = isVpnBlackholed,
-        )
-
-        lastDetectedGlobalIpv6 = globalIpv6
-        lastIpv6ProbeReason = when {
-            activeNetwork == null -> "无活跃网络"
-            globalIpv6 != null -> "公网 IPv6 可用"
-            isVpnBlackholed -> "当前 VPN 仅支持 IPv4（已自动屏蔽假双栈）"
-            hasAnyUla -> "仅检测到内网 ULA (fd00::/8)，无公网 IPv6"
-            !hasIpv6DefaultRoute -> "当前网络无 IPv6 默认路由"
-            else -> "未检测到可用公网 IPv6"
-        }
-        return NetworkListenHelper.buildListenInterfaces(port, ipv6ModeConfig, globalIpv6)
+        val probe = env.probeGlobalIpv6()
+        lastDetectedGlobalIpv6 = probe.globalIpv6
+        lastIpv6ProbeReason = probe.reason
+        return NetworkListenHelper.buildListenInterfaces(port, ipv6ModeConfig, probe.globalIpv6)
     }
 
     private val sessionStateFile: File
@@ -1232,41 +1190,13 @@ class TorrentEngineManager(
     }
 
     private fun registerNetworkCallback() {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        if (networkCallback != null) return
-        val seenInitial = AtomicBoolean(false)
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                if (!seenInitial.compareAndSet(false, true)) {
-                    scheduleSocketReopen()
-                }
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (seenInitial.load()) {
-                    scheduleSocketReopen()
-                }
-            }
-        }
-        val registered = runCatching {
-            cm.registerDefaultNetworkCallback(callback)
-            true
-        }.getOrDefault(false)
-        if (registered) {
-            networkCallback = callback
-        }
+        env.registerNetworkChangeListener { scheduleSocketReopen() }
     }
 
     private fun unregisterNetworkCallback() {
         pendingSocketReopen?.cancel(false)
         pendingSocketReopen = null
-        val cb = networkCallback ?: return
-        networkCallback = null
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        try {
-            cm.unregisterNetworkCallback(cb)
-        } catch (_: Throwable) {
-        }
+        env.unregisterNetworkChangeListener()
     }
 
     private fun scheduleSocketReopen() {
@@ -1293,6 +1223,7 @@ class TorrentEngineManager(
     @Synchronized
     override fun start() {
         if (_isRunning.value) return
+        env.prepareNativeLibrary().getOrThrow()
         sessionManager.addListener(alertListener)
         val settings = buildNetworkSettingsPack()
         val params = sessionStateFile
@@ -1324,6 +1255,18 @@ class TorrentEngineManager(
         activeStreamWaiters.store(0)
         originalHandleLimits.clear()
         blockTracker.clearAll()
+        runCatching {
+            val swigSession = sessionManager.swig()
+            val handles = swigSession?.get_torrents()
+            if (handles != null) {
+                for (i in 0 until handles.size) {
+                    val h = TorrentHandle(handles.get(i))
+                    if (h.isValid && h.needSaveResumeData()) {
+                        h.saveResumeData()
+                    }
+                }
+            }
+        }
         saveSessionStateSafe()
         sessionManager.removeListener(alertListener)
         sessionManager.stop()
@@ -1374,6 +1317,7 @@ class TorrentEngineManager(
     override suspend fun parseTorrentBytes(bytes: ByteArray): Result<ParsedTorrentMetadata> =
         withContext(Dispatchers.IO) {
             runCatching {
+                env.prepareNativeLibrary().getOrThrow()
                 val ti = TorrentInfo.bdecode(bytes)
                 require(ti.isValid) { "无效的 .torrent 文件" }
                 val files = buildDefaultFileEntries(ti)
@@ -1715,12 +1659,16 @@ class TorrentEngineManager(
             }
 
             val st = handle.status()
+            val torrentState = st.state()
+            val isChecking = torrentState == TorrentStatus.State.CHECKING_FILES ||
+                torrentState == TorrentStatus.State.CHECKING_RESUME_DATA
             if (hash in pausedSet && !st.flags().and_(TorrentFlags.PAUSED).non_zero()) {
                 handle.pause()
             }
 
             val ti = handle.torrentFile()
             val isFinishedOrSeeding = st.isFinished || st.isSeeding
+            val prevFilesByIndex = task.files.associateBy { it.index }
             val updatedFiles = if (ti != null) {
                 val fileProg = try {
                     handle.fileProgress()
@@ -1732,7 +1680,12 @@ class TorrentEngineManager(
                 (0 until ti.numFiles()).map { idx ->
                     val path = ti.files().filePath(idx)
                     val size = ti.files().fileSize(idx)
-                    val done = if (fileProg != null && idx < fileProg.size) fileProg[idx] else 0L
+                    val rawDone = if (fileProg != null && idx < fileProg.size) fileProg[idx] else 0L
+                    val done = if (isChecking) {
+                        maxOf(prevFilesByIndex[idx]?.downloadedBytes ?: 0L, rawDone)
+                    } else {
+                        rawDone
+                    }
                     val isSelected = if (chosenSet != null) {
                         idx in chosenSet
                     } else {
@@ -1768,7 +1721,12 @@ class TorrentEngineManager(
                 ?: task.primaryMediaFile
 
             val totalWanted = st.totalWanted().takeIf { it > 0L } ?: task.totalBytes
-            val totalWantedDone = st.totalWantedDone().coerceAtLeast(0L)
+            val rawWantedDone = st.totalWantedDone().coerceAtLeast(0L)
+            val totalWantedDone = if (isChecking) {
+                maxOf(task.downloadedBytes, rawWantedDone)
+            } else {
+                rawWantedDone
+            }
             val hasIncompleteSelected = updatedFiles.any {
                 it.selected && it.sizeBytes > 0L && it.downloadedBytes < it.sizeBytes
             }
@@ -2456,6 +2414,7 @@ class TorrentEngineManager(
 
     companion object {
         private const val TAG = "TorrentEngineManager"
+        private val LOGGER = Logger.getLogger(TAG)
         private const val HEAD_PLAYABLE_BYTES = 8L * 1024L * 1024L
         private const val TAIL_PLAYABLE_BYTES = 2L * 1024L * 1024L
         private const val PREFETCH_TARGET_BYTES = 16L * 1024L * 1024L

@@ -11,13 +11,13 @@ import dev.koft.veladl.data.backup.WebDavConfig
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
-import dev.koft.veladl.desktop.download.DesktopTaskManager
-import dev.koft.veladl.desktop.server.DesktopStreamServer
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.TorrentFileEntry
 import dev.koft.veladl.domain.repository.SettingsRepository
+import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.network.NetworkSnapshot
 import dev.koft.veladl.player.InstalledVideoPlayer
+import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.ui.platform.AppUpdatePort
 import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.ui.platform.EnginePluginPort
@@ -45,8 +45,8 @@ import java.util.Locale
 class DesktopPlatformServices(
     private val platformInfo: DesktopPlatformInfo,
     private val bundledPlugins: DesktopBundledPluginSource,
-    private val taskManager: DesktopTaskManager,
-    private val streamServer: DesktopStreamServer,
+    private val taskManager: DownloadTaskManager,
+    private val streamServer: LocalStreamServer,
     private val settingsRepository: SettingsRepository,
     private val pluginRegistry: PluginRegistry,
     private val okHttpClient: OkHttpClient,

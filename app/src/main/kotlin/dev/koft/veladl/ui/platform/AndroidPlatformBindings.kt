@@ -54,7 +54,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.R
 import dev.koft.veladl.domain.model.ScraperProviderKey
-import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.download.hasAndroidPublicStorageAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -588,7 +588,7 @@ fun rememberAndroidPlatformActions(): PlatformActions {
             }.getOrDefault(false)
 
             override fun hasPublicStorageAccess(): Boolean =
-                DownloadTaskManager.hasPublicStorageAccess(context)
+                hasAndroidPublicStorageAccess(context)
 
             override fun requestPublicStorageAccess() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

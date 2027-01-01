@@ -68,9 +68,12 @@ import dev.koft.veladl.resolver.LinkResolverRegistry
 import dev.koft.veladl.resolver.LocalTorrentLinkResolver
 import dev.koft.veladl.resolver.MagnetLinkResolver
 import dev.koft.veladl.resolver.RemoteTorrentLinkResolver
+import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
+import dev.koft.veladl.torrent.AndroidTorrentPlatformEnv
 import dev.koft.veladl.torrent.TorrentEngineManager
+import java.io.File
 import dev.koft.veladl.ui.screens.SearchViewModel
 import dev.koft.veladl.ui.screens.SettingsViewModel
 import dev.koft.veladl.ui.screens.TasksViewModel
@@ -209,7 +212,7 @@ val appModule = module {
     single { SearchMediaEnricher(get()) }
     single { TaskMediaScraper(get()) }
 
-    single { TorrentEngineManager(androidContext(), get()) }
+    single { TorrentEngineManager(AndroidTorrentPlatformEnv(androidContext()), get()) }
     single {
         EngineRegistry().apply {
             register(get<TorrentEngineManager>())
@@ -266,7 +269,17 @@ val appModule = module {
         )
     }
     single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
-    single { DownloadTaskManager(androidContext(), get(), get(), get()) }
+    single {
+        val ctx = androidContext()
+        DownloadTaskManager(
+            taskRepository = get(),
+            engineRegistry = get(),
+            downloadDirResolver = { resolveAndroidDownloadDirectory(ctx, dev.koft.veladl.domain.model.DownloadStorageMode.PRIVATE) },
+            settingsRepository = get(),
+            downloadDirForMode = { mode -> resolveAndroidDownloadDirectory(ctx, mode) },
+            subtitleCacheDirProvider = { File(ctx.filesDir, "subtitles") },
+        )
+    }
     single<DownloadTaskController> { get<DownloadTaskManager>() }
     single<PlatformServices> {
         AndroidPlatformServices(

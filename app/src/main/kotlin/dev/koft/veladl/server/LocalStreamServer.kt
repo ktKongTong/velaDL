@@ -1,6 +1,7 @@
 package dev.koft.veladl.server
 
-import android.util.Log
+import java.util.logging.Level
+import java.util.logging.Logger
 import dev.koft.veladl.domain.model.guessVideoMimeType
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.DownloadTaskManager
@@ -608,22 +609,15 @@ class LocalStreamServer(
     }
 
     private fun logDebug(message: String) {
-        try {
-            Log.d("VelaStream", message)
-        } catch (_: Throwable) {
-            // Not running on Android runtime
-        }
+        STREAM_LOGGER.fine(message)
     }
 
     private fun logWarn(message: String) {
-        try {
-            Log.w("VelaStream", message)
-        } catch (_: Throwable) {
-            // Not running on Android runtime
-        }
+        STREAM_LOGGER.warning(message)
     }
 
     companion object {
+        private val STREAM_LOGGER = Logger.getLogger("VelaStream")
         private const val STREAM_CHUNK_BYTES = 256 * 1024
         private const val REMOTE_MIRROR_BUFFER_BYTES = 64 * 1024
         private const val SMALL_PROBE_MAX_BYTES = 2L * 1024L * 1024L

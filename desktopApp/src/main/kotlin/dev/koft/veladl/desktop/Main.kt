@@ -20,16 +20,16 @@ import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.di.createDesktopModule
-import dev.koft.veladl.desktop.download.DesktopTaskManager
-import dev.koft.veladl.desktop.engine.DesktopTorrentEngine
 import dev.koft.veladl.desktop.platform.DesktopOs
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
-import dev.koft.veladl.desktop.server.DesktopStreamServer
 import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.repository.SettingsRepository
+import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.engine.EngineNetworkConfig
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.fromSettings
+import dev.koft.veladl.server.LocalStreamServer
+import dev.koft.veladl.torrent.TorrentEngineManager
 import dev.koft.veladl.ui.navigation.VelaAppShell
 import dev.koft.veladl.ui.platform.AppBuildInfo
 import dev.koft.veladl.ui.platform.DesktopBackDispatcher
@@ -100,14 +100,15 @@ fun main() {
     val pluginManager = koin.get<PluginManager>()
     val bundledSource = koin.get<DesktopBundledPluginSource>()
     val engineRegistry = koin.get<EngineRegistry>()
-    val torrentEngine = koin.get<DesktopTorrentEngine>()
-    val taskManager = koin.get<DesktopTaskManager>()
+    val torrentEngine = koin.get<TorrentEngineManager>()
+    val taskManager = koin.get<DownloadTaskManager>()
     val trackerAutoSyncer = koin.get<TrackerAutoSyncer>()
-    val streamServer = koin.get<DesktopStreamServer>()
+    val streamServer = koin.get<LocalStreamServer>()
+    val settingsRepoRef = settingsRepo
 
     appScope.launch {
         runCatching {
-            val s = settingsRepo.settings.first()
+            val s = settingsRepoRef.settings.first()
             proxySelector.updateFromUrl(s.searchProxyUrl)
             engineRegistry.applyConfigAll(EngineNetworkConfig.fromSettings(s))
         }.onFailure { LOGGER.warning("Initial settings sync failed: ${it.message}") }
@@ -121,12 +122,19 @@ fun main() {
         }.onFailure { LOGGER.warning("Plugin init failed: ${it.message}") }
 
         runCatching {
-            torrentEngine.nativeVersion()
             torrentEngine.start()
+            taskManager.restoreSavedTasks(sequential = false)
+            LOGGER.info("Shared TorrentEngineManager started")
         }.onFailure { LOGGER.warning("Torrent engine start failed: ${it.message}") }
 
-        taskManager.startPolling(appScope)
         trackerAutoSyncer.start(appScope)
+    }
+
+    appScope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            runCatching { taskManager.syncTasksToDatabase() }
+        }
     }
 
     val cacheDir = File(platformInfo.appDataDir, "cache").apply { mkdirs() }
@@ -135,7 +143,6 @@ fun main() {
         val windowState = rememberWindowState(width = 1180.dp, height = 780.dp)
         Window(
             onCloseRequest = {
-                runBlocking { taskManager.stopPolling() }
                 appScope.cancel()
                 streamServer.stop()
                 engineRegistry.stopAll()
