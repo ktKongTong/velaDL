@@ -1,8 +1,5 @@
 package dev.koft.veladl.data.plugin
 
-import android.content.ContentResolver
-import android.content.Context
-import android.net.Uri
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginDetailModel
 import dev.koft.veladl.domain.plugin.PluginManifest
@@ -19,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import java.io.File
 
 data class PluginInstallResult(
     val id: String,
@@ -46,8 +44,12 @@ class PluginManager(
     val userPluginIdsFlow: StateFlow<Set<String>> get() = registry.userPluginIdsFlow
     val overridesFlow: StateFlow<Map<String, PluginSourceOverride>> get() = registry.overridesFlow
 
-    suspend fun ensureInitialized(context: Context): Boolean =
-        registry.ensureInitialized(context, json)
+    internal fun jsonCodec(): Json = json
+
+    suspend fun ensureInitialized(
+        storageDir: File,
+        bundled: BundledPluginSource,
+    ): Boolean = registry.ensureInitialized(storageDir, bundled, json)
 
     fun all(): List<LoadedPlugin> = registry.all()
 
@@ -61,14 +63,11 @@ class PluginManager(
     fun manifestsById(): Map<String, PluginManifest> =
         registry.all().associate { it.id to it.manifest }
 
-    suspend fun installFromUri(
-        contentResolver: ContentResolver,
-        uri: Uri,
-    ): Result<PluginInstallResult> = withContext(Dispatchers.IO) {
+    suspend fun installFromFile(file: File): Result<PluginInstallResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalArgumentException("无法读取所选文件")
-            installFromBytes(bytes)
+            require(file.isFile) { "无法读取所选文件" }
+            require(file.length() <= PluginPackageInstaller.MAX_PACKAGE_BYTES) { "插件包超过 4MB 限制" }
+            installFromBytes(file.readBytes())
         }
     }
 
@@ -89,7 +88,7 @@ class PluginManager(
         }
     }
 
-    private suspend fun installFromBytes(bytes: ByteArray): PluginInstallResult {
+    internal suspend fun installFromBytes(bytes: ByteArray): PluginInstallResult {
         val pkg = PluginPackageInstaller.parse(bytes, json)
         val replaced = registry.get(pkg.manifest.id) != null
         registry.installPackage(pkg)

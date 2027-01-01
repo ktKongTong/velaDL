@@ -21,21 +21,6 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 
-sealed interface AppUpdateInstallState {
-    data object Idle : AppUpdateInstallState
-    data class Downloading(
-        val downloadedBytes: Long,
-        val totalBytes: Long,
-        val sourceHost: String? = null,
-        val sourceIndex: Int = 1,
-        val sourceCount: Int = 1,
-    ) : AppUpdateInstallState
-    data object Verifying : AppUpdateInstallState
-    data class NeedsInstallPermission(val apkFile: File) : AppUpdateInstallState
-    data class ReadyToInstall(val apkFile: File) : AppUpdateInstallState
-    data class Failed(val message: String) : AppUpdateInstallState
-}
-
 /**
  * Downloads release APKs into `cacheDir/updates/` using the app's existing [OkHttpClient],
  * tries configured mirror URLs in order on failure, verifies SHA-256 when provided, and hands

@@ -9,16 +9,6 @@ import dev.koft.veladl.domain.model.guessVideoMimeType
 import dev.koft.veladl.domain.model.isVideoFileName
 import java.io.File
 
-data class InstalledVideoPlayer(
-    val packageName: String,
-    val label: String,
-)
-
-sealed interface PlayerLaunchResult {
-    data object Launched : PlayerLaunchResult
-    data class NotFound(val message: String = "未找到可用的外置播放器") : PlayerLaunchResult
-}
-
 object ExternalPlayerLauncher {
 
     fun listInstalledVideoPlayers(context: Context): List<InstalledVideoPlayer> {

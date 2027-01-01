@@ -22,6 +22,7 @@ android {
 }
 
 dependencies {
+    api(project(":engine-api-core"))
     api(libs.kotlinx.coroutines.android)
     api(libs.kotlinx.serialization.json)
 }

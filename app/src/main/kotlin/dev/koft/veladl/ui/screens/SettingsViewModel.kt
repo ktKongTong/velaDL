@@ -2,12 +2,8 @@ package dev.koft.veladl.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.content.Context
-import android.net.Uri
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
-import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
-import dev.koft.veladl.data.backup.BackupManager
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
 import dev.koft.veladl.data.plugin.PluginIndexEntry
@@ -15,12 +11,10 @@ import dev.koft.veladl.data.plugin.PluginVersionEntry
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginProbeResult
 import dev.koft.veladl.data.update.AppUpdateInstallState
-import dev.koft.veladl.data.update.AppUpdateInstaller
 import dev.koft.veladl.data.remote.AppProxyConfig
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerListClient
 import dev.koft.veladl.data.update.AppReleaseInfo
-import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.data.update.UpdateCheckResult
 import dev.koft.veladl.data.remote.metadata.MetaTubeApiClient
 import dev.koft.veladl.data.remote.metadata.TmdbMetadataClient
@@ -35,9 +29,9 @@ import dev.koft.veladl.domain.model.parseTrackerLines
 import dev.koft.veladl.domain.plugin.PluginManifest
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
 import dev.koft.veladl.domain.repository.SettingsRepository
-import dev.koft.veladl.download.CellularDownloadGuard
-import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.download.DownloadTaskController
 import dev.koft.veladl.player.AssrtSubtitleClient
+import dev.koft.veladl.player.InstalledVideoPlayer
 import dev.koft.veladl.player.OpenSubtitlesAuthMode
 import dev.koft.veladl.player.OpenSubtitlesClient
 import dev.koft.veladl.player.OpenSubtitlesConfig
@@ -46,8 +40,9 @@ import dev.koft.veladl.engine.EngineDiagnostics
 import dev.koft.veladl.engine.EngineNetworkConfig
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
-import dev.koft.veladl.network.NetworkMonitor
 import dev.koft.veladl.network.NetworkSnapshot
+import dev.koft.veladl.ui.platform.BackupPort
+import dev.koft.veladl.ui.platform.PlatformServices
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,33 +76,31 @@ data class SettingsUiState(
 )
 
 class SettingsViewModel(
-    private val appContext: Context,
+    private val platformServices: PlatformServices,
     private val settingsRepository: SettingsRepository,
     val pluginManager: PluginManager,
-    val enginePluginManager: EnginePluginManager,
     private val metaTubeClient: MetaTubeApiClient,
     private val bangumiClient: BangumiApiClient,
     private val imdbClient: dev.koft.veladl.data.remote.metadata.ImdbMetadataClient,
     private val tmdbClient: TmdbMetadataClient,
     private val trackerListClient: TrackerListClient,
     private val engineRegistry: EngineRegistry,
-    private val downloadTaskManager: DownloadTaskManager,
+    private val downloadTaskManager: DownloadTaskController,
     private val proxySelector: DynamicAppProxySelector,
-    private val networkMonitor: NetworkMonitor,
-    private val cellularDownloadGuard: CellularDownloadGuard,
-    private val appUpdateChecker: AppUpdateChecker,
-    private val appUpdateInstaller: AppUpdateInstaller,
     private val pluginIndexClient: PluginIndexClient,
-    val backupManager: BackupManager,
     private val openSubtitlesClient: OpenSubtitlesClient,
     private val assrtSubtitleClient: AssrtSubtitleClient,
 ) : ViewModel() {
-    val networkState: StateFlow<NetworkSnapshot> = networkMonitor.state
-    val isCheckingUpdate: StateFlow<Boolean> = appUpdateChecker.isChecking
-    val availableUpdate: StateFlow<AppReleaseInfo?> = appUpdateChecker.availableUpdate
-    val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = appUpdateChecker.pendingAutoPrompt
-    val updateInstallState: StateFlow<AppUpdateInstallState> = appUpdateInstaller.state
-    val webDavConfigFlow = backupManager.webDavConfigFlow
+    val networkState: StateFlow<NetworkSnapshot> = platformServices.networkState
+    val isCheckingUpdate: StateFlow<Boolean> = platformServices.appUpdatePort.isChecking
+    val availableUpdate: StateFlow<AppReleaseInfo?> = platformServices.appUpdatePort.availableUpdate
+    val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = platformServices.appUpdatePort.pendingAutoPrompt
+    val updateInstallState: StateFlow<AppUpdateInstallState> = platformServices.appUpdatePort.installState
+    val backupPort: BackupPort get() = platformServices.backupPort
+    val webDavConfigFlow = platformServices.backupPort.webDavConfigFlow
+
+    suspend fun listInstalledVideoPlayers(): List<InstalledVideoPlayer> =
+        platformServices.listInstalledVideoPlayers()
 
     suspend fun fetchPluginIndex(indexUrl: String): Result<PluginIndexDocument> =
         pluginIndexClient.fetchIndex(indexUrl)
@@ -118,32 +111,32 @@ class SettingsViewModel(
     val manifestsById: Map<String, PluginManifest>
         get() = pluginManager.manifestsById()
     val userPluginIds: StateFlow<Set<String>> = pluginManager.userPluginIdsFlow
-    val enginePlugins: StateFlow<List<InstalledEnginePlugin>> = enginePluginManager.pluginsFlow
-    val enginePluginRestartRequired: StateFlow<Boolean> = enginePluginManager.restartRequiredFlow
+    val enginePlugins: StateFlow<List<InstalledEnginePlugin>> = platformServices.enginePluginPort.pluginsFlow
+    val enginePluginRestartRequired: StateFlow<Boolean> = platformServices.enginePluginPort.restartRequiredFlow
 
     suspend fun fetchEnginePluginIndex(indexUrl: String): Result<PluginIndexDocument> =
-        enginePluginManager.fetchIndex(indexUrl)
+        platformServices.enginePluginPort.fetchIndex(indexUrl)
 
     suspend fun installEnginePluginFromIndex(
         entry: PluginIndexEntry,
         versionEntry: PluginVersionEntry? = null,
     ): Result<EnginePluginInstallResult> =
-        enginePluginManager.installFromIndexEntry(entry, versionEntry)
+        platformServices.enginePluginPort.installFromIndexEntry(entry, versionEntry)
 
     suspend fun installEnginePluginFromUrl(url: String): Result<EnginePluginInstallResult> =
-        enginePluginManager.installFromUrl(url)
+        platformServices.enginePluginPort.installFromUrl(url)
 
-    suspend fun installEnginePluginFromUri(uri: android.net.Uri): Result<EnginePluginInstallResult> =
-        enginePluginManager.installFromUri(appContext.contentResolver, uri)
+    suspend fun installEnginePluginFromBytes(bytes: ByteArray, fileName: String): Result<EnginePluginInstallResult> =
+        platformServices.enginePluginPort.installFromBytes(bytes, fileName)
 
     fun removeEnginePlugin(pluginId: String) {
         viewModelScope.launch {
-            enginePluginManager.scheduleRemoval(pluginId)
+            platformServices.enginePluginPort.scheduleRemoval(pluginId)
         }
     }
 
-    fun restartApp(activityContext: Context) {
-        enginePluginManager.restartApp(activityContext)
+    fun restartApp() {
+        platformServices.enginePluginPort.restartApp()
     }
     private val isSyncingTrackerListFlow = MutableStateFlow(false)
     private val trackerSyncMessageFlow = MutableStateFlow<String?>(null)
@@ -191,39 +184,39 @@ class SettingsViewModel(
     }
 
     fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) {
-        appUpdateChecker.onChannelChanged()
+        platformServices.appUpdatePort.onChannelChanged()
         viewModelScope.launch { settingsRepository.setUpdateChannel(channel) }
     }
 
     fun checkForUpdateManually(onResult: (UpdateCheckResult) -> Unit) {
         viewModelScope.launch {
-            val result = appUpdateChecker.checkManually()
+            val result = platformServices.appUpdatePort.checkManually()
             onResult(result)
         }
     }
 
     fun dismissUpdatePrompt() {
-        appUpdateChecker.dismissAutoPrompt()
+        platformServices.appUpdatePort.dismissAutoPrompt()
     }
 
     fun ignoreUpdate(tagName: String) {
-        viewModelScope.launch { appUpdateChecker.ignoreUpdate(tagName) }
+        viewModelScope.launch { platformServices.appUpdatePort.ignoreUpdate(tagName) }
     }
 
     fun downloadAndInstallUpdate(release: AppReleaseInfo) {
-        viewModelScope.launch { appUpdateInstaller.downloadAndInstall(release) }
+        viewModelScope.launch { platformServices.appUpdatePort.downloadAndInstall(release) }
     }
 
     fun launchPendingApkInstall(apkFile: java.io.File) {
-        appUpdateInstaller.launchInstaller(apkFile)
+        platformServices.appUpdatePort.launchInstaller(apkFile)
     }
 
     fun openInstallPermissionSettings() {
-        appUpdateInstaller.openInstallPermissionSettings()
+        platformServices.appUpdatePort.openInstallPermissionSettings()
     }
 
     fun resetUpdateInstallState() {
-        appUpdateInstaller.reset()
+        platformServices.appUpdatePort.resetInstallState()
     }
 
     fun setStorageMode(mode: DownloadStorageMode) {
@@ -307,7 +300,7 @@ class SettingsViewModel(
         val clamped = limitMb.coerceAtLeast(0)
         viewModelScope.launch {
             settingsRepository.setCellularDownloadLimitMb(clamped)
-            cellularDownloadGuard.onLimitChanged(clamped)
+            platformServices.onCellularLimitChanged(clamped)
         }
     }
 
@@ -707,10 +700,10 @@ class SettingsViewModel(
             is PluginProbeResult.Failed -> SourceProbeState.Failed(res.message)
         }
 
-    suspend fun installPluginFromUri(uri: Uri): Result<String> =
-        pluginManager.installFromUri(appContext.contentResolver, uri).map { res ->
-            if (res.replacedExisting) "${res.name}（已更新）" else res.name
-        }
+    suspend fun installPluginFromBytes(bytes: ByteArray): Result<String> = runCatching {
+        val res = pluginManager.installFromBytes(bytes)
+        if (res.replacedExisting) "${res.name}（已更新）" else res.name
+    }
 
     suspend fun installPluginFromUrl(url: String): Result<String> =
         pluginManager.installFromUrl(url).map { res ->

@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
+import dev.koft.veladl.data.plugin.ensureInitialized
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.data.update.AppUpdateChecker
@@ -11,6 +12,9 @@ import dev.koft.veladl.di.appModule
 import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.CellularDownloadGuard
 import dev.koft.veladl.engine.EngineRegistry
+import dev.koft.veladl.ui.platform.AndroidThemeBackend
+import dev.koft.veladl.ui.platform.VelaAppBuildInfo
+import dev.koft.veladl.ui.platform.buildAndroidAppBuildInfo
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +34,13 @@ class VelaApplication : Application() {
             androidContext(this@VelaApplication)
             modules(appModule)
         }
+        // Initialize shared multiplatform build metadata and theme backend before first Compose frame.
+        VelaAppBuildInfo.current = buildAndroidAppBuildInfo()
+        ThemePresetStore.installBackend(AndroidThemeBackend(this))
         // Load lightweight theme preferences synchronously before any Activity composes,
         // and decode full-res wallpaper and plugins on background threads (never block frame 1).
-        ThemePresetStore.ensureLoaded(this)
-        ThemePresetStore.preloadWallpaperAsync(this)
+        ThemePresetStore.ensureLoaded()
+        ThemePresetStore.preloadWallpaperAsync()
 
         val koin = GlobalContext.get()
         val engineRegistry = koin.get<EngineRegistry>()

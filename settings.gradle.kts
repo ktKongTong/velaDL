@@ -25,5 +25,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "velaDL"
+include(":engine-api-core")
 include(":engine-api")
 include(":app")
+include(":desktopApp")

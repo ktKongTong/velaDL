@@ -1,6 +1,5 @@
 package dev.koft.veladl.ui.screens
 
-import android.content.Context
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,12 +21,12 @@ import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.domain.resolver.DownloadInput
 import dev.koft.veladl.domain.resolver.ResolverContext
-import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.download.DownloadTaskController
 import dev.koft.veladl.download.resolveToSpec
 import dev.koft.veladl.engine.DownloadSpec
 import dev.koft.veladl.resolver.DownloadLinkResolverPipeline
-import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.ui.components.AppToastController
+import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.screens.search.PluginDetailUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -104,11 +103,11 @@ private data class SearchInteractiveState(
 )
 
 class SearchViewModel(
-    private val appContext: Context,
+    private val platformServices: PlatformServices,
     private val searchRepository: SearchRepository,
     private val settingsRepository: SettingsRepository,
     private val taskRepository: TaskRepository,
-    private val downloadTaskManager: DownloadTaskManager,
+    private val downloadTaskManager: DownloadTaskController,
     private val linkResolverPipeline: DownloadLinkResolverPipeline,
     private val mediaEnricher: SearchMediaEnricher,
     val pluginManager: PluginManager,
@@ -542,7 +541,7 @@ class SearchViewModel(
             isRefreshingFlow.value = fromPullToRefresh
             hasSearchedFlow.value = true
             // Ensure plugins are loaded before reading enabled sources (plugin init runs off the main thread).
-            pluginManager.ensureInitialized(appContext)
+            platformServices.ensurePluginsInitialized(pluginManager)
             val settings = settingsRepository.settings.first()
             val enabledSources = pluginManager.expandSearchSources(settings.sources)
                 .filter { it.enabled }
@@ -738,7 +737,7 @@ class SearchViewModel(
         viewModelScope.launch {
             enqueuingIdsFlow.update { it + result.id }
             try {
-                TorrentForegroundService.ensureRunning(appContext)
+                platformServices.ensureBackgroundServiceRunning()
                 val sequential = settingsRepository.settings.first().sequentialStreaming
                 val torrentUrl = result.torrentUrl
                 if (result.magnetUri.isBlank() && !torrentUrl.isNullOrBlank()) {

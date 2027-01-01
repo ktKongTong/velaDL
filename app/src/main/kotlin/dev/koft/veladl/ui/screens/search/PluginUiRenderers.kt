@@ -956,7 +956,6 @@ private fun PluginGalleryViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
         ),
     ) {
         Box(

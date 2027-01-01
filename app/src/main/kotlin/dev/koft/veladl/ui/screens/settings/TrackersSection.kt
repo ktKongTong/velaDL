@@ -1,7 +1,5 @@
 package dev.koft.veladl.ui.screens.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import com.kyant.shapes.Capsule
 import androidx.compose.foundation.shape.CircleShape
@@ -56,8 +54,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.PlatformBackHandler
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.domain.model.TrackerSubscription
 import dev.koft.veladl.ui.screens.isValidHttpUrl
@@ -96,7 +95,7 @@ internal fun TrackersDetailScreen(
     onRemoveCustomTracker: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val toast = LocalAppToastController.current
     val liquidMenu = LocalLiquidMenuController.current
 
@@ -134,7 +133,7 @@ internal fun TrackersDetailScreen(
                     label = "复制订阅地址",
                     icon = Icons.Rounded.ContentCopy,
                     onClick = {
-                        copyText(context, sub.url)
+                        copyText(actions, sub.url)
                         toast?.show("已复制订阅地址")
                     },
                 ),
@@ -161,7 +160,7 @@ internal fun TrackersDetailScreen(
         if (showOnlyCustom) allTrackers.filter { it in customTrackers } else allTrackers
     }
 
-    androidx.activity.compose.BackHandler(enabled = isMultiSelect) {
+    PlatformBackHandler(enabled = isMultiSelect) {
         isMultiSelect = false
         selectedCustomUrls = emptySet()
     }
@@ -376,9 +375,9 @@ internal fun TrackersDetailScreen(
                                                 selectedCustomUrls = next
                                             }
                                             isMultiSelect -> Unit
-                                            isCustom -> copyText(context, url).also { toast?.show("已复制自定义 Tracker") }
+                                            isCustom -> copyText(actions, url).also { toast?.show("已复制自定义 Tracker") }
                                             else -> {
-                                                copyText(context, url)
+                                                copyText(actions, url)
                                                 toast?.show("已复制 Tracker")
                                             }
                                         }
@@ -623,9 +622,8 @@ internal fun TrackersDetailScreen(
     }
 }
 
-private fun copyText(context: android.content.Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(ClipData.newPlainText("vela_tracker", text))
+private fun copyText(actions: dev.koft.veladl.ui.platform.PlatformActions, text: String) {
+    actions.copyText(text = text, label = "vela_tracker")
 }
 
 

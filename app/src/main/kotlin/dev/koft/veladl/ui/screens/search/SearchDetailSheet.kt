@@ -1,8 +1,5 @@
 package dev.koft.veladl.ui.screens.search
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,12 +52,8 @@ import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppSheetVariant
 import dev.koft.veladl.ui.components.PosterThumbnail
 
-internal fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
-    if (text.isBlank()) return false
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    return true
-}
+internal fun copyTextToClipboard(actions: dev.koft.veladl.ui.platform.PlatformActions, label: String, text: String): Boolean =
+    actions.copyText(text = text, label = label)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

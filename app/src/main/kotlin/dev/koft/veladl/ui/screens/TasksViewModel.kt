@@ -1,7 +1,5 @@
 package dev.koft.veladl.ui.screens
 
-import android.content.Context
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.koft.veladl.data.media.TaskMediaScraper
@@ -14,23 +12,16 @@ import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.domain.resolver.DownloadInput
 import dev.koft.veladl.domain.resolver.ResolverContext
-import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.download.DownloadTaskController
 import dev.koft.veladl.download.resolveToSpec
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.ProtocolFamily
-import dev.koft.veladl.player.ActivePlaybackState
-import dev.koft.veladl.player.ExternalPlayerLauncher
-import dev.koft.veladl.player.PlayerEpisodeItem
-import dev.koft.veladl.player.PlayerLaunchResult
-import dev.koft.veladl.player.PlayerRequest
-import dev.koft.veladl.player.SubtitleSupport
 import dev.koft.veladl.resolver.DownloadLinkResolverPipeline
-import dev.koft.veladl.server.LocalStreamServer
-import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.ui.components.AppToastController
 import dev.koft.veladl.ui.components.MagnetSheetState
 import dev.koft.veladl.ui.components.isValidHttpLink
 import dev.koft.veladl.ui.components.isValidMagnetLink
+import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.screens.tasks.ACTIVE_TASK_STATUSES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +36,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.io.Buffer
-import kotlinx.io.readByteArray
 import java.util.concurrent.ConcurrentHashMap
 
 enum class TaskFilter(val label: String) {
@@ -90,12 +79,11 @@ private data class HeaderUiFlags(
 )
 
 class TasksViewModel(
-    private val appContext: Context,
+    private val platformServices: PlatformServices,
     private val taskRepository: TaskRepository,
     private val settingsRepository: SettingsRepository,
     private val engineRegistry: EngineRegistry,
-    private val downloadTaskManager: DownloadTaskManager,
-    private val localStreamServer: LocalStreamServer,
+    private val downloadTaskManager: DownloadTaskController,
     private val linkResolverPipeline: DownloadLinkResolverPipeline,
     private val taskMediaScraper: TaskMediaScraper,
     private val appToastController: AppToastController,
@@ -248,7 +236,7 @@ class TasksViewModel(
         val selected = selectedTaskHashesFlow.value.toList()
         if (selected.isEmpty()) return
         viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             val seq = settingsRepository.settings.first().sequentialStreaming
             downloadTaskManager.resumeTasks(selected, seq)
             exitSelectionMode()
@@ -259,11 +247,7 @@ class TasksViewModel(
         val selected = selectedTaskHashesFlow.value.toList()
         if (selected.isEmpty()) return
         viewModelScope.launch {
-            if (localStreamServer.status.value.activeInfoHash in selected) {
-                playPrepJob?.cancel()
-                playPrepJob = null
-                localStreamServer.clearBannerOnly()
-            }
+            selected.forEach { platformServices.onTaskDeleted(it) }
             expandedHashesFlow.update { it - selected.toSet() }
             downloadTaskManager.deleteTasks(selected, deleteLocalFiles)
             exitSelectionMode()
@@ -295,10 +279,12 @@ class TasksViewModel(
     }
 
     fun onAppForegroundResumed() {
-        if (playPrepJob?.isActive == true || ActivePlaybackState.isInAppPlaybackActive()) return
-        localStreamServer.clearBannerOnly()
-        viewModelScope.launch {
-            downloadTaskManager.clearPlaybackPriority()
+        val preparing = playPrepJob?.isActive == true
+        platformServices.onAppForegroundResumed(isPreparingPlayback = preparing)
+        if (!preparing) {
+            viewModelScope.launch {
+                downloadTaskManager.clearPlaybackPriority()
+            }
         }
     }
 
@@ -314,7 +300,7 @@ class TasksViewModel(
 
     fun resumeTask(infoHash: String) {
         viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             val seq = settingsRepository.settings.first().sequentialStreaming
             downloadTaskManager.resumeTask(infoHash, seq)
         }
@@ -326,7 +312,7 @@ class TasksViewModel(
 
     fun resumeAll() {
         viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             val seq = settingsRepository.settings.first().sequentialStreaming
             downloadTaskManager.resumeAll(seq)
         }
@@ -334,11 +320,7 @@ class TasksViewModel(
 
     fun deleteTask(task: DownloadTask, deleteLocalFiles: Boolean) {
         viewModelScope.launch {
-            if (localStreamServer.status.value.activeInfoHash == task.infoHash) {
-                playPrepJob?.cancel()
-                playPrepJob = null
-                localStreamServer.clearBannerOnly()
-            }
+            platformServices.onTaskDeleted(task.infoHash)
             expandedHashesFlow.update { it - task.infoHash }
             downloadTaskManager.deleteTask(task.infoHash, deleteLocalFiles)
             showNotice(
@@ -379,7 +361,7 @@ class TasksViewModel(
                     expandedHashesFlow.update { it - updated.infoHash - infoHash }
                 }
                 if (updated.status in ACTIVE_TASK_STATUSES) {
-                    TorrentForegroundService.ensureRunning(appContext)
+                    platformServices.ensureBackgroundServiceRunning()
                 }
                 val count = updated.selectedFileIndices.size
                 val message = when {
@@ -419,138 +401,18 @@ class TasksViewModel(
                     downloadTaskManager.resolveCompletedLocalFile(task, targetFile)
                 }
                 val preferredPkg = preferredPlayerFlow.value
-                val shouldUseBuiltin = useBuiltinPlayerFlow.value && !forceExternal && targetFile.isVideo
+                val useBuiltin = useBuiltinPlayerFlow.value
                 val seq = settingsRepository.settings.first().sequentialStreaming
-
-                if (shouldUseBuiltin) {
-                    var directStreamUrl: String? = null
-                    val (sourceUri, isLocalFile) = if (completedLocalFile != null) {
-                        Uri.fromFile(completedLocalFile).toString() to true
-                    } else {
-                        val url = withContext(Dispatchers.IO) {
-                            TorrentForegroundService.ensureRunning(appContext)
-                            downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
-                            val direct = downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
-                            directStreamUrl = direct
-                            direct ?: localStreamServer.buildStreamUrl(
-                                infoHash = task.infoHash,
-                                fileIndex = targetFile.index,
-                                fileName = targetFile.name,
-                            )
-                        }
-                        url to false
-                    }
-
-                    val companionSubtitles = withContext(Dispatchers.IO) {
-                        val diskSubs = if (completedLocalFile != null) {
-                            SubtitleSupport.discoverCompanionSubtitles(completedLocalFile)
-                        } else {
-                            emptyList()
-                        }
-                        if (diskSubs.isNotEmpty()) {
-                            diskSubs
-                        } else {
-                            SubtitleSupport.discoverTaskCompanionSubtitles(
-                                task = task,
-                                targetVideo = targetFile,
-                                allowStreamFallback = !isLocalFile && directStreamUrl == null,
-                                resolveLocalFile = { subEntry ->
-                                    downloadTaskManager.resolveCompletedLocalFile(task, subEntry)
-                                },
-                                buildStreamUrl = { subEntry ->
-                                    localStreamServer.buildStreamUrl(
-                                        infoHash = task.infoHash,
-                                        fileIndex = subEntry.index,
-                                        fileName = subEntry.name,
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    val episodes = task.files
-                        .filter { it.isVideo }
-                        .sortedBy { it.path.lowercase() }
-                        .map { video ->
-                            PlayerEpisodeItem(
-                                fileIndex = video.index,
-                                fileName = video.name,
-                                title = video.name.substringBeforeLast('.').ifBlank { video.name },
-                                sizeBytes = video.sizeBytes,
-                            )
-                        }
-
-                    val req = PlayerRequest(
-                        taskId = task.infoHash,
-                        fileIndex = targetFile.index,
-                        title = targetFile.name.substringBeforeLast('.').ifBlank { task.title },
-                        fileName = targetFile.name,
-                        sourceUri = sourceUri,
-                        isLocalFile = isLocalFile,
-                        sequentialStreaming = seq,
-                        preferredExternalPackage = preferredPkg,
-                        subtitles = companionSubtitles,
-                        episodes = episodes,
-                    )
-                    ActivePlaybackState.markActive(task.infoHash, targetFile.index)
-                    val launched = runCatching {
-                        appContext.startActivity(req.toIntent(appContext))
-                    }.isSuccess
-                    if (!launched) {
-                        ActivePlaybackState.clear(task.infoHash, targetFile.index)
-                        if (!isLocalFile) {
-                            downloadTaskManager.clearPlaybackPriority()
-                        }
-                        showNotice("启动内置播放器失败", autoDismissMs = 2_500L)
-                    }
-                    return@launch
-                }
-
-                val result = if (completedLocalFile != null) {
-                    ExternalPlayerLauncher.launchFile(
-                        context = appContext,
-                        file = completedLocalFile,
-                        fileName = targetFile.name,
-                        preferredPackage = preferredPkg,
-                    )
-                } else {
-                    val streamUrl = withContext(Dispatchers.IO) {
-                        TorrentForegroundService.ensureRunning(appContext)
-                        downloadTaskManager.preparePlaybackPriority(task.infoHash, targetFile.index, seq)
-                        downloadTaskManager.resolveDirectStreamUrl(task, targetFile.index)
-                            ?: localStreamServer.buildStreamUrl(
-                                infoHash = task.infoHash,
-                                fileIndex = targetFile.index,
-                                fileName = targetFile.name,
-                            )
-                    }
-                    ExternalPlayerLauncher.launchStream(
-                        context = appContext,
-                        streamUrl = streamUrl,
-                        fileName = targetFile.name,
-                        preferredPackage = preferredPkg,
-                    )
-                }
-
-                when (result) {
-                    PlayerLaunchResult.Launched -> {
-                        localStreamServer.clearBannerOnly()
-                    }
-                    is PlayerLaunchResult.NotFound -> {
-                        if (completedLocalFile == null) {
-                            downloadTaskManager.clearPlaybackPriority()
-                        }
-                        localStreamServer.setHandoffBanner(
-                            infoHash = null,
-                            fileIndex = null,
-                            fileName = null,
-                            streamUrl = null,
-                            title = result.message,
-                            subtitle = "请先安装 VLC、mpv 或 MX Player",
-                            isError = true,
-                        )
-                    }
-                }
+                platformServices.playTaskFile(
+                    task = task,
+                    targetFile = targetFile,
+                    completedLocalFile = completedLocalFile,
+                    forceExternal = forceExternal,
+                    sequential = seq,
+                    useBuiltinPlayer = useBuiltin,
+                    preferredPlayerPackage = preferredPkg,
+                    onNotice = { msg -> showNotice(msg, autoDismissMs = 2_500L) },
+                )
             } finally {
                 if (pendingPlayKeyFlow.value?.first == task.infoHash &&
                     pendingPlayKeyFlow.value?.second == targetFile.index
@@ -629,7 +491,7 @@ class TasksViewModel(
         }
         parseJob?.cancel()
         parseJob = viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             _sheetState.value = MagnetSheetState.Loading(magnetUri = trimmed, isTorrentFile = false)
             linkResolverPipeline.resolveTorrentMetadata(
                 input = DownloadInput.Url(raw = trimmed),
@@ -653,29 +515,17 @@ class TasksViewModel(
         }
     }
 
-    fun openTorrentUri(uri: Uri) {
+    fun openTorrentBytes(bytes: ByteArray, uriString: String = "torrent") {
         parseJob?.cancel()
         parseJob = viewModelScope.launch {
             _sheetState.value = MagnetSheetState.Loading(magnetUri = "", isTorrentFile = true)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = Buffer()
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read < 0) break
-                            total += read
-                            require(total <= MAX_TORRENT_BYTES) {
-                                "所选文件过大（上限 10 MB），请选择有效的 .torrent 文件"
-                            }
-                            out.write(buf, 0, read)
-                        }
-                        out.readByteArray()
-                    } ?: error("无法读取所选文件")
+                    require(bytes.size <= MAX_TORRENT_BYTES) {
+                        "所选文件过大（上限 10 MB），请选择有效的 .torrent 文件"
+                    }
                     linkResolverPipeline.resolveTorrentMetadata(
-                        input = DownloadInput.LocalTorrent(uriString = uri.toString(), bytes = bytes),
+                        input = DownloadInput.LocalTorrent(uriString = uriString, bytes = bytes),
                         context = ResolverContext(maxTorrentBytes = MAX_TORRENT_BYTES),
                     ).getOrThrow()
                 }
@@ -739,7 +589,7 @@ class TasksViewModel(
         parseJob?.cancel()
         parseJob = null
         enqueueJob = viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             val seq = settingsRepository.settings.first().sequentialStreaming
             val res = linkResolverPipeline.resolveToSpec(
                 input = DownloadInput.Url(raw = trimmed),
@@ -786,7 +636,7 @@ class TasksViewModel(
             _sheetState.value = readySnapshot.copy(isSubmitting = true)
         }
         enqueueJob = viewModelScope.launch {
-            TorrentForegroundService.ensureRunning(appContext)
+            platformServices.ensureBackgroundServiceRunning()
             val seq = streamMode || settingsRepository.settings.first().sequentialStreaming
             val res = runCatching {
                 downloadTaskManager.enqueueTorrentMetadata(metadata, selectedIndices, seq)

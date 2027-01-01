@@ -47,11 +47,6 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
-data class TaskStartResult(
-    val task: DownloadTask,
-    val alreadyExisted: Boolean,
-)
-
 data class CellularLimitPauseResult(
     val pausedTasks: List<DownloadTask>,
     val unknownSizeTaskIds: Set<String>,
@@ -82,7 +77,7 @@ class DownloadTaskManager internal constructor(
     private val downloadDirResolver: () -> File,
     maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
     private val settingsRepository: SettingsRepository? = null,
-) {
+) : DownloadTaskController {
     private var appContext: Context? = null
     @Volatile
     private var storageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE
@@ -124,7 +119,7 @@ class DownloadTaskManager internal constructor(
         settingsRepository = settingsRepository,
     )
 
-    fun updateStorageMode(mode: DownloadStorageMode) {
+    override fun updateStorageMode(mode: DownloadStorageMode) {
         storageMode = mode
     }
 
@@ -158,13 +153,13 @@ class DownloadTaskManager internal constructor(
     private var lastPlaybackBurstMs: Long = 0L
 
     private val _queuedTaskIds = MutableStateFlow<Set<String>>(emptySet())
-    val queuedTaskIds: StateFlow<Set<String>> = _queuedTaskIds.asStateFlow()
+    override val queuedTaskIds: StateFlow<Set<String>> = _queuedTaskIds.asStateFlow()
 
     private fun emitQueueLocked() {
         _queuedTaskIds.value = queuedTasks.keys.toSet()
     }
 
-    suspend fun updateMaxConcurrentDownloads(limit: Int) {
+    override suspend fun updateMaxConcurrentDownloads(limit: Int) {
         maxConcurrentDownloads = limit.coerceAtLeast(1)
         promoteQueuedTasks()
     }
@@ -335,7 +330,7 @@ class DownloadTaskManager internal constructor(
      * Normalized enqueue entry point consuming a [DownloadSpec] produced by the standalone
      * link-resolver pipeline.
      */
-    suspend fun enqueue(spec: DownloadSpec): Result<TaskStartResult> = when (spec) {
+    override suspend fun enqueue(spec: DownloadSpec): Result<TaskStartResult> = when (spec) {
         is DownloadSpec.Magnet -> enqueueMagnet(
             magnetUri = spec.uri,
             titleHint = spec.titleHint,
@@ -473,11 +468,11 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun enqueueTorrentMetadata(
+    override suspend fun enqueueTorrentMetadata(
         metadata: ParsedTorrentMetadata,
         selectedIndices: List<Int>,
         sequential: Boolean,
-        mediaInfo: MediaInfo? = null,
+        mediaInfo: MediaInfo?,
     ): TaskStartResult = withContext(Dispatchers.IO) {
         ensureStorageModeSynced()
         val hash = metadata.infoHash.lowercase()
@@ -802,12 +797,12 @@ class DownloadTaskManager internal constructor(
         if (exceedingIds.isEmpty() || !shouldProceed()) emptyList() else pauseTasksReturningPaused(exceedingIds)
     }
 
-    suspend fun pauseTask(taskId: String) = withContext(Dispatchers.IO) {
+    override suspend fun pauseTask(taskId: String) = withContext(Dispatchers.IO) {
         pauseTaskInternal(taskId)
         promoteQueuedTasks()
     }
 
-    suspend fun resumeTask(taskId: String, sequential: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun resumeTask(taskId: String, sequential: Boolean) = withContext(Dispatchers.IO) {
         val id = taskId.lowercase()
         val pending = lockFor(id).withLock {
             deletingSet.remove(id)
@@ -825,7 +820,7 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun pauseTasks(taskIds: Collection<String>) = withContext(Dispatchers.IO) {
+    override suspend fun pauseTasks(taskIds: Collection<String>) = withContext(Dispatchers.IO) {
         for (taskId in taskIds) {
             val task = taskRepository.getTask(taskId.lowercase()) ?: continue
             if (task.status != TaskStatus.COMPLETED && task.status != TaskStatus.PAUSED) {
@@ -835,7 +830,7 @@ class DownloadTaskManager internal constructor(
         promoteQueuedTasks()
     }
 
-    suspend fun resumeTasks(taskIds: Collection<String>, sequential: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun resumeTasks(taskIds: Collection<String>, sequential: Boolean) = withContext(Dispatchers.IO) {
         for (taskId in taskIds) {
             val task = taskRepository.getTask(taskId.lowercase()) ?: continue
             if (task.status == TaskStatus.PAUSED || task.status == TaskStatus.ERROR) {
@@ -844,7 +839,7 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun pauseAll() = withContext(Dispatchers.IO) {
+    override suspend fun pauseAll() = withContext(Dispatchers.IO) {
         synchronized(scheduleLock) {
             prioritizedPlaybackId = null
             lastPlaybackBurstMs = 0L
@@ -861,7 +856,7 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun resumeAll(sequential: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun resumeAll(sequential: Boolean) = withContext(Dispatchers.IO) {
         val tasks = taskRepository.getAllTasks()
         for (task in tasks) {
             if (task.status == TaskStatus.PAUSED || task.status == TaskStatus.ERROR) {
@@ -870,19 +865,19 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun deleteTask(taskId: String, deleteLocalFiles: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun deleteTask(taskId: String, deleteLocalFiles: Boolean) = withContext(Dispatchers.IO) {
         deleteTaskInternal(taskId, deleteLocalFiles)
         promoteQueuedTasks()
     }
 
-    suspend fun deleteTasks(taskIds: Collection<String>, deleteLocalFiles: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun deleteTasks(taskIds: Collection<String>, deleteLocalFiles: Boolean) = withContext(Dispatchers.IO) {
         for (taskId in taskIds) {
             deleteTaskInternal(taskId, deleteLocalFiles)
         }
         promoteQueuedTasks()
     }
 
-    suspend fun clearCompletedTasks(deleteLocalFiles: Boolean): Int = withContext(Dispatchers.IO) {
+    override suspend fun clearCompletedTasks(deleteLocalFiles: Boolean): Int = withContext(Dispatchers.IO) {
         val completed = taskRepository.getAllTasks().filter { it.status == TaskStatus.COMPLETED }
         for (task in completed) {
             deleteTaskInternal(task.infoHash, deleteLocalFiles)
@@ -1041,7 +1036,7 @@ class DownloadTaskManager internal constructor(
      * Returns the on-disk [File] only when the target file is verified fully downloaded
      * (never for sparse/in-progress BitTorrent files, which must still be streamed).
      */
-    suspend fun resolveCompletedLocalFile(task: DownloadTask, targetFile: TorrentFileEntry): File? {
+    override suspend fun resolveCompletedLocalFile(task: DownloadTask, targetFile: TorrentFileEntry): File? {
         val fileFullyDownloaded = task.status == TaskStatus.COMPLETED ||
             (targetFile.sizeBytes > 0L && targetFile.downloadedBytes >= targetFile.sizeBytes) ||
             (task.totalBytes > 0L && targetFile.downloadedBytes >= task.totalBytes)
@@ -1093,7 +1088,7 @@ class DownloadTaskManager internal constructor(
      * Returns an engine-hosted direct local playback URL when the task's bound engine implements
      * [StreamUrlProvider], allowing external players to bypass `LocalStreamServer`.
      */
-    fun resolveDirectStreamUrl(task: DownloadTask, fileIndex: Int): String? =
+    override fun resolveDirectStreamUrl(task: DownloadTask, fileIndex: Int): String? =
         (engineFor(task) as? StreamUrlProvider)
             ?.localStreamUrl(task, fileIndex)
             ?.takeIf { it.isNotBlank() }
@@ -1153,10 +1148,10 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun updateTaskMediaInfo(
+    override suspend fun updateTaskMediaInfo(
         infoHash: String,
         mediaInfo: MediaInfo?,
-        overwriteExisting: Boolean = false,
+        overwriteExisting: Boolean,
     ): DownloadTask? = withContext(Dispatchers.IO) {
         val id = infoHash.lowercase()
         lockFor(id).withLock {
@@ -1168,7 +1163,7 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun updateTaskSelectedFiles(
+    override suspend fun updateTaskSelectedFiles(
         infoHash: String,
         selectedIndices: List<Int>,
         sequential: Boolean,
@@ -1281,10 +1276,10 @@ class DownloadTaskManager internal constructor(
      * playback WITHOUT pausing other actively running downloads. Queued or paused targets start
      * immediately, while background tasks keep downloading with reduced connection/burst share.
      */
-    suspend fun preparePlaybackPriority(
+    override suspend fun preparePlaybackPriority(
         taskId: String,
         fileIndex: Int,
-        sequential: Boolean = defaultSequential,
+        sequential: Boolean,
     ) = withContext(Dispatchers.IO) {
         val id = taskId.lowercase()
         val needStartTarget: Boolean
@@ -1328,7 +1323,7 @@ class DownloadTaskManager internal constructor(
         }
     }
 
-    suspend fun clearPlaybackPriority() = withContext(Dispatchers.IO) {
+    override suspend fun clearPlaybackPriority() = withContext(Dispatchers.IO) {
         synchronized(scheduleLock) {
             prioritizedPlaybackId = null
             lastPlaybackBurstMs = 0L

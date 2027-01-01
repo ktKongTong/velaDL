@@ -1,20 +1,16 @@
 package dev.koft.veladl.ui.navigation
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,10 +18,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -33,8 +33,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
@@ -48,11 +50,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,13 +63,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -84,34 +85,9 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import dev.koft.veladl.R
-import dev.koft.veladl.intent.PendingExternalInput
-import dev.koft.veladl.ui.screens.SearchScreen
-import dev.koft.veladl.ui.screens.SearchViewModel
-import dev.koft.veladl.ui.screens.SettingsScreen
+import dev.koft.veladl.data.backup.WebDavConfig
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.UpdateCheckResult
-import dev.koft.veladl.ui.screens.settings.AboutDetailScreen
-import dev.koft.veladl.ui.screens.settings.BackupDetailScreen
-import dev.koft.veladl.ui.screens.settings.SubtitleProvidersDetailScreen
-import dev.koft.veladl.ui.screens.settings.AppUpdateSheet
-import dev.koft.veladl.ui.screens.settings.EnginePluginsDetailScreen
-import dev.koft.veladl.ui.screens.settings.PluginStoreDetailScreen
-import dev.koft.veladl.ui.screens.settings.SourcesDetailScreen
-import dev.koft.veladl.ui.screens.settings.TrackersDetailScreen
-import dev.koft.veladl.ui.screens.SettingsViewModel
-import dev.koft.veladl.ui.screens.TasksScreen
-import dev.koft.veladl.ui.screens.TasksViewModel
-import dev.koft.veladl.ui.theme.ThemePresetStore
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import org.koin.androidx.compose.koinViewModel
-import dev.koft.veladl.ui.components.liquid.LiquidBottomTab
-import dev.koft.veladl.ui.components.liquid.LiquidBottomTabs
-import dev.koft.veladl.ui.components.liquid.LiquidMenuController
-import dev.koft.veladl.ui.components.liquid.LiquidMenuOverlay
-import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.domain.event.AppNotice
 import dev.koft.veladl.domain.event.AppNoticeChannel
 import dev.koft.veladl.ui.components.AppToastController
@@ -119,25 +95,57 @@ import dev.koft.veladl.ui.components.AppToastHost
 import dev.koft.veladl.ui.components.AppToastWindowRegistry
 import dev.koft.veladl.ui.components.LocalAppToastController
 import dev.koft.veladl.ui.components.MagnetPickerSheet
+import dev.koft.veladl.ui.components.liquid.LiquidBottomTab
+import dev.koft.veladl.ui.components.liquid.LiquidBottomTabs
+import dev.koft.veladl.ui.components.liquid.LiquidMenuController
+import dev.koft.veladl.ui.components.liquid.LiquidMenuOverlay
+import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
+import dev.koft.veladl.ui.theme.LocalLiquidGlassStyle
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
+import dev.koft.veladl.ui.platform.PlatformBackHandler
+import dev.koft.veladl.ui.platform.PlatformIncomingInput
+import dev.koft.veladl.ui.platform.VelaWindowSizeClass
+import dev.koft.veladl.ui.screens.SearchScreen
+import dev.koft.veladl.ui.screens.SearchViewModel
+import dev.koft.veladl.ui.screens.SettingsScreen
+import dev.koft.veladl.ui.screens.SettingsViewModel
+import dev.koft.veladl.ui.screens.TasksScreen
+import dev.koft.veladl.ui.screens.TasksViewModel
+import dev.koft.veladl.ui.screens.settings.AboutDetailScreen
+import dev.koft.veladl.ui.screens.settings.AppUpdateSheet
+import dev.koft.veladl.ui.screens.settings.BackupDetailScreen
+import dev.koft.veladl.ui.screens.settings.EnginePluginsDetailScreen
+import dev.koft.veladl.ui.screens.settings.PluginStoreDetailScreen
+import dev.koft.veladl.ui.screens.settings.SourcesDetailScreen
+import dev.koft.veladl.ui.screens.settings.SubtitleProvidersDetailScreen
+import dev.koft.veladl.ui.screens.settings.TrackersDetailScreen
+import dev.koft.veladl.ui.theme.ThemePresetStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
+import kotlin.math.abs
 
 /** Shell-level backdrop containing only the custom wallpaper and scrim (no glass controls). */
 internal val LocalWallpaperBackdrop = staticCompositionLocalOf<Backdrop> { emptyBackdrop() }
 
 enum class VelaDestination(
     val route: String,
-    @param:StringRes val labelRes: Int,
+    val label: String,
     val icon: ImageVector,
 ) {
-    Search("search", R.string.tab_search, Icons.Rounded.Search),
-    Tasks("tasks", R.string.tab_tasks, Icons.Rounded.Download),
-    Settings("settings", R.string.tab_settings, Icons.Rounded.Settings),
+    Search("search", "搜索", Icons.Rounded.Search),
+    Tasks("tasks", "任务", Icons.Rounded.Download),
+    Settings("settings", "设置", Icons.Rounded.Settings),
 }
 
 @Composable
 fun VelaAppShell(
-    pendingExternalInput: PendingExternalInput? = null,
+    pendingExternalInput: PlatformIncomingInput? = null,
     onConsumePendingExternalInput: () -> Unit = {},
 ) {
+    val actions = LocalPlatformActions.current
     val pagerState = rememberPagerState(
         initialPage = VelaDestination.Search.ordinal,
         pageCount = { VelaDestination.entries.size },
@@ -181,12 +189,12 @@ fun VelaAppShell(
         }
     }
 
-    // Hoist ViewModels to VelaAppShell so switching tabs never loses state or re-subscribes flows
     val searchViewModel: SearchViewModel = koinViewModel()
     val tasksViewModel: TasksViewModel = koinViewModel()
     val settingsViewModel: SettingsViewModel = koinViewModel()
-    val detailStack = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-    val renderedStack = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val detailStack = remember { mutableStateListOf<String>() }
+    val renderedStack = remember { mutableStateListOf<String>() }
+    var splitSettingsRoute by remember { mutableStateOf("sources") }
     val isDetailPushed = detailStack.isNotEmpty()
     val isDetailInTree = renderedStack.isNotEmpty()
     val stackDepth = remember { Animatable(0f) }
@@ -196,12 +204,10 @@ fun VelaAppShell(
     LaunchedEffect(stackSnapshot) {
         val targetSize = stackSnapshot.size
         if (targetSize >= renderedStack.size) {
-            // Pushing one or more pages: update tree immediately so incoming layers slide in smoothly.
             renderedStack.clear()
             renderedStack.addAll(stackSnapshot)
             stackDepth.animateTo(targetSize.toFloat(), pushSpec)
         } else {
-            // Popping: animate top layers out before removing them from the composition tree.
             stackDepth.animateTo(targetSize.toFloat(), pushSpec)
             renderedStack.clear()
             renderedStack.addAll(stackSnapshot)
@@ -218,46 +224,36 @@ fun VelaAppShell(
     val pendingUpdatePrompt by settingsViewModel.pendingUpdatePrompt.collectAsStateWithLifecycle()
     var manualUpdateSheetRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val context = LocalContext.current
 
     DisposableEffect(lifecycleOwner, tasksViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 tasksViewModel.onAppForegroundResumed()
-                ThemePresetStore.syncDesktopBackgroundIfNeeded(context, force = false)
+                ThemePresetStore.syncDesktopBackgroundIfNeeded(force = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val torrentPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            tasksViewModel.openTorrentUri(uri)
-        }
-    }
-
     LaunchedEffect(pendingExternalInput) {
         val input = pendingExternalInput ?: return@LaunchedEffect
         when (input) {
-            is PendingExternalInput.Magnet -> tasksViewModel.openMagnetPreview(input.uri)
-            is PendingExternalInput.TorrentContent -> tasksViewModel.openTorrentUri(input.uri)
-            is PendingExternalInput.RemoteTorrent -> tasksViewModel.openRemoteTorrentUrl(input.url)
-            is PendingExternalInput.RawLinkInput -> tasksViewModel.openAddMagnetSheet(input.text)
+            is PlatformIncomingInput.Magnet -> tasksViewModel.openMagnetPreview(input.uri)
+            is PlatformIncomingInput.TorrentBytes -> tasksViewModel.openTorrentBytes(input.bytes, input.uriString ?: input.name)
+            is PlatformIncomingInput.RemoteTorrent -> tasksViewModel.openRemoteTorrentUrl(input.url)
+            is PlatformIncomingInput.RawLinkInput -> tasksViewModel.openAddMagnetSheet(input.text)
         }
         onConsumePendingExternalInput()
     }
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val customBgDim by ThemePresetStore.backgroundDim.collectAsStateWithLifecycle()
-    // Pre-decoded by ThemePresetStore (thumbnail on frame 1, full-res once decoded in background).
     val customBgBitmap by ThemePresetStore.wallpaperBitmap.collectAsStateWithLifecycle()
 
     val liquidMenuController = remember { LiquidMenuController() }
-    val appToastController: AppToastController = org.koin.compose.koinInject()
-    val noticeChannel: AppNoticeChannel = org.koin.compose.koinInject()
+    val appToastController: AppToastController = koinInject()
+    val noticeChannel: AppNoticeChannel = koinInject()
     LaunchedEffect(noticeChannel, appToastController) {
         noticeChannel.events.collect { notice ->
             when (notice) {
@@ -276,89 +272,151 @@ fun VelaAppShell(
 
     val statusPadding = WindowInsets.statusBars.asPaddingValues()
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val screenPadding = PaddingValues(
-        top = statusPadding.calculateTopPadding(),
-        bottom = navBarBottomPadding + 116.dp,
-    )
 
-    CompositionLocalProvider(
-        LocalLiquidMenuController provides liquidMenuController,
-        LocalAppToastController provides appToastController,
-        LocalWallpaperBackdrop provides wallpaperBackdrop,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(backgroundColor),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val windowSizeClass = VelaWindowSizeClass.fromWidth(maxWidth)
+        val useSideRail = windowSizeClass.isMediumOrExpanded
+        val useSplitSettings = windowSizeClass.isExpanded
+        val railReserveStart = if (useSideRail) 108.dp else 0.dp
+        val screenPadding = PaddingValues(
+            top = statusPadding.calculateTopPadding(),
+            bottom = if (useSideRail) navBarBottomPadding + 20.dp else navBarBottomPadding + 116.dp,
+        )
+
+        LaunchedEffect(useSplitSettings) {
+            if (useSplitSettings && detailStack.isNotEmpty()) {
+                splitSettingsRoute = detailStack.last()
+                detailStack.clear()
+            }
+        }
+
+        val openSettingsRoute: (String) -> Unit = { route ->
+            if (useSplitSettings) {
+                splitSettingsRoute = route
+            } else {
+                detailStack.add(route)
+            }
+        }
+
+        CompositionLocalProvider(
+            LocalVelaWindowSizeClass provides windowSizeClass,
+            LocalLiquidMenuController provides liquidMenuController,
+            LocalAppToastController provides appToastController,
+            LocalWallpaperBackdrop provides wallpaperBackdrop,
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(wallpaperBackdrop),
+                    .background(backgroundColor),
             ) {
-                val bg = customBgBitmap
-                if (bg != null) {
-                    Image(
-                        bitmap = bg,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(backgroundColor.copy(alpha = customBgDim)),
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(wallpaperBackdrop),
+                ) {
+                    val bg = customBgBitmap
+                    if (bg != null) {
+                        Image(
+                            bitmap = bg,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(backgroundColor.copy(alpha = customBgDim)),
+                        )
+                    }
                 }
-            }
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = 2,
-                userScrollEnabled = !isDetailInTree,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val rootCover = stackDepth.value.coerceIn(0f, 1f)
-                        alpha = pagerAlpha.value
-                        translationX = -size.width * 0.3f * rootCover + pagerShift.value * 24.dp.toPx()
-                    },
-            ) { page ->
-                when (VelaDestination.entries[page]) {
-                    VelaDestination.Search -> SearchScreen(
-                        contentPadding = screenPadding,
-                        onOpenMagnet = { link ->
-                            tasksViewModel.openLinkOrPreview(
-                                rawUrl = link,
-                                onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
-                            )
-                        },
-                        onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
-                        onNavigateToSettings = { selectTab(VelaDestination.Settings) },
-                        viewModel = searchViewModel,
-                    )
-                    VelaDestination.Tasks -> TasksScreen(
-                        contentPadding = screenPadding,
-                        viewModel = tasksViewModel,
-                    )
-                    VelaDestination.Settings -> SettingsScreen(
-                        contentPadding = screenPadding,
-                        onOpenSources = { detailStack.add("sources") },
-                        onOpenEnginePlugins = { detailStack.add("engine_plugins") },
-                        onOpenTrackers = { detailStack.add("trackers") },
-                        onOpenSubtitles = { detailStack.add("subtitles") },
-                        onOpenBackup = { detailStack.add("backup") },
-                        onOpenAbout = { detailStack.add("about") },
-                        viewModel = settingsViewModel,
-                    )
-                }
-            }
 
-                // Prism CardPageRoute stack: every pushed layer slides in from the right while
-                // the layer underneath shifts -30% with a 10% dim scrim (preserving scroll state).
-                if (isDetailInTree) {
-                    val sourcesUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
-                    val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
-                    BackHandler(enabled = isDetailPushed, onBack = popTopDetail)
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 2,
+                    userScrollEnabled = !isDetailInTree && !useSideRail,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = railReserveStart)
+                        .graphicsLayer {
+                            val rootCover = if (useSplitSettings) 0f else stackDepth.value.coerceIn(0f, 1f)
+                            alpha = pagerAlpha.value
+                            translationX = -size.width * 0.3f * rootCover + pagerShift.value * 24.dp.toPx()
+                        },
+                ) { page ->
+                    when (VelaDestination.entries[page]) {
+                        VelaDestination.Search -> SearchScreen(
+                            contentPadding = screenPadding,
+                            onOpenMagnet = { link ->
+                                tasksViewModel.openLinkOrPreview(
+                                    rawUrl = link,
+                                    onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
+                                )
+                            },
+                            onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
+                            onNavigateToSettings = { selectTab(VelaDestination.Settings) },
+                            viewModel = searchViewModel,
+                        )
+                        VelaDestination.Tasks -> TasksScreen(
+                            contentPadding = screenPadding,
+                            viewModel = tasksViewModel,
+                        )
+                        VelaDestination.Settings -> {
+                            if (useSplitSettings) {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                                        SettingsScreen(
+                                            contentPadding = screenPadding,
+                                            onOpenSources = { openSettingsRoute("sources") },
+                                            onOpenEnginePlugins = { openSettingsRoute("engine_plugins") },
+                                            onOpenTrackers = { openSettingsRoute("trackers") },
+                                            onOpenSubtitles = { openSettingsRoute("subtitles") },
+                                            onOpenBackup = { openSettingsRoute("backup") },
+                                            onOpenAbout = { openSettingsRoute("about") },
+                                            viewModel = settingsViewModel,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .width(0.5.dp)
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                                    )
+                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        SettingsDetailRouteContent(
+                                            route = splitSettingsRoute,
+                                            settingsViewModel = settingsViewModel,
+                                            isCheckingUpdate = isCheckingUpdate,
+                                            availableUpdate = availableUpdate,
+                                            onOpenPluginStore = { splitSettingsRoute = "plugin_store" },
+                                            onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
+                                            onBack = {
+                                                if (splitSettingsRoute == "plugin_store") {
+                                                    splitSettingsRoute = "sources"
+                                                }
+                                            },
+                                            appToastController = appToastController,
+                                        )
+                                    }
+                                }
+                            } else {
+                                SettingsScreen(
+                                    contentPadding = screenPadding,
+                                    onOpenSources = { openSettingsRoute("sources") },
+                                    onOpenEnginePlugins = { openSettingsRoute("engine_plugins") },
+                                    onOpenTrackers = { openSettingsRoute("trackers") },
+                                    onOpenSubtitles = { openSettingsRoute("subtitles") },
+                                    onOpenBackup = { openSettingsRoute("backup") },
+                                    onOpenAbout = { openSettingsRoute("about") },
+                                    viewModel = settingsViewModel,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Prism CardPageRoute stack for Compact / Medium widths
+                if (!useSplitSettings && isDetailInTree) {
+                    PlatformBackHandler(enabled = isDetailPushed, onBack = popTopDetail)
 
                     renderedStack.forEachIndexed { index, route ->
                         androidx.compose.runtime.key(index, route) {
@@ -375,286 +433,120 @@ fun VelaAppShell(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .padding(start = if (useSideRail) railReserveStart else 0.dp)
                                     .graphicsLayer {
                                         val enterOffset = size.width * (1f - enterProgress)
                                         val coverOffset = -size.width * 0.3f * coverProgress
                                         translationX = enterOffset + coverOffset
                                     },
                             ) {
-                                when (route) {
-                                    "trackers" -> TrackersDetailScreen(
-                                        subscriptions = sourcesUiState.settings.trackerSubscriptions,
-                                        customTrackers = sourcesUiState.settings.customTrackers,
-                                        isSyncing = sourcesUiState.isSyncingTrackerList,
-                                        syncMessage = sourcesUiState.trackerSyncMessage,
-                                        autoSyncEnabled = sourcesUiState.settings.trackerAutoSyncEnabled,
-                                        autoSyncIntervalHours = sourcesUiState.settings.trackerAutoSyncIntervalHours,
-                                        onUpdateAutoSync = settingsViewModel::setTrackerAutoSyncConfig,
-                                        onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
-                                        onSyncAll = settingsViewModel::syncAllSubscriptions,
-                                        onSyncOne = settingsViewModel::syncSingleSubscription,
-                                        onAddSubscription = settingsViewModel::addTrackerSubscription,
-                                        onRemoveSubscription = settingsViewModel::removeSubscriptionAndApply,
-                                        onAddCustomTrackers = settingsViewModel::addManualTrackers,
-                                        onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
-                                        onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
-                                        onBack = popTopDetail,
-                                    )
-
-                                    "sources" -> {
-                                        val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
-                                        val manifestsById = remember(loadedPlugins) {
-                                            loadedPlugins.associate { it.id to it.manifest }
+                                SettingsDetailRouteContent(
+                                    route = route,
+                                    settingsViewModel = settingsViewModel,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    availableUpdate = availableUpdate,
+                                    onOpenPluginStore = {
+                                        if (detailStack.lastOrNull() != "plugin_store") {
+                                            detailStack.add("plugin_store")
                                         }
-                                        SourcesDetailScreen(
-                                            sources = sourcesUiState.settings.sources,
-                                            loadedPlugins = loadedPlugins,
-                                            manifestsById = manifestsById,
-                                            userPluginIds = userPluginIds,
-                                            onToggleSource = settingsViewModel::toggleSource,
-                                            onSaveSourceOrder = settingsViewModel::saveSourceOrder,
-                                            onProbeMirror = settingsViewModel::probeMirror,
-                                            onSaveConfig = settingsViewModel::updateSourceConfig,
-                                            onRemovePlugin = settingsViewModel::removePlugin,
-                                            onInstallFromUri = settingsViewModel::installPluginFromUri,
-                                            onInstallFromUrl = settingsViewModel::installPluginFromUrl,
-                                            onOpenPluginStore = {
-                                                if (detailStack.lastOrNull() != "plugin_store") {
-                                                    detailStack.add("plugin_store")
-                                                }
-                                            },
-                                            onBack = popTopDetail,
-                                        )
-                                    }
-
-                                    "plugin_store" -> {
-                                        val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
-                                        val manifestsById = remember(loadedPlugins) {
-                                            loadedPlugins.associate { it.id to it.manifest }
-                                        }
-                                        PluginStoreDetailScreen(
-                                            loadedPlugins = loadedPlugins,
-                                            manifestsById = manifestsById,
-                                            onFetchIndex = settingsViewModel::fetchPluginIndex,
-                                            onInstallEntry = settingsViewModel::installPluginFromIndex,
-                                            onRemovePlugin = settingsViewModel::removePlugin,
-                                            onBack = popTopDetail,
-                                        )
-                                    }
-
-                                    "engine_plugins" -> {
-                                        val enginePlugins by settingsViewModel.enginePlugins.collectAsStateWithLifecycle()
-                                        val engineRestartRequired by settingsViewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
-                                        EnginePluginsDetailScreen(
-                                            plugins = enginePlugins,
-                                            restartRequired = engineRestartRequired,
-                                            onFetchIndex = settingsViewModel::fetchEnginePluginIndex,
-                                            onInstallFromIndex = settingsViewModel::installEnginePluginFromIndex,
-                                            onInstallFromUrl = settingsViewModel::installEnginePluginFromUrl,
-                                            onInstallFromUri = settingsViewModel::installEnginePluginFromUri,
-                                            onRemove = settingsViewModel::removeEnginePlugin,
-                                            onRestartApp = { settingsViewModel.restartApp(context) },
-                                            onBack = popTopDetail,
-                                        )
-                                    }
-
-                                    "backup" -> {
-                                        val webDavConfig by settingsViewModel.webDavConfigFlow.collectAsStateWithLifecycle(
-                                            initialValue = dev.koft.veladl.data.backup.WebDavConfig(),
-                                        )
-                                        val manager = settingsViewModel.backupManager
-                                        BackupDetailScreen(
-                                            webDavConfig = webDavConfig,
-                                            defaultFileName = manager::defaultBackupFileName,
-                                            isEncryptedBackup = manager::isEncryptedBackup,
-                                            onExportToUri = manager::exportToUri,
-                                            onReadFromUri = manager::readFromUri,
-                                            onRestoreFromJson = manager::restoreFromJson,
-                                            onSaveWebDavConfig = manager::saveWebDavConfig,
-                                            onTestWebDav = manager::testWebDav,
-                                            onListWebDavBackups = manager::listWebDavBackups,
-                                            onBackupToWebDav = manager::backupToWebDav,
-                                            onDownloadWebDavBackup = manager::downloadWebDavBackup,
-                                            onDeleteWebDavBackup = manager::deleteWebDavBackup,
-                                            onBack = popTopDetail,
-                                        )
-                                    }
-
-                                    "subtitles" -> SubtitleProvidersDetailScreen(
-                                        settings = sourcesUiState.settings,
-                                        onSaveOpenSubtitles = settingsViewModel::setOpenSubtitlesConfig,
-                                        onProbeOpenSubtitles = settingsViewModel::testOpenSubtitlesConfig,
-                                        onSaveAssrtToken = settingsViewModel::setAssrtApiToken,
-                                        onProbeAssrtToken = settingsViewModel::testAssrtApiToken,
-                                        onBack = popTopDetail,
-                                    )
-
-                                    "about" -> AboutDetailScreen(
-                                        autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
-                                        updateChannel = sourcesUiState.settings.updateChannel,
-                                        isCheckingUpdate = isCheckingUpdate,
-                                        availableUpdate = availableUpdate,
-                                        onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
-                                        onSelectUpdateChannel = settingsViewModel::setUpdateChannel,
-                                        onCheckForUpdate = {
-                                            settingsViewModel.checkForUpdateManually { result ->
-                                                when (result) {
-                                                    UpdateCheckResult.UpToDate ->
-                                                        appToastController.show("当前已是最新版本")
-                                                    is UpdateCheckResult.UpdateAvailable ->
-                                                        manualUpdateSheetRelease = result.release
-                                                    is UpdateCheckResult.Failed ->
-                                                        appToastController.show("检查更新失败：${result.message}")
-                                                }
-                                            }
-                                        },
-                                        onOpenAvailableUpdate = { release ->
-                                            manualUpdateSheetRelease = release
-                                        },
-                                        onBack = popTopDetail,
-                                    )
-                                }
+                                    },
+                                    onOpenManualUpdateSheet = { manualUpdateSheetRelease = it },
+                                    onBack = popTopDetail,
+                                    appToastController = appToastController,
+                                )
                             }
                         }
                     }
                 }
-        AnimatedVisibility(
-            visible = !isDetailInTree && !tasksUiStateForDock.isSelectionMode,
-            enter = slideInVertically(animationSpec = tween(260)) { it } + fadeIn(animationSpec = tween(200)),
-            exit = slideOutVertically(animationSpec = tween(220)) { it } + fadeOut(animationSpec = tween(180)),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-        // Persistent bottom dock: Left = Liquid Glass 3-tab bar, Right = Liquid Glass 64dp FAB icon button
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LiquidBottomTabs(
-                selectedTabIndex = selectedTabIndex,
-                onTabSelected = { index -> selectTab(VelaDestination.entries[index]) },
-                backdrop = dockBackdrop,
-                tabsCount = VelaDestination.entries.size,
-                accentColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
-            ) {
-                val inLens = dev.koft.veladl.ui.components.liquid.LocalLiquidBottomTabInLens.current
-                VelaDestination.entries.forEach { destination ->
-                    val contentTint = if (inLens) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    LiquidBottomTab(
-                        onClick = { selectTab(destination) },
+
+                // Adaptive Navigation: Side Liquid Glass Rail (Medium/Expanded) vs Bottom Dock (Compact)
+                if (useSideRail) {
+                    LiquidSideNavigationRail(
+                        selectedTabIndex = selectedTabIndex,
+                        backdrop = dockBackdrop,
+                        onSelectTab = selectTab,
+                        onAddClick = { tasksViewModel.openAddMagnetSheet() },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp, top = statusPadding.calculateTopPadding() + 12.dp, bottom = navBarBottomPadding + 12.dp),
+                    )
+                } else {
+                    AnimatedVisibility(
+                        visible = !isDetailInTree && !tasksUiStateForDock.isSelectionMode,
+                        enter = slideInVertically(animationSpec = tween(260)) { it } + fadeIn(animationSpec = tween(200)),
+                        exit = slideOutVertically(animationSpec = tween(220)) { it } + fadeOut(animationSpec = tween(180)),
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
-                        Icon(
-                            imageVector = destination.icon,
-                            contentDescription = stringResource(destination.labelRes),
-                            tint = contentTint,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Text(
-                            text = stringResource(destination.labelRes),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            fontWeight = FontWeight.Medium,
-                            color = contentTint,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            LiquidBottomTabs(
+                                selectedTabIndex = selectedTabIndex,
+                                onTabSelected = { index -> selectTab(VelaDestination.entries[index]) },
+                                backdrop = dockBackdrop,
+                                tabsCount = VelaDestination.entries.size,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                val inLens = dev.koft.veladl.ui.components.liquid.LocalLiquidBottomTabInLens.current
+                                VelaDestination.entries.forEach { destination ->
+                                    val contentTint = if (inLens) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    LiquidBottomTab(
+                                        onClick = { selectTab(destination) },
+                                    ) {
+                                        Icon(
+                                            imageVector = destination.icon,
+                                            contentDescription = destination.label,
+                                            tint = contentTint,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                        Text(
+                                            text = destination.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            fontWeight = FontWeight.Medium,
+                                            color = contentTint,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            LiquidGlassAddFab(
+                                backdrop = dockBackdrop,
+                                onClick = { tasksViewModel.openAddMagnetSheet() },
+                            )
+                        }
                     }
                 }
-            }
 
-            val fabTint = MaterialTheme.colorScheme.primary
-            val fabContentColor = MaterialTheme.colorScheme.onPrimary
-            val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-            val fabInteractionSource = remember { MutableInteractionSource() }
-            val fabPressed by fabInteractionSource.collectIsPressedAsState()
-            val fabPressProgress by animateFloatAsState(
-                targetValue = if (fabPressed) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
-                label = "fab_press_progress",
-            )
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .drawBackdrop(
-                        backdrop = dockBackdrop,
-                        shape = { Capsule() },
-                        effects = {
-                            val p = fabPressProgress
-                            vibrancy()
-                            blur(3f.dp.toPx())
-                            lens(
-                                refractionHeight = (10f + 3f * p).dp.toPx(),
-                                refractionAmount = (18f + 8f * p).dp.toPx(),
-                            )
-                        },
-                        highlight = {
-                            Highlight.Default.copy(alpha = 0.5f + 0.2f * fabPressProgress)
-                        },
-                        shadow = {
-                            Shadow(
-                                radius = 24.dp,
-                                offset = DpOffset(0.dp, 8.dp),
-                                alpha = (0.75f + 0.25f * fabPressProgress),
-                            )
-                        },
-                        layerBlock = {
-                            // iOS-style elastic swell (press lifts and grows, never shrinks).
-                            val p = fabPressProgress
-                            val s = 1f + 0.1f * p
-                            scaleX = s
-                            scaleY = s
-                        },
-                        onDrawSurface = {
-                            val p = fabPressProgress
-                            // Primary-tinted glass (like LiquidGlassStyle.tinted), deepens slightly on press.
-                            drawRect(fabTint.copy(alpha = (if (isLightTheme) 0.76f else 0.72f) + 0.08f * p))
-                            if (p > 0.01f) {
-                                drawRect(Color.White.copy(alpha = 0.06f * p))
-                            }
-                        },
+                val isModalWindowOpen by AppToastWindowRegistry.isModalOpen.collectAsStateWithLifecycle()
+                if (!isModalWindowOpen) {
+                    AppToastHost(
+                        controller = appToastController,
+                        bottomPadding = if (useSideRail) navBarBottomPadding + 24.dp else navBarBottomPadding + 108.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = railReserveStart),
                     )
-                    .clip(Capsule())
-                    .clickable(
-                        interactionSource = fabInteractionSource,
-                        indication = null,
-                        role = Role.Button,
-                    ) {
-                        tasksViewModel.openAddMagnetSheet()
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "添加磁力或种子",
-                    tint = fabContentColor,
-                    modifier = Modifier.size(26.dp),
+                }
+
+                LiquidMenuOverlay(
+                    controller = liquidMenuController,
+                    backdrop = dockBackdrop,
                 )
             }
-        }
-        }
-
-            val isModalWindowOpen by AppToastWindowRegistry.isModalOpen.collectAsStateWithLifecycle()
-            if (!isModalWindowOpen) {
-                AppToastHost(
-                    controller = appToastController,
-                    bottomPadding = navBarBottomPadding + 108.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
-
-            LiquidMenuOverlay(
-                controller = liquidMenuController,
-                backdrop = dockBackdrop,
-            )
         }
     }
 
@@ -685,7 +577,11 @@ fun VelaAppShell(
         onDismiss = tasksViewModel::dismissSheet,
         onParseMagnet = tasksViewModel::openMagnetPreview,
         onPickTorrentFile = {
-            torrentPicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+            actions.pickTorrentFile { picked ->
+                if (picked != null) {
+                    tasksViewModel.openTorrentBytes(picked.bytes, picked.uriString ?: picked.name)
+                }
+            }
         },
         onDirectDownloadMagnet = { magnet ->
             tasksViewModel.directDownloadUrl(
@@ -706,4 +602,293 @@ fun VelaAppShell(
             )
         },
     )
+}
+
+@Composable
+private fun SettingsDetailRouteContent(
+    route: String,
+    settingsViewModel: SettingsViewModel,
+    isCheckingUpdate: Boolean,
+    availableUpdate: AppReleaseInfo?,
+    onOpenPluginStore: () -> Unit,
+    onOpenManualUpdateSheet: (AppReleaseInfo) -> Unit,
+    onBack: () -> Unit,
+    appToastController: AppToastController,
+) {
+    val sourcesUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val userPluginIds by settingsViewModel.userPluginIds.collectAsStateWithLifecycle()
+
+    when (route) {
+        "trackers" -> TrackersDetailScreen(
+            subscriptions = sourcesUiState.settings.trackerSubscriptions,
+            customTrackers = sourcesUiState.settings.customTrackers,
+            isSyncing = sourcesUiState.isSyncingTrackerList,
+            syncMessage = sourcesUiState.trackerSyncMessage,
+            autoSyncEnabled = sourcesUiState.settings.trackerAutoSyncEnabled,
+            autoSyncIntervalHours = sourcesUiState.settings.trackerAutoSyncIntervalHours,
+            onUpdateAutoSync = settingsViewModel::setTrackerAutoSyncConfig,
+            onConsumeSyncMessage = settingsViewModel::consumeTrackerSyncMessage,
+            onSyncAll = settingsViewModel::syncAllSubscriptions,
+            onSyncOne = settingsViewModel::syncSingleSubscription,
+            onAddSubscription = settingsViewModel::addTrackerSubscription,
+            onRemoveSubscription = settingsViewModel::removeSubscriptionAndApply,
+            onAddCustomTrackers = settingsViewModel::addManualTrackers,
+            onReplaceCustomTrackers = settingsViewModel::replaceCustomTrackers,
+            onRemoveCustomTracker = settingsViewModel::removeCustomTracker,
+            onBack = onBack,
+        )
+
+        "sources" -> {
+            val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
+            val manifestsById = remember(loadedPlugins) {
+                loadedPlugins.associate { it.id to it.manifest }
+            }
+            SourcesDetailScreen(
+                sources = sourcesUiState.settings.sources,
+                loadedPlugins = loadedPlugins,
+                manifestsById = manifestsById,
+                userPluginIds = userPluginIds,
+                onToggleSource = settingsViewModel::toggleSource,
+                onSaveSourceOrder = settingsViewModel::saveSourceOrder,
+                onProbeMirror = settingsViewModel::probeMirror,
+                onSaveConfig = settingsViewModel::updateSourceConfig,
+                onRemovePlugin = settingsViewModel::removePlugin,
+                onInstallFromBytes = settingsViewModel::installPluginFromBytes,
+                onInstallFromUrl = settingsViewModel::installPluginFromUrl,
+                onOpenPluginStore = onOpenPluginStore,
+                onBack = onBack,
+            )
+        }
+
+        "plugin_store" -> {
+            val loadedPlugins by settingsViewModel.pluginManager.pluginsFlow.collectAsStateWithLifecycle()
+            val manifestsById = remember(loadedPlugins) {
+                loadedPlugins.associate { it.id to it.manifest }
+            }
+            PluginStoreDetailScreen(
+                loadedPlugins = loadedPlugins,
+                manifestsById = manifestsById,
+                onFetchIndex = settingsViewModel::fetchPluginIndex,
+                onInstallEntry = settingsViewModel::installPluginFromIndex,
+                onRemovePlugin = settingsViewModel::removePlugin,
+                onBack = onBack,
+            )
+        }
+
+        "engine_plugins" -> {
+            val enginePlugins by settingsViewModel.enginePlugins.collectAsStateWithLifecycle()
+            val engineRestartRequired by settingsViewModel.enginePluginRestartRequired.collectAsStateWithLifecycle()
+            EnginePluginsDetailScreen(
+                plugins = enginePlugins,
+                restartRequired = engineRestartRequired,
+                onFetchIndex = settingsViewModel::fetchEnginePluginIndex,
+                onInstallFromIndex = settingsViewModel::installEnginePluginFromIndex,
+                onInstallFromUrl = settingsViewModel::installEnginePluginFromUrl,
+                onInstallFromBytes = settingsViewModel::installEnginePluginFromBytes,
+                onRemove = settingsViewModel::removeEnginePlugin,
+                onRestartApp = settingsViewModel::restartApp,
+                onBack = onBack,
+            )
+        }
+
+        "backup" -> {
+            val webDavConfig by settingsViewModel.webDavConfigFlow.collectAsStateWithLifecycle(
+                initialValue = WebDavConfig(),
+            )
+            val port = settingsViewModel.backupPort
+            BackupDetailScreen(
+                webDavConfig = webDavConfig,
+                defaultFileName = port::defaultBackupFileName,
+                isEncryptedBackup = port::isEncryptedBackup,
+                onExportToWriter = port::exportToWriter,
+                onRestoreFromJson = port::restoreFromJson,
+                onSaveWebDavConfig = port::saveWebDavConfig,
+                onTestWebDav = port::testWebDav,
+                onListWebDavBackups = port::listWebDavBackups,
+                onBackupToWebDav = port::backupToWebDav,
+                onDownloadWebDavBackup = port::downloadWebDavBackup,
+                onDeleteWebDavBackup = port::deleteWebDavBackup,
+                onBack = onBack,
+            )
+        }
+
+        "subtitles" -> SubtitleProvidersDetailScreen(
+            settings = sourcesUiState.settings,
+            onSaveOpenSubtitles = settingsViewModel::setOpenSubtitlesConfig,
+            onProbeOpenSubtitles = settingsViewModel::testOpenSubtitlesConfig,
+            onSaveAssrtToken = settingsViewModel::setAssrtApiToken,
+            onProbeAssrtToken = settingsViewModel::testAssrtApiToken,
+            onBack = onBack,
+        )
+
+        "about" -> AboutDetailScreen(
+            autoCheckUpdate = sourcesUiState.settings.autoCheckUpdate,
+            updateChannel = sourcesUiState.settings.updateChannel,
+            isCheckingUpdate = isCheckingUpdate,
+            availableUpdate = availableUpdate,
+            onToggleAutoCheckUpdate = settingsViewModel::setAutoCheckUpdate,
+            onSelectUpdateChannel = settingsViewModel::setUpdateChannel,
+            onCheckForUpdate = {
+                settingsViewModel.checkForUpdateManually { result ->
+                    when (result) {
+                        UpdateCheckResult.UpToDate ->
+                            appToastController.show("当前已是最新版本")
+                        is UpdateCheckResult.UpdateAvailable ->
+                            onOpenManualUpdateSheet(result.release)
+                        is UpdateCheckResult.Failed ->
+                            appToastController.show("检查更新失败：${result.message}")
+                    }
+                }
+            },
+            onOpenAvailableUpdate = onOpenManualUpdateSheet,
+            onBack = onBack,
+        )
+    }
+}
+
+@Composable
+private fun LiquidSideNavigationRail(
+    selectedTabIndex: Int,
+    backdrop: Backdrop,
+    onSelectTab: (VelaDestination) -> Unit,
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val glassStyle = LocalLiquidGlassStyle.current
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val railColor = glassStyle.tabScrimColor(MaterialTheme.colorScheme.surfaceContainerLowest)
+    val accent = MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = modifier.width(76.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { RoundedCornerShape(32.dp) },
+                    effects = { glassStyle.applyTabEffects(this) },
+                    highlight = { glassStyle.tabHighlight(isLightTheme) },
+                    shadow = { glassStyle.tabShadow(isLightTheme) },
+                    onDrawSurface = { drawRect(railColor) },
+                )
+                .clip(RoundedCornerShape(32.dp))
+                .padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            VelaDestination.entries.forEachIndexed { index, destination ->
+                val selected = index == selectedTabIndex
+                val contentTint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                val pillColor = if (selected) accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f) else Color.Transparent
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(pillColor)
+                        .clickable(role = Role.Tab) { onSelectTab(destination) }
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = destination.icon,
+                        contentDescription = destination.label,
+                        tint = contentTint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = destination.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentTint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        LiquidGlassAddFab(
+            backdrop = backdrop,
+            onClick = onAddClick,
+        )
+        Spacer(modifier = Modifier.width(1.dp))
+    }
+}
+
+@Composable
+private fun LiquidGlassAddFab(
+    backdrop: Backdrop,
+    onClick: () -> Unit,
+) {
+    val fabTint = MaterialTheme.colorScheme.primary
+    val fabContentColor = MaterialTheme.colorScheme.onPrimary
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val fabInteractionSource = remember { MutableInteractionSource() }
+    val fabPressed by fabInteractionSource.collectIsPressedAsState()
+    val fabPressProgress by animateFloatAsState(
+        targetValue = if (fabPressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+        label = "fab_press_progress",
+    )
+    Box(
+        modifier = Modifier
+            .size(58.dp)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { Capsule() },
+                effects = {
+                    val p = fabPressProgress
+                    vibrancy()
+                    blur(3f.dp.toPx())
+                    lens(
+                        refractionHeight = (10f + 3f * p).dp.toPx(),
+                        refractionAmount = (18f + 8f * p).dp.toPx(),
+                    )
+                },
+                highlight = {
+                    Highlight.Default.copy(alpha = 0.5f + 0.2f * fabPressProgress)
+                },
+                shadow = {
+                    Shadow(
+                        radius = 24.dp,
+                        offset = DpOffset(0.dp, 8.dp),
+                        alpha = (0.75f + 0.25f * fabPressProgress),
+                    )
+                },
+                layerBlock = {
+                    val p = fabPressProgress
+                    val s = 1f + 0.1f * p
+                    scaleX = s
+                    scaleY = s
+                },
+                onDrawSurface = {
+                    val p = fabPressProgress
+                    drawRect(fabTint.copy(alpha = (if (isLightTheme) 0.76f else 0.72f) + 0.08f * p))
+                    if (p > 0.01f) {
+                        drawRect(Color.White.copy(alpha = 0.06f * p))
+                    }
+                },
+            )
+            .clip(Capsule())
+            .clickable(
+                interactionSource = fabInteractionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "添加磁力或种子",
+            tint = fabContentColor,
+            modifier = Modifier.size(26.dp),
+        )
+    }
 }

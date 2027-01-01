@@ -48,7 +48,10 @@ import dev.koft.veladl.domain.repository.TaskRepository
 import dev.koft.veladl.domain.resolver.RemoteTorrentFetcher
 import dev.koft.veladl.domain.resolver.TorrentMetadataPort
 import dev.koft.veladl.download.CellularDownloadGuard
+import dev.koft.veladl.download.DownloadTaskController
 import dev.koft.veladl.download.DownloadTaskManager
+import dev.koft.veladl.ui.platform.AndroidPlatformServices
+import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.network.AndroidNetworkMonitor
 import dev.koft.veladl.network.NetworkMonitor
@@ -264,6 +267,20 @@ val appModule = module {
     }
     single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
     single { DownloadTaskManager(androidContext(), get(), get(), get()) }
+    single<DownloadTaskController> { get<DownloadTaskManager>() }
+    single<PlatformServices> {
+        AndroidPlatformServices(
+            appContext = androidContext(),
+            downloadTaskManager = get(),
+            localStreamServer = get(),
+            networkMonitor = get(),
+            cellularDownloadGuard = get(),
+            backupManager = get(),
+            enginePluginManager = get(),
+            appUpdateChecker = get(),
+            appUpdateInstaller = get(),
+        )
+    }
     single { LocalStreamServer(get(), get(), get()) }
     single { XunleiSubtitleClient(get(), get()) }
     single {
@@ -302,7 +319,7 @@ val appModule = module {
     single { CellularDownloadGuard(get(), get(), get(), get(), get()) }
     single { TrackerAutoSyncer.fromEngineRegistry(get(), get(), get()) }
 
-    viewModel { SearchViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { TasksViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SearchViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { TasksViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

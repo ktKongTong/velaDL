@@ -65,21 +65,22 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.koft.veladl.ui.platform.platformDecodePixelsForQuantize
+import dev.koft.veladl.ui.platform.platformPresetBackgroundPainter
+import dev.koft.veladl.ui.platform.platformReadPresetBackgroundBytes
+import dev.koft.veladl.ui.theme.pickSeedColorFromPixels
 import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppSheetAction
 import dev.koft.veladl.ui.components.PrismSpacing
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import dev.koft.veladl.ui.theme.VelaPresetBackground
 import dev.koft.veladl.ui.theme.VelaThemePreset
-import dev.koft.veladl.ui.theme.extractDrawableSeedColor
 import dev.koft.veladl.ui.theme.resolvePresetPrimaryForSwatch
 
 private enum class BackgroundSourceTab {
@@ -384,7 +385,6 @@ internal fun ThemeColorSheet(
     onSelectFollowBackground: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
@@ -498,7 +498,7 @@ internal fun ThemeColorSheet(
                                     rowPresets.forEach { preset ->
                                         val isSelected = selectedPreset == preset
                                         val swatch = resolvePresetPrimaryForSwatch(
-                                            context, preset, dynamicColorEnabled, darkTheme, bgSeedColor, customSeedColor,
+                                            preset, dynamicColorEnabled, darkTheme, bgSeedColor, customSeedColor,
                                         )
                                         Row(
                                             modifier = Modifier
@@ -893,18 +893,21 @@ private fun PresetPortraitGrid(
                                     shape = tileShape,
                                 ),
                         ) {
-                            val tileContext = LocalContext.current
                             val swatchColor by produceState<Color?>(initialValue = null, preset) {
                                 value = withContext(Dispatchers.IO) {
-                                    extractDrawableSeedColor(tileContext.applicationContext, preset.drawableRes)
+                                    val bytes = platformReadPresetBackgroundBytes(preset.id) ?: return@withContext null
+                                    val pixels = platformDecodePixelsForQuantize(bytes, 128) ?: return@withContext null
+                                    pickSeedColorFromPixels(pixels)
                                 }
                             }
-                            Image(
-                                painter = painterResource(preset.drawableRes),
-                                contentDescription = preset.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            platformPresetBackgroundPainter(preset.id)?.let { painter ->
+                                Image(
+                                    painter = painter,
+                                    contentDescription = preset.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                             swatchColor?.let { color ->
                                 Box(
                                     modifier = Modifier

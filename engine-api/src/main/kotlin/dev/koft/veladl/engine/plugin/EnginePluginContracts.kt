@@ -5,8 +5,6 @@ import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.engine.DownloadEngine
 import java.io.File
 
-const val ENGINE_PLUGIN_API_VERSION = 1
-
 /**
  * Host context supplied to dynamically loaded [EnginePluginEntry] implementations.
  */

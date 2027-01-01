@@ -1,9 +1,5 @@
 package dev.koft.veladl.ui.components
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -26,14 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.data.plugin.ImageRequestPolicy
 import dev.koft.veladl.data.remote.ResponseTooLargeException
 import dev.koft.veladl.data.remote.readBytesBounded
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.platformDecodeImageFile
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
@@ -56,12 +53,7 @@ import java.security.MessageDigest
 
 /**
  * Lightweight, dependency-free async poster image loader backed by the app's shared [HttpClient].
- *
- * Features:
- * - Bounded in-memory [LruCache] (~12 MB).
- * - Disk cache under `cacheDir/media_posters` capped to ~24 MB.
- * - Singleflight request coalescing per URL so duplicate posters download only once.
- * - Subsampled decoding to keep thumbnail memory minimal.
+ * Works identically on Android and Desktop via [platformDecodeImageFile].
  */
 object PosterImageCache {
     private const val MAX_MEMORY_BYTES = 12 * 1024 * 1024
@@ -69,32 +61,51 @@ object PosterImageCache {
     private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
     const val DEFAULT_TARGET_PX = 280
     private const val CACHE_DIR_NAME = "media_posters"
-    private const val USER_AGENT = "velaDL/0.1 (Android)"
     private const val POSTER_CONNECT_TIMEOUT_MS = 6_000L
     private const val POSTER_SOCKET_TIMEOUT_MS = 8_000L
     private const val POSTER_REQUEST_TIMEOUT_MS = 10_000L
 
-    private val memoryCache = object : LruCache<String, Bitmap>(MAX_MEMORY_BYTES) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
+    private val memoryLock = Any()
+    private val memoryCache = LinkedHashMap<String, ImageBitmap>(64, 0.75f, true)
+    private var memoryBytesUsed: Long = 0L
 
     private val inFlightMutex = Mutex()
-    private val inFlight = HashMap<String, CompletableDeferred<Bitmap?>>()
+    private val inFlight = HashMap<String, CompletableDeferred<ImageBitmap?>>()
     private val downloadInFlight = HashMap<String, CompletableDeferred<File?>>()
 
     private fun memoryKey(url: String, maxTargetPx: Int): String =
         if (maxTargetPx == DEFAULT_TARGET_PX) url else "$url@$maxTargetPx"
 
-    fun peekMemory(url: String, maxTargetPx: Int = DEFAULT_TARGET_PX): Bitmap? =
-        memoryCache.get(memoryKey(url.trim(), maxTargetPx))
+    private fun estimateBytes(bitmap: ImageBitmap): Long =
+        bitmap.width.toLong() * bitmap.height.toLong() * 4L
+
+    fun peekMemory(url: String, maxTargetPx: Int = DEFAULT_TARGET_PX): ImageBitmap? =
+        synchronized(memoryLock) { memoryCache[memoryKey(url.trim(), maxTargetPx)] }
+
+    private fun putMemory(key: String, bitmap: ImageBitmap) {
+        val size = estimateBytes(bitmap)
+        if (size <= 0L || size > MAX_MEMORY_BYTES / 2) return
+        synchronized(memoryLock) {
+            memoryCache.remove(key)?.let { memoryBytesUsed -= estimateBytes(it) }
+            memoryCache[key] = bitmap
+            memoryBytesUsed += size
+            val iter = memoryCache.entries.iterator()
+            while (memoryBytesUsed > MAX_MEMORY_BYTES && iter.hasNext()) {
+                val entry = iter.next()
+                memoryBytesUsed -= estimateBytes(entry.value)
+                iter.remove()
+            }
+        }
+    }
 
     suspend fun load(
-        context: Context,
+        cacheDir: File,
+        userAgent: String,
         client: HttpClient,
         url: String,
         maxTargetPx: Int = DEFAULT_TARGET_PX,
         imagePolicy: ImageRequestPolicy = ImageRequestPolicy.EMPTY,
-    ): Bitmap? {
+    ): ImageBitmap? {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
             !cleanUrl.startsWith("http://", ignoreCase = true)
@@ -103,16 +114,16 @@ object PosterImageCache {
         }
 
         val memKey = memoryKey(cleanUrl, maxTargetPx)
-        memoryCache.get(memKey)?.let { return it }
+        synchronized(memoryLock) { memoryCache[memKey] }?.let { return it }
 
         repeat(3) {
             val (deferred, isOwner) = inFlightMutex.withLock {
-                memoryCache.get(memKey)?.let { return it }
+                synchronized(memoryLock) { memoryCache[memKey] }?.let { return it }
                 val existing = inFlight[memKey]
                 if (existing != null && existing.isActive) {
                     existing to false
                 } else {
-                    val created = CompletableDeferred<Bitmap?>()
+                    val created = CompletableDeferred<ImageBitmap?>()
                     inFlight[memKey] = created
                     created to true
                 }
@@ -121,7 +132,7 @@ object PosterImageCache {
             if (!isOwner) {
                 try {
                     return deferred.await()
-                } catch (ce: kotlinx.coroutines.CancellationException) {
+                } catch (ce: CancellationException) {
                     if (!currentCoroutineContext().isActive) throw ce
                     return@repeat
                 }
@@ -129,9 +140,9 @@ object PosterImageCache {
 
             return try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    val cacheFile = fetchOrGetCachedFile(context, client, cleanUrl, imagePolicy)
+                    val cacheFile = fetchOrGetCachedFile(cacheDir, userAgent, client, cleanUrl, imagePolicy)
                         ?: return@withContext null
-                    decodeSampled(cacheFile, maxTargetPx)?.also {
+                    platformDecodeImageFile(cacheFile, maxTargetPx)?.also {
                         cacheFile.setLastModified(System.currentTimeMillis())
                     } ?: run {
                         cacheFile.delete()
@@ -139,14 +150,14 @@ object PosterImageCache {
                     }
                 }
                 if (bitmap != null) {
-                    memoryCache.put(memKey, bitmap)
+                    putMemory(memKey, bitmap)
                 }
                 deferred.complete(bitmap)
                 bitmap
-            } catch (ce: kotlinx.coroutines.CancellationException) {
+            } catch (ce: CancellationException) {
                 deferred.cancel(ce)
                 throw ce
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 deferred.complete(null)
                 null
             } finally {
@@ -163,12 +174,13 @@ object PosterImageCache {
     }
 
     private suspend fun fetchOrGetCachedFile(
-        context: Context,
+        cacheDir: File,
+        userAgent: String,
         client: HttpClient,
         cleanUrl: String,
         imagePolicy: ImageRequestPolicy,
     ): File? {
-        val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+        val dir = File(cacheDir, CACHE_DIR_NAME)
         val cacheFile = File(dir, "${sha256Key(cleanUrl)}.img")
         if (cacheFile.exists() && cacheFile.length() > 0L) {
             return cacheFile
@@ -192,7 +204,7 @@ object PosterImageCache {
         }
 
         return try {
-            val bytes = downloadBytes(client, cleanUrl, imagePolicy)
+            val bytes = downloadBytes(userAgent, client, cleanUrl, imagePolicy)
             val resultFile = if (bytes != null && bytes.isNotEmpty()) {
                 if (!dir.exists()) dir.mkdirs()
                 val tmp = File(dir, "${cacheFile.name}.tmp")
@@ -208,7 +220,7 @@ object PosterImageCache {
             }
             deferred.complete(resultFile)
             resultFile
-        } catch (ce: kotlinx.coroutines.CancellationException) {
+        } catch (ce: CancellationException) {
             deferred.cancel(ce)
             throw ce
         } catch (_: Throwable) {
@@ -226,6 +238,7 @@ object PosterImageCache {
     }
 
     private suspend fun downloadBytes(
+        userAgent: String,
         client: HttpClient,
         url: String,
         imagePolicy: ImageRequestPolicy,
@@ -233,7 +246,7 @@ object PosterImageCache {
         return try {
             val bytes = client.prepareRequest {
                 url(url)
-                header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.UserAgent, userAgent)
                 imagePolicy.headersFor(url).forEach { (k, v) ->
                     if (k.isNotBlank()) headers[k] = v
                 }
@@ -254,31 +267,6 @@ object PosterImageCache {
         } catch (_: Throwable) {
             null
         }
-    }
-
-    private fun decodeSampled(file: File, targetPx: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetPx)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeFile(file.absolutePath, opts)
-    }.getOrNull()
-
-    private fun decodeSampled(bytes: ByteArray, targetPx: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetPx)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    }.getOrNull()
-
-    private fun computeInSampleSize(width: Int, height: Int, targetPx: Int): Int {
-        if (width <= 0 || height <= 0) return 1
-        var sample = 1
-        while ((width / sample) > targetPx * 2 && (height / sample) > targetPx * 2) {
-            sample *= 2
-        }
-        return sample
     }
 
     private fun trimDiskCacheIfNeeded(dir: File) {
@@ -310,7 +298,7 @@ fun PosterThumbnail(
     httpClient: HttpClient = koinInject(),
     imagePolicy: ImageRequestPolicy = koinInject(),
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     var bitmap by remember(coverUrl, maxTargetPx) {
         mutableStateOf(coverUrl?.let { PosterImageCache.peekMemory(it, maxTargetPx) })
     }
@@ -324,7 +312,14 @@ fun PosterThumbnail(
             bitmap = it
             return@LaunchedEffect
         }
-        bitmap = PosterImageCache.load(context, httpClient, coverUrl, maxTargetPx, imagePolicy)
+        bitmap = PosterImageCache.load(
+            cacheDir = actions.appCacheDir(),
+            userAgent = actions.defaultUserAgent,
+            client = httpClient,
+            url = coverUrl,
+            maxTargetPx = maxTargetPx,
+            imagePolicy = imagePolicy,
+        )
     }
 
     val imageAlpha by animateFloatAsState(
@@ -355,7 +350,7 @@ fun PosterThumbnail(
         }
         bitmap?.let { loaded ->
             Image(
-                bitmap = loaded.asImageBitmap(),
+                bitmap = loaded,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = Modifier

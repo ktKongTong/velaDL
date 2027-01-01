@@ -1,6 +1,5 @@
 package dev.koft.veladl.ui.screens.settings
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,12 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.koft.veladl.BuildConfig
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.PlatformActions
+import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.data.plugin.LoadedPlugin
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginIndexDocument
@@ -102,21 +102,21 @@ private data class PluginStoreRowItem(
     val status: PluginInstallStatus,
 )
 
-private fun loadSavedIndexUrl(context: Context): String {
-    val prefs = context.getSharedPreferences(PLUGIN_STORE_PREFS, Context.MODE_PRIVATE)
-    return prefs.getString(KEY_INDEX_URL, null)
+private fun loadSavedIndexUrl(actions: PlatformActions): String {
+    val defaultUrl = VelaAppBuildInfo.current.pluginIndexUrl
+    return actions.getPreference(PLUGIN_STORE_PREFS, KEY_INDEX_URL)
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
-        ?: BuildConfig.PLUGIN_INDEX_URL
+        ?: defaultUrl
 }
 
-private fun saveIndexUrl(context: Context, url: String) {
-    val prefs = context.getSharedPreferences(PLUGIN_STORE_PREFS, Context.MODE_PRIVATE)
+private fun saveIndexUrl(actions: PlatformActions, url: String) {
+    val defaultUrl = VelaAppBuildInfo.current.pluginIndexUrl
     val cleaned = url.trim()
-    if (cleaned.isEmpty() || cleaned == BuildConfig.PLUGIN_INDEX_URL) {
-        prefs.edit().remove(KEY_INDEX_URL).apply()
+    if (cleaned.isEmpty() || cleaned == defaultUrl) {
+        actions.putPreference(PLUGIN_STORE_PREFS, KEY_INDEX_URL, null)
     } else {
-        prefs.edit().putString(KEY_INDEX_URL, cleaned).apply()
+        actions.putPreference(PLUGIN_STORE_PREFS, KEY_INDEX_URL, cleaned)
     }
 }
 
@@ -134,7 +134,7 @@ internal fun PluginStoreDetailScreen(
     onRemovePlugin: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val context = LocalPlatformActions.current
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
 
@@ -1137,7 +1137,7 @@ private fun PluginStoreSubscriptionSheet(
             textFieldRow(
                 title = "索引地址",
                 value = draft,
-                placeholder = BuildConfig.PLUGIN_INDEX_URL,
+                placeholder = VelaAppBuildInfo.current.pluginIndexUrl,
                 isUrl = true,
                 isError = showError,
                 showClearButton = draft.isNotEmpty(),
@@ -1154,7 +1154,7 @@ private fun PluginStoreSubscriptionSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(
-                onClick = { draft = BuildConfig.PLUGIN_INDEX_URL },
+                onClick = { draft = VelaAppBuildInfo.current.pluginIndexUrl },
                 shape = CircleShape,
             ) {
                 Text("恢复官方默认")

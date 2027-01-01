@@ -1,8 +1,5 @@
 package dev.koft.veladl.data.plugin
 
-import android.content.Context
-import android.content.res.AssetManager
-import android.util.Log
 import dev.koft.veladl.domain.model.SearchSource
 import dev.koft.veladl.domain.plugin.PluginManifest
 import dev.koft.veladl.domain.plugin.PluginSourceOverride
@@ -82,27 +79,16 @@ internal data class PluginStoreState(
     val userPluginIds: Set<String> = emptySet(),
 )
 
-internal interface BundledPluginSource {
+interface BundledPluginSource {
     fun listPluginIds(): List<String>
     fun listFiles(pluginId: String): List<String>
     fun readBytes(pluginId: String, fileName: String): ByteArray?
 }
 
-private class AssetBundledPluginSource(private val assets: AssetManager) : BundledPluginSource {
-    override fun listPluginIds(): List<String> =
-        runCatching { assets.list(ASSETS_ROOT).orEmpty().sorted() }.getOrDefault(emptyList())
-
-    override fun listFiles(pluginId: String): List<String> =
-        runCatching { assets.list("$ASSETS_ROOT/$pluginId").orEmpty().sorted() }.getOrDefault(emptyList())
-
-    override fun readBytes(pluginId: String, fileName: String): ByteArray? =
-        runCatching {
-            assets.open("$ASSETS_ROOT/$pluginId/$fileName").use { it.readBytes() }
-        }.getOrNull()
-
-    private companion object {
-        const val ASSETS_ROOT = "plugins"
-    }
+object EmptyBundledPluginSource : BundledPluginSource {
+    override fun listPluginIds(): List<String> = emptyList()
+    override fun listFiles(pluginId: String): List<String> = emptyList()
+    override fun readBytes(pluginId: String, fileName: String): ByteArray? = null
 }
 
 class PluginRegistry(
@@ -118,14 +104,18 @@ class PluginRegistry(
     val overridesFlow: StateFlow<Map<String, PluginSourceOverride>> = _overridesFlow.asStateFlow()
 
     private val mutex = Mutex()
-    private var appContext: Context? = null
+    private var rootStorageDir: File? = null
     private var jsonCodec: Json? = null
 
     @Volatile
     private var initJob: Deferred<Boolean>? = null
 
     /** Non-blocking lazy initialization: seeds built-in plugins and loads from private storage once. */
-    suspend fun ensureInitialized(context: Context, json: Json): Boolean {
+    suspend fun ensureInitialized(
+        storageDir: File,
+        bundled: BundledPluginSource,
+        json: Json,
+    ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         val winner = synchronized(this) {
             val current = initJob
@@ -139,11 +129,11 @@ class PluginRegistry(
         if (winner === deferred) {
             try {
                 mutex.withLock {
-                    appContext = context.applicationContext
+                    rootStorageDir = storageDir
                     jsonCodec = json
                     if (_pluginsFlow.value.isEmpty()) {
                         withContext(Dispatchers.IO) {
-                            loadInternal(context.applicationContext, json)
+                            loadInternal(storageDir, bundled, json)
                         }
                     }
                 }
@@ -217,19 +207,19 @@ class PluginRegistry(
         return merged
     }
 
-    private fun loadInternal(context: Context, json: Json) {
-        val pluginsDir = pluginsRootDir(context)
-        val stateFile = stateFile(context)
+    private fun loadInternal(storageDir: File, bundled: BundledPluginSource, json: Json) {
+        val pluginsDir = pluginsRootDir(storageDir)
+        val stateFile = stateFile(storageDir)
         val state = seedBundledPlugins(
             pluginsDir = pluginsDir,
             stateFile = stateFile,
-            bundled = AssetBundledPluginSource(context.assets),
+            bundled = bundled,
             json = json,
         )
         val (loadedPlugins, overrides) = loadPluginsFromDir(
             pluginsDir = pluginsDir,
             json = json,
-            warn = { msg -> Log.w(TAG, msg) },
+            warn = { msg -> LOGGER.warning(msg) },
         )
         val loadedIds = loadedPlugins.mapTo(HashSet()) { it.id }
         _userPluginIdsFlow.value = state.userPluginIds.intersect(loadedIds)
@@ -238,12 +228,12 @@ class PluginRegistry(
     }
 
     suspend fun installPackage(pkg: ParsedPluginPackage): Unit = mutex.withLock {
-        val context = appContext ?: throw IllegalStateException("PluginRegistry 尚未初始化")
+        val storageDir = rootStorageDir ?: throw IllegalStateException("PluginRegistry 尚未初始化")
         val codec = jsonCodec ?: throw IllegalStateException("PluginRegistry 尚未初始化")
-        val pkgDir = pluginDirectory(context, pkg.manifest.id)
+        val pkgDir = pluginDirectory(storageDir, pkg.manifest.id)
         val state = withContext(Dispatchers.IO) {
             PluginPackageInstaller.installToDir(pkgDir, pkg, codec)
-            markUserPluginInstalled(stateFile(context), pkg.manifest.id, codec)
+            markUserPluginInstalled(stateFile(storageDir), pkg.manifest.id, codec)
         }
 
         val updated = _pluginsFlow.value.toMutableList()
@@ -269,11 +259,11 @@ class PluginRegistry(
      * Built-in IDs remain recorded in [PluginStoreState.seededBuiltIns] so they are not re-seeded.
      */
     suspend fun removePlugin(pluginId: String): Unit = mutex.withLock {
-        val context = appContext ?: return@withLock
+        val storageDir = rootStorageDir ?: return@withLock
         val codec = jsonCodec ?: return@withLock
         require(PluginPackageInstaller.PLUGIN_ID_REGEX.matches(pluginId)) { "非法插件 id" }
         val state = withContext(Dispatchers.IO) {
-            removePluginFromDir(pluginsRootDir(context), stateFile(context), pluginId, codec)
+            removePluginFromDir(pluginsRootDir(storageDir), stateFile(storageDir), pluginId, codec)
         }
         _userPluginIdsFlow.value = state.userPluginIds
         _overridesFlow.value = _overridesFlow.value - pluginId
@@ -281,11 +271,11 @@ class PluginRegistry(
     }
 
     suspend fun updatePluginOverride(pluginId: String, override: PluginSourceOverride?): Unit = mutex.withLock {
-        val context = appContext ?: throw IllegalStateException("PluginRegistry 尚未初始化")
+        val storageDir = rootStorageDir ?: throw IllegalStateException("PluginRegistry 尚未初始化")
         val codec = jsonCodec ?: throw IllegalStateException("PluginRegistry 尚未初始化")
         require(PluginPackageInstaller.PLUGIN_ID_REGEX.matches(pluginId)) { "非法插件 id" }
         require(_pluginsFlow.value.any { it.id == pluginId }) { "未找到插件：$pluginId" }
-        val configPath = Path(pluginDirectory(context, pluginId).path, PluginConfigStore.CONFIG_FILE_NAME)
+        val configPath = Path(pluginDirectory(storageDir, pluginId).path, PluginConfigStore.CONFIG_FILE_NAME)
         withContext(Dispatchers.IO) {
             if (override == null) {
                 SystemFileSystem.delete(configPath, mustExist = false)
@@ -300,17 +290,17 @@ class PluginRegistry(
         }
     }
 
-    private fun pluginsRootDir(context: Context): File =
-        File(context.filesDir, USER_PLUGINS_DIR)
+    private fun pluginsRootDir(storageDir: File): File =
+        File(storageDir, USER_PLUGINS_DIR)
 
-    private fun pluginDirectory(context: Context, pluginId: String): File =
-        File(pluginsRootDir(context), pluginId)
+    private fun pluginDirectory(storageDir: File, pluginId: String): File =
+        File(pluginsRootDir(storageDir), pluginId)
 
-    private fun stateFile(context: Context): File =
-        File(context.filesDir, PLUGIN_STATE_FILE)
+    private fun stateFile(storageDir: File): File =
+        File(storageDir, PLUGIN_STATE_FILE)
 
     companion object {
-        private const val TAG = "PluginRegistry"
+        private val LOGGER = java.util.logging.Logger.getLogger("PluginRegistry")
         private const val USER_PLUGINS_DIR = "installed_plugins"
         private const val PLUGIN_STATE_FILE = "plugin_state.json"
         private val ICON_FILE_NAMES = listOf("icon.png", "icon.webp", "icon.jpg", "icon.jpeg")

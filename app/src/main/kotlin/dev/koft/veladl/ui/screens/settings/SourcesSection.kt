@@ -1,9 +1,8 @@
 package dev.koft.veladl.ui.screens.settings
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.PlatformBackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -110,11 +109,12 @@ internal fun SourcesDetailScreen(
     onProbeMirror: suspend (SearchSource) -> SourceProbeState,
     onSaveConfig: (sourceId: String, config: Map<String, String>) -> Unit,
     onRemovePlugin: (pluginId: String) -> Unit,
-    onInstallFromUri: suspend (android.net.Uri) -> Result<String>,
+    onInstallFromBytes: suspend (ByteArray) -> Result<String>,
     onInstallFromUrl: suspend (String) -> Result<String>,
     onOpenPluginStore: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val actions = LocalPlatformActions.current
     val toast = LocalAppToastController.current
     val scope = rememberCoroutineScope()
     val liquidMenu = LocalLiquidMenuController.current
@@ -138,23 +138,10 @@ internal fun SourcesDetailScreen(
         }
     }
 
-    BackHandler(enabled = isSorting) {
+    PlatformBackHandler(enabled = isSorting) {
         draggingId = null
         dragOffsetY = 0f
         isSorting = false
-    }
-
-
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                onInstallFromUri(uri)
-                    .onSuccess { name -> toast?.show("已安装插件：$name") }
-                    .onFailure { err -> toast?.show(err.message ?: "安装失败") }
-            }
-        }
     }
 
     AppDetailScaffold(
@@ -494,13 +481,15 @@ internal fun SourcesDetailScreen(
         AddPluginSheet(
             onPickLocalFile = {
                 showAddDialog = false
-                filePicker.launch(
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/octet-stream",
-                    ),
-                )
+                actions.pickPluginFile { picked ->
+                    if (picked != null) {
+                        scope.launch {
+                            onInstallFromBytes(picked.bytes)
+                                .onSuccess { name -> toast?.show("已安装插件：$name") }
+                                .onFailure { err -> toast?.show(err.message ?: "安装失败") }
+                        }
+                    }
+                }
             },
             onInstallUrl = { url, onDone ->
                 scope.launch {
@@ -702,6 +691,7 @@ private fun MultiInstanceConfigSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val actions = LocalPlatformActions.current
     val toast = LocalAppToastController.current
     var instances by remember(source.id, source.config) {
         mutableStateOf(PluginManifest.parseInstances(source.config))
@@ -936,6 +926,7 @@ private fun SourceConfigFormSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val actions = LocalPlatformActions.current
     val toast = LocalAppToastController.current
     val uriHandler = LocalUriHandler.current
     val defaultConfig = remember(manifest.id) { manifest.defaultConfig() }

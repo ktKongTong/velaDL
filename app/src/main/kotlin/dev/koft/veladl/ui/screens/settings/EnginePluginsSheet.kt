@@ -1,10 +1,5 @@
 package dev.koft.veladl.ui.screens.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,12 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.koft.veladl.BuildConfig
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.data.engineplugin.EnginePluginInstallResult
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.plugin.PluginIndexClient
@@ -111,15 +106,15 @@ internal fun EnginePluginsDetailScreen(
     onFetchIndex: suspend (String) -> Result<PluginIndexDocument>,
     onInstallFromIndex: suspend (PluginIndexEntry, PluginVersionEntry?) -> Result<EnginePluginInstallResult>,
     onInstallFromUrl: suspend (String) -> Result<EnginePluginInstallResult>,
-    onInstallFromUri: suspend (Uri) -> Result<EnginePluginInstallResult>,
+    onInstallFromBytes: suspend (ByteArray, String) -> Result<EnginePluginInstallResult>,
     onRemove: (String) -> Unit,
     onRestartApp: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
-    val indexUrl = BuildConfig.ENGINE_PLUGIN_INDEX_URL
+    val indexUrl = VelaAppBuildInfo.current.enginePluginIndexUrl
 
     var loading by remember { mutableStateOf(false) }
     var installingId by remember { mutableStateOf<String?>(null) }
@@ -156,28 +151,10 @@ internal fun EnginePluginsDetailScreen(
         refresh()
     }
 
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null && installingId == null) {
-            scope.launch {
-                installingId = "__local__"
-                onInstallFromUri(uri)
-                    .onSuccess { res ->
-                        toast?.show("已安装 ${res.name} v${res.version}，重启应用后生效")
-                    }
-                    .onFailure { err ->
-                        toast?.show(err.message ?: "安装失败")
-                    }
-                installingId = null
-            }
-        }
-    }
-
     val installedById = remember(plugins) { plugins.associateBy { it.id } }
 
     val indexItems = remember(document, installedById) {
-        val hostVersionCode = BuildConfig.VERSION_CODE
+        val hostVersionCode = VelaAppBuildInfo.current.versionCode
         document?.plugins.orEmpty()
             .sortedBy { it.name.lowercase() }
             .mapNotNull { entry ->
@@ -519,7 +496,21 @@ internal fun EnginePluginsDetailScreen(
         AddEnginePluginSheet(
             onPickLocalFile = {
                 showAddSheet = false
-                filePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                actions.pickEnginePluginFile { picked ->
+                    if (picked != null && installingId == null) {
+                        scope.launch {
+                            installingId = "__local__"
+                            onInstallFromBytes(picked.bytes, picked.name)
+                                .onSuccess { res ->
+                                    toast?.show("已安装 ${res.name} v${res.version}，重启应用后生效")
+                                }
+                                .onFailure { err ->
+                                    toast?.show(err.message ?: "安装失败")
+                                }
+                            installingId = null
+                        }
+                    }
+                }
             },
             onInstallUrl = { url, onDone ->
                 scope.launch {
@@ -601,8 +592,7 @@ internal fun EnginePluginsDetailScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("${plugin.id} error", errMessage))
+                        actions.copyText(text = errMessage, label = "${plugin.id} error")
                         toast?.show("已复制错误信息")
                         inspectingError = null
                     },
@@ -991,7 +981,7 @@ private fun EnginePluginIndexDetailSheet(
     val target = item.targetVersion
     val localVersion = item.installed?.takeIf { !it.pendingRemoval }?.let { it.pendingVersion ?: it.version }
     val safeDocsUrl = entry.docsUrl.trim().takeIf { isValidHttpUrl(it) }
-    val hostVersionCode = BuildConfig.VERSION_CODE
+    val hostVersionCode = VelaAppBuildInfo.current.versionCode
     val showVersionsSection = item.versions.size > 1 ||
         item.versions.any { it.changelog.isNotBlank() || it.minAppVersionCode != null }
 

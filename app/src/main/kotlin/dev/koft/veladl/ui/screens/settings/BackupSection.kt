@@ -1,9 +1,7 @@
 package dev.koft.veladl.ui.screens.settings
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import dev.koft.veladl.ui.platform.LocalPlatformActions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,7 +79,7 @@ import java.util.Date
 import java.util.Locale
 
 private sealed interface PassphraseDialogState {
-    data class ExportLocal(val targetUri: Uri) : PassphraseDialogState
+    data class ExportLocal(val writer: suspend (String) -> Result<Unit>) : PassphraseDialogState
     data object BackupWebDav : PassphraseDialogState
     data class RestoreJson(
         val rawJson: String,
@@ -95,8 +93,7 @@ internal fun BackupDetailScreen(
     webDavConfig: WebDavConfig,
     defaultFileName: () -> String,
     isEncryptedBackup: (String) -> Boolean,
-    onExportToUri: suspend (Uri, String?) -> Result<Unit>,
-    onReadFromUri: suspend (Uri) -> Result<String>,
+    onExportToWriter: suspend (suspend (String) -> Result<Unit>, String?) -> Result<Unit>,
     onRestoreFromJson: suspend (String, String?) -> Result<BackupRestoreReport>,
     onSaveWebDavConfig: suspend (WebDavConfig) -> Unit,
     onTestWebDav: suspend (WebDavConfig) -> Result<Unit>,
@@ -106,6 +103,7 @@ internal fun BackupDetailScreen(
     onDeleteWebDavBackup: suspend (WebDavConfig, WebDavBackupFile) -> Result<Unit>,
     onBack: () -> Unit,
 ) {
+    val actions = LocalPlatformActions.current
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
     val liquidMenu = LocalLiquidMenuController.current
@@ -183,34 +181,29 @@ internal fun BackupDetailScreen(
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri != null) {
-            passphraseDialog = PassphraseDialogState.ExportLocal(uri)
+    fun launchExport() {
+        actions.pickBackupForExport(defaultFileName()) { writer ->
+            passphraseDialog = PassphraseDialogState.ExportLocal(writer)
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                isBusy = true
-                val rawResult = onReadFromUri(uri)
-                isBusy = false
-                rawResult.onSuccess { raw ->
-                    val encrypted = runCatching { isEncryptedBackup(raw) }.getOrDefault(false)
-                    if (encrypted) {
-                        passphraseDialog = PassphraseDialogState.RestoreJson(
-                            rawJson = raw,
-                            sourceLabel = "本地文件",
-                        )
-                    } else {
-                        attemptRestore(raw, "本地文件", null)
+    fun launchImport() {
+        actions.pickBackupForImport { rawResult ->
+            if (rawResult != null) {
+                scope.launch {
+                    rawResult.onSuccess { raw ->
+                        val encrypted = runCatching { isEncryptedBackup(raw) }.getOrDefault(false)
+                        if (encrypted) {
+                            passphraseDialog = PassphraseDialogState.RestoreJson(
+                                rawJson = raw,
+                                sourceLabel = "本地文件",
+                            )
+                        } else {
+                            attemptRestore(raw, "本地文件", null)
+                        }
+                    }.onFailure { err ->
+                        toast?.show("读取失败：${err.message ?: "未知错误"}")
                     }
-                }.onFailure { err ->
-                    toast?.show("读取失败：${err.message ?: "未知错误"}")
                 }
             }
         }
@@ -251,7 +244,7 @@ internal fun BackupDetailScreen(
                         },
                         enabled = !isBusy,
                         showChevron = true,
-                        onClick = { exportLauncher.launch(defaultFileName()) },
+                        onClick = { launchExport() },
                     )
                     actionRow(
                         key = "local_import",
@@ -261,7 +254,7 @@ internal fun BackupDetailScreen(
                         },
                         enabled = !isBusy,
                         showChevron = true,
-                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onClick = { launchImport() },
                     )
                 }
             }
@@ -463,7 +456,7 @@ internal fun BackupDetailScreen(
                                 passphraseDialog = null
                                 scope.launch {
                                     isBusy = true
-                                    val result = onExportToUri(dialog.targetUri, pass)
+                                    val result = onExportToWriter(dialog.writer, pass)
                                     isBusy = false
                                     result.onSuccess {
                                         toast?.show(if (pass == null) "已导出备份文件" else "已导出加密备份文件")
@@ -568,6 +561,7 @@ private fun WebDavConfigSheet(
     onSave: (WebDavConfig) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val actions = LocalPlatformActions.current
     val scope = rememberCoroutineScope()
     val toast = LocalAppToastController.current
 

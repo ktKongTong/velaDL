@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.data.plugin.PluginRegistry
+import dev.koft.veladl.data.plugin.ensureInitialized
 import dev.koft.veladl.data.prefs.SettingsDataStore
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,7 @@ class BackupManager(
         pluginRegistry.ensureInitialized(context, json)
         val overrides = pluginRegistry.overridesFlow.value
         val installedIds = pluginRegistry.all().map { it.id }.sorted()
-        val theme = ThemePresetStore.exportSnapshot(context)
+        val theme = ThemePresetStore.exportSnapshot()
         return BackupPayload(
             createdAtMs = nowMs,
             appVersion = BuildConfig.VERSION_NAME,
@@ -87,8 +88,8 @@ class BackupManager(
 
     suspend fun applyPayload(payload: BackupPayload): BackupRestoreReport {
         settingsDataStore.restoreSettings(payload.settings)
-        ThemePresetStore.mirrorDynamicColorEnabled(context, payload.settings.dynamicColorEnabled)
-        ThemePresetStore.restoreSnapshot(context, payload.theme)
+        ThemePresetStore.mirrorDynamicColorEnabled(payload.settings.dynamicColorEnabled)
+        ThemePresetStore.restoreSnapshot(payload.theme)
 
         pluginRegistry.ensureInitialized(context, json)
         val installedIds = pluginRegistry.all().mapTo(HashSet()) { it.id }

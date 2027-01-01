@@ -1,6 +1,5 @@
 package dev.koft.veladl.data.plugin
 
-import android.util.Log
 import com.dokar.quickjs.ModuleContent
 import com.dokar.quickjs.ModuleImportType
 import com.dokar.quickjs.ModuleLoader
@@ -209,10 +208,11 @@ class QuickJsPluginRuntime(
             function("log") { args ->
                 val level = args.getOrNull(0)?.toString().orEmpty()
                 val msg = args.getOrNull(1)?.toString().orEmpty()
+                val logger = java.util.logging.Logger.getLogger("Plugin:$pluginId")
                 when (level.lowercase()) {
-                    "error", "e" -> Log.e("Plugin:$pluginId", msg)
-                    "warn", "w" -> Log.w("Plugin:$pluginId", msg)
-                    else -> Log.d("Plugin:$pluginId", msg)
+                    "error", "e" -> logger.severe(msg)
+                    "warn", "w" -> logger.warning(msg)
+                    else -> logger.fine(msg)
                 }
             }
             asyncFunction("http") { args ->

@@ -1,6 +1,5 @@
 package dev.koft.veladl.data.remote
 
-import android.util.Log
 import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.parseTrackerLines
 import dev.koft.veladl.domain.repository.SettingsRepository
@@ -38,7 +37,7 @@ class TrackerAutoSyncer(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    runCatching { Log.w(TAG, "Silent tracker auto-sync failed: ${t.message}") }
+                    LOGGER.warning("Silent tracker auto-sync failed: ${t.message}")
                 }
                 sleepMs(checkCadenceMs)
             }
@@ -81,7 +80,7 @@ class TrackerAutoSyncer(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                runCatching { Log.w(TAG, "Failed to sync tracker subscription ${sub.id}: ${t.message}") }
+                LOGGER.warning("Failed to sync tracker subscription ${sub.id}: ${t.message}")
                 emptyList()
             }
             if (parsed.isNotEmpty()) {
@@ -102,7 +101,7 @@ class TrackerAutoSyncer(
     }
 
     companion object {
-        private const val TAG = "TrackerAutoSyncer"
+        private val LOGGER = java.util.logging.Logger.getLogger("TrackerAutoSyncer")
         /** FlClash default profile auto-update interval (24 hours). */
         const val DEFAULT_SYNC_INTERVAL_MS = 24L * 60L * 60L * 1000L
         /** FlClash baseline periodic check cadence (20 minutes). */

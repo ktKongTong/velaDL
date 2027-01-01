@@ -1,6 +1,5 @@
 package dev.koft.veladl.ui.screens.settings
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -31,10 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import dev.koft.veladl.R
 import dev.koft.veladl.domain.model.ScraperProviderKey
+import dev.koft.veladl.ui.platform.platformScraperProviderPainter
 import dev.koft.veladl.domain.model.AppSettings
 import kotlinx.coroutines.launch
 import dev.koft.veladl.ui.components.AppBottomSheet
@@ -107,23 +105,16 @@ internal fun bangumiMirrorDisplayLabel(rawUrl: String): String {
 private enum class ScraperSheetSubPage { Form, BangumiMirrors }
 
 @Composable
-private fun ProviderLogo(@DrawableRes resId: Int, contentDescription: String) {
+private fun ProviderLogo(provider: ScraperProviderKey, contentDescription: String) {
+    val painter = platformScraperProviderPainter(provider) ?: return
     Image(
-        painter = painterResource(id = resId),
+        painter = painter,
         contentDescription = contentDescription,
         contentScale = ContentScale.Fit,
         modifier = Modifier
             .size(24.dp)
             .clip(RoundedCornerShape(5.dp)),
     )
-}
-
-@Composable
-private fun logoResFor(provider: ScraperProviderKey): Int = when (provider) {
-    ScraperProviderKey.METATUBE -> R.drawable.provider_metatube
-    ScraperProviderKey.BANGUMI -> R.drawable.provider_bangumi
-    ScraperProviderKey.IMDB -> R.drawable.provider_imdb
-    ScraperProviderKey.TMDB -> R.drawable.provider_tmdb
 }
 
 @Composable
@@ -134,7 +125,7 @@ internal fun ScraperSectionCard(
     SettingsTonalCard {
         SettingsValueRow(
             title = "Metatube",
-            leading = { ProviderLogo(logoResFor(ScraperProviderKey.METATUBE), "Metatube") },
+            leading = { ProviderLogo(ScraperProviderKey.METATUBE, "Metatube") },
             value = if (settings.metaTubeBaseUrl.isNotBlank()) "已配置" else "未配置",
             onClick = { onEditProvider(ScraperProviderKey.METATUBE) },
         )
@@ -143,7 +134,7 @@ internal fun ScraperSectionCard(
 
         SettingsValueRow(
             title = "Bangumi",
-            leading = { ProviderLogo(logoResFor(ScraperProviderKey.BANGUMI), "Bangumi") },
+            leading = { ProviderLogo(ScraperProviderKey.BANGUMI, "Bangumi") },
             value = bangumiMirrorDisplayLabel(settings.bangumiBaseUrl),
             onClick = { onEditProvider(ScraperProviderKey.BANGUMI) },
         )
@@ -152,7 +143,7 @@ internal fun ScraperSectionCard(
 
         SettingsValueRow(
             title = "TMDB",
-            leading = { ProviderLogo(logoResFor(ScraperProviderKey.TMDB), "TMDB") },
+            leading = { ProviderLogo(ScraperProviderKey.TMDB, "TMDB") },
             value = if (settings.tmdbApiKey.isNotBlank()) "已配置 Key" else "未配置 Key",
             onClick = { onEditProvider(ScraperProviderKey.TMDB) },
         )
@@ -161,7 +152,7 @@ internal fun ScraperSectionCard(
 
         SettingsValueRow(
             title = "IMDb",
-            leading = { ProviderLogo(logoResFor(ScraperProviderKey.IMDB), "IMDb") },
+            leading = { ProviderLogo(ScraperProviderKey.IMDB, "IMDb") },
             value = "默认",
             onClick = { onEditProvider(ScraperProviderKey.IMDB) },
         )

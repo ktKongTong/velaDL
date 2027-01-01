@@ -1,9 +1,9 @@
 package dev.koft.veladl.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
+import dev.koft.veladl.ui.platform.PlatformBackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,14 +49,15 @@ import dev.koft.veladl.ui.screens.tasks.TasksGroupStatusHeader
 import dev.koft.veladl.ui.screens.tasks.TasksSelectionBatchBar
 import dev.koft.veladl.ui.screens.tasks.TasksTopBar
 import dev.koft.veladl.ui.screens.tasks.formatTaskGroupSummary
-import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun TasksScreen(
     contentPadding: PaddingValues,
     viewModel: TasksViewModel = koinViewModel(),
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
+    val windowSizeClass = LocalVelaWindowSizeClass.current
     val haptic = LocalHapticFeedback.current
     val liquidMenu = LocalLiquidMenuController.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,7 +71,7 @@ fun TasksScreen(
     var showClearCompletedDialog by remember { mutableStateOf(false) }
     var clearCompletedLocalFiles by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = state.isSelectionMode) {
+    PlatformBackHandler(enabled = state.isSelectionMode) {
         viewModel.exitSelectionMode()
     }
 
@@ -184,7 +185,15 @@ fun TasksScreen(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (windowSizeClass.isMediumOrExpanded) {
+                                Modifier.align(Alignment.TopCenter).widthIn(max = 960.dp)
+                            } else {
+                                Modifier
+                            }
+                        ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(
                         start = 20.dp,
@@ -246,8 +255,7 @@ fun TasksScreen(
                             onPlayFile = { file -> viewModel.playTaskFile(task, file) },
                             onPlayExternal = { viewModel.playTaskFile(task, null, forceExternal = true) },
                             onCopyLink = {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("vela_link", task.magnetUri))
+                                actions.copyText(text = task.magnetUri, label = "vela_link")
                                 viewModel.notifyLinkCopied()
                             },
                             onEditFiles = { editFilesTaskHash = task.infoHash },
@@ -296,6 +304,10 @@ fun TasksScreen(
             },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .then(
+                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 960.dp)
+                    else Modifier
+                )
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
         )
 
@@ -305,6 +317,10 @@ fun TasksScreen(
             exit = fadeOut() + slideOutVertically { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .then(
+                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 640.dp)
+                    else Modifier
+                )
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
@@ -340,8 +356,7 @@ fun TasksScreen(
             onPlayFile = { file -> viewModel.playTaskFile(task, file) },
             onEditFiles = { editFilesTaskHash = task.infoHash },
             onCopyText = { label, text, toastMessage ->
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+                actions.copyText(text = text, label = label)
                 viewModel.notifyCopied(toastMessage)
             },
             onRequestDelete = {

@@ -1,14 +1,5 @@
 package dev.koft.veladl.ui.theme
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.os.Build
-import androidx.annotation.DrawableRes
-import dev.koft.veladl.R
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -16,34 +7,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.koft.veladl.ui.platform.PlatformSystemBarsEffect
+import dev.koft.veladl.ui.platform.PlatformThemeBackend
+import dev.koft.veladl.ui.platform.platformCreateDefaultThemeBackend
+import dev.koft.veladl.ui.platform.platformDecodeImageFile
+import dev.koft.veladl.ui.platform.platformDecodePixelsForQuantize
+import dev.koft.veladl.ui.platform.platformDecodeThumbnailFile
+import dev.koft.veladl.ui.platform.platformReadPresetBackgroundBytes
+import dev.koft.veladl.ui.platform.platformWriteThumbnailPng
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,16 +34,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.io.asOutputStream
-import kotlinx.io.buffered
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
 import java.io.File
-import kotlin.math.roundToInt
 
 enum class VelaThemePreset(
     val id: String,
@@ -85,14 +61,13 @@ enum class VelaThemePreset(
 enum class VelaPresetBackground(
     val id: String,
     val label: String,
-    @DrawableRes val drawableRes: Int,
 ) {
-    DEEPSEEK("deepseek", "大白饭", R.drawable.bg_preset_deepseek),
-    GEMINI("gemini", "极其敏锐，令人惊叹", R.drawable.bg_preset_gemini),
-    CLAUDE("claude", "Absolutely", R.drawable.bg_preset_claude),
-    CHATGPT("chatgpt", "不代表，不等于", R.drawable.bg_preset_chatgpt),
-    GROK("grok", "is this true?", R.drawable.bg_preset_grok),
-    DOUBAO("doubao", "不绕弯子", R.drawable.bg_preset_doubao);
+    DEEPSEEK("deepseek", "大白饭"),
+    GEMINI("gemini", "极其敏锐，令人惊叹"),
+    CLAUDE("claude", "Absolutely"),
+    CHATGPT("chatgpt", "不代表，不等于"),
+    GROK("grok", "is this true?"),
+    DOUBAO("doubao", "不绕弯子");
 
     companion object {
         fun fromId(id: String?): VelaPresetBackground? =
@@ -114,28 +89,48 @@ enum class VelaDarkMode(
     }
 }
 
-private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(name = "vela_theme_prefs")
-
 object ThemePresetStore {
-    private val KEY_PRESET = stringPreferencesKey("theme_preset")
-    private val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
-    private val KEY_BG_PATH = stringPreferencesKey("custom_bg_path")
-    private val KEY_BG_USER_PATH = stringPreferencesKey("custom_user_bg_path")
-    private val KEY_BG_DIM = floatPreferencesKey("custom_bg_dim")
-    private val KEY_LIQUID_INTENSITY = stringPreferencesKey("liquid_intensity")
-    private val KEY_BG_SEED_ARGB = intPreferencesKey("custom_bg_seed_argb")
-    private val KEY_BG_THUMB_PATH = stringPreferencesKey("custom_bg_thumb_path")
-    private val KEY_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("mirror_dynamic_color_enabled")
-    private val KEY_BG_FOLLOW_DESKTOP = booleanPreferencesKey("bg_follow_desktop")
-    private val KEY_DESKTOP_WALLPAPER_ID = intPreferencesKey("desktop_wallpaper_id")
-    private val KEY_BG_PRESET_ID = stringPreferencesKey("custom_bg_preset_id")
-    private val KEY_THEME_PRESET_BG_ID = stringPreferencesKey("theme_preset_bg_id")
-    private val KEY_CUSTOM_THEME_SEED_ARGB = intPreferencesKey("custom_theme_seed_argb")
+    private const val KEY_PRESET = "theme_preset"
+    private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_BG_PATH = "custom_bg_path"
+    private const val KEY_BG_USER_PATH = "custom_user_bg_path"
+    private const val KEY_BG_DIM = "custom_bg_dim"
+    private const val KEY_LIQUID_INTENSITY = "liquid_intensity"
+    private const val KEY_BG_SEED_ARGB = "custom_bg_seed_argb"
+    private const val KEY_BG_THUMB_PATH = "custom_bg_thumb_path"
+    private const val KEY_DYNAMIC_COLOR_ENABLED = "mirror_dynamic_color_enabled"
+    private const val KEY_BG_FOLLOW_DESKTOP = "bg_follow_desktop"
+    private const val KEY_DESKTOP_WALLPAPER_ID = "desktop_wallpaper_id"
+    private const val KEY_BG_PRESET_ID = "custom_bg_preset_id"
+    private const val KEY_THEME_PRESET_BG_ID = "theme_preset_bg_id"
+    private const val KEY_CUSTOM_THEME_SEED_ARGB = "custom_theme_seed_argb"
     private const val THUMB_MAX_DIM = 240
     private const val WALLPAPER_MAX_DIM = 4096
     const val DEFAULT_BG_DIM = 0.72f
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile
+    private var backendInstance: PlatformThemeBackend? = null
+
+    fun installBackend(backend: PlatformThemeBackend) {
+        synchronized(this) {
+            if (backendInstance === backend) return
+            backendInstance = backend
+            initialized = false
+            completedFullPath = null
+            fullResJob?.cancel()
+            fullResJob = null
+        }
+    }
+
+    private fun backend(): PlatformThemeBackend {
+        backendInstance?.let { return it }
+        synchronized(this) {
+            backendInstance?.let { return it }
+            return platformCreateDefaultThemeBackend().also { backendInstance = it }
+        }
+    }
 
     @Volatile
     private var cachedUserBgPath: String? = null
@@ -145,13 +140,6 @@ object ThemePresetStore {
 
     @Volatile
     private var cachedDynamicColorEnabled: Boolean = true
-
-    private fun persist(context: Context, block: (MutablePreferences) -> Unit) {
-        val store = context.applicationContext.themeDataStore
-        scope.launch(Dispatchers.IO) {
-            store.edit(block)
-        }
-    }
 
     private val _preset = MutableStateFlow(VelaThemePreset.DYNAMIC)
     val preset: StateFlow<VelaThemePreset> = _preset.asStateFlow()
@@ -193,58 +181,55 @@ object ThemePresetStore {
     @Volatile
     private var fullResJob: Job? = null
 
-    /**
-     * Loads lightweight preferences once from DataStore into memory so the first Compose frame
-     * already has the saved theme and background without flashing. Subsequent reads stay in memory.
-     */
-    fun ensureLoaded(context: Context) {
+    @Volatile
+    private var completedFullPath: String? = null
+
+    fun ensureLoaded() {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            val appCtx = context.applicationContext
-            val prefs = runBlocking(Dispatchers.IO) { appCtx.themeDataStore.data.first() }
-            _preset.value = VelaThemePreset.fromId(prefs[KEY_PRESET])
-            _darkMode.value = VelaDarkMode.fromId(prefs[KEY_DARK_MODE])
-            val savedPath = prefs[KEY_BG_PATH]
+            val b = backend()
+            val prefs = b.loadInitial()
+            _preset.value = VelaThemePreset.fromId(prefs[KEY_PRESET] as? String)
+            _darkMode.value = VelaDarkMode.fromId(prefs[KEY_DARK_MODE] as? String)
+            val savedPath = prefs[KEY_BG_PATH] as? String
             val validBgPath = savedPath?.takeIf { File(it).exists() }
             _customBackgroundPath.value = validBgPath
-            _backgroundDim.value = (prefs[KEY_BG_DIM] ?: DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
-            _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs[KEY_LIQUID_INTENSITY])
-            _followDesktopBackground.value = prefs[KEY_BG_FOLLOW_DESKTOP] ?: false
+            _backgroundDim.value = ((prefs[KEY_BG_DIM] as? Number)?.toFloat() ?: DEFAULT_BG_DIM).coerceIn(0.25f, 0.92f)
+            _liquidIntensity.value = LiquidGlassIntensity.fromId(prefs[KEY_LIQUID_INTENSITY] as? String)
+            _followDesktopBackground.value = b.supportsDesktopWallpaperSync && ((prefs[KEY_BG_FOLLOW_DESKTOP] as? Boolean) ?: false)
             _selectedPresetBackgroundId.value = if (_followDesktopBackground.value || validBgPath == null) {
                 null
             } else {
-                prefs[KEY_BG_PRESET_ID]?.takeIf { VelaPresetBackground.fromId(it) != null }
+                (prefs[KEY_BG_PRESET_ID] as? String)?.takeIf { VelaPresetBackground.fromId(it) != null }
             }
-            _selectedThemePresetBackgroundId.value = prefs[KEY_THEME_PRESET_BG_ID]
+            _selectedThemePresetBackgroundId.value = (prefs[KEY_THEME_PRESET_BG_ID] as? String)
                 ?.takeIf { VelaPresetBackground.fromId(it) != null }
-            _customThemeSeedColor.value = prefs[KEY_CUSTOM_THEME_SEED_ARGB]?.let { Color(it) }
-            cachedUserBgPath = prefs[KEY_BG_USER_PATH]
-            cachedDesktopWallpaperId = prefs[KEY_DESKTOP_WALLPAPER_ID] ?: Int.MIN_VALUE
-            cachedDynamicColorEnabled = prefs[KEY_DYNAMIC_COLOR_ENABLED] ?: true
+            _customThemeSeedColor.value = (prefs[KEY_CUSTOM_THEME_SEED_ARGB] as? Number)?.toInt()?.let { Color(it) }
+            cachedUserBgPath = prefs[KEY_BG_USER_PATH] as? String
+            cachedDesktopWallpaperId = (prefs[KEY_DESKTOP_WALLPAPER_ID] as? Number)?.toInt() ?: Int.MIN_VALUE
+            cachedDynamicColorEnabled = (prefs[KEY_DYNAMIC_COLOR_ENABLED] as? Boolean) ?: true
             if (cachedUserBgPath == null && !_followDesktopBackground.value && validBgPath != null) {
                 cachedUserBgPath = validBgPath
-                persist(appCtx) { it[KEY_BG_USER_PATH] = validBgPath }
+                b.putString(KEY_BG_USER_PATH, validBgPath)
             }
 
             if (validBgPath != null) {
-                val thumbPath = prefs[KEY_BG_THUMB_PATH] ?: defaultThumbFile(appCtx).absolutePath
+                val thumbPath = (prefs[KEY_BG_THUMB_PATH] as? String) ?: defaultThumbFile(b).absolutePath
                 val thumbFile = File(thumbPath)
-                val storedSeed = prefs[KEY_BG_SEED_ARGB]
+                val storedSeed = (prefs[KEY_BG_SEED_ARGB] as? Number)?.toInt()
                 if (!thumbFile.exists() || storedSeed == null) {
-                    ensureThumbnailCache(validBgPath, thumbFile)
+                    platformWriteThumbnailPng(File(validBgPath), THUMB_MAX_DIM, thumbFile)
                     val seed = extractDominantSeedColor(validBgPath)
                     if (seed != null) {
                         _backgroundSeedColor.value = seed
                     }
-                    persist(appCtx) {
-                        it[KEY_BG_THUMB_PATH] = thumbFile.absolutePath
-                        if (seed != null) it[KEY_BG_SEED_ARGB] = seed.toArgb()
-                    }
+                    b.putString(KEY_BG_THUMB_PATH, thumbFile.absolutePath)
+                    if (seed != null) b.putInt(KEY_BG_SEED_ARGB, seed.toArgb())
                 }
                 if (thumbFile.exists()) {
-                    decodeTinyThumbnail(thumbFile.absolutePath)?.let {
-                        _wallpaperBitmap.value = it.asImageBitmap()
+                    platformDecodeThumbnailFile(thumbFile)?.let {
+                        _wallpaperBitmap.value = it
                     }
                 }
                 if (storedSeed != null && _backgroundSeedColor.value == null) {
@@ -253,49 +238,41 @@ object ThemePresetStore {
             }
             initialized = true
             if (_followDesktopBackground.value) {
-                // Sync in background if the system desktop wallpaper changed; otherwise refresh cached file.
-                syncDesktopBackgroundIfNeeded(context.applicationContext, force = false)
+                syncDesktopBackgroundIfNeeded(force = false)
             } else if (validBgPath != null) {
                 startFullResolutionLoad(validBgPath)
             }
         }
     }
 
-    /** Enables or disables following the system desktop wallpaper as the custom background. */
-    fun setFollowDesktopBackground(context: Context, follow: Boolean) {
-        ensureLoaded(context)
-        val appCtx = context.applicationContext
+    fun setFollowDesktopBackground(follow: Boolean) {
+        ensureLoaded()
+        val b = backend()
+        if (!b.supportsDesktopWallpaperSync) return
         _followDesktopBackground.value = follow
         if (follow) {
             _selectedPresetBackgroundId.value = null
-            persist(appCtx) {
-                it[KEY_BG_FOLLOW_DESKTOP] = true
-                it.remove(KEY_BG_PRESET_ID)
-            }
+            b.putBoolean(KEY_BG_FOLLOW_DESKTOP, true)
+            b.putString(KEY_BG_PRESET_ID, null)
+            syncDesktopBackgroundIfNeeded(force = true)
         } else {
-            persist(appCtx) { it[KEY_BG_FOLLOW_DESKTOP] = false }
-        }
-        if (follow) {
-            // Make desktop wallpaper eligible for the "follow background" color preset.
-            syncDesktopBackgroundIfNeeded(appCtx, force = true)
-        } else {
-            // Revert to the user's picked custom image (or clear if none existed).
+            b.putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
             val savedCustom = cachedUserBgPath
             fullResJob?.cancel()
             completedFullPath = null
             val validCustom = savedCustom?.takeIf { File(it).exists() }
             if (validCustom != null) {
-                val thumbFile = defaultThumbFile(appCtx)
-                if (!thumbFile.exists()) ensureThumbnailCache(validCustom, thumbFile)
+                val thumbFile = defaultThumbFile(b)
+                if (!thumbFile.exists()) platformWriteThumbnailPng(File(validCustom), THUMB_MAX_DIM, thumbFile)
                 _customBackgroundPath.value = validCustom
-                persist(appCtx) { it[KEY_BG_PATH] = validCustom }
-                _wallpaperBitmap.value = decodeTinyThumbnail(thumbFile.absolutePath)?.asImageBitmap()
+                b.putString(KEY_BG_PATH, validCustom)
+                _wallpaperBitmap.value = platformDecodeThumbnailFile(thumbFile)
                 startFullResolutionLoad(validCustom)
                 scope.launch {
                     extractDominantSeedColor(validCustom)?.let { seed ->
                         if (_customBackgroundPath.value == validCustom) {
                             _backgroundSeedColor.value = seed
-                            persist(appCtx) { it[KEY_BG_SEED_ARGB] = seed.toArgb() }
+                            b.putInt(KEY_BG_SEED_ARGB, seed.toArgb())
                         }
                     }
                 }
@@ -306,118 +283,62 @@ object ThemePresetStore {
                 if (_preset.value == VelaThemePreset.BACKGROUND) {
                     _preset.value = VelaThemePreset.DYNAMIC
                 }
-                val presetId = _preset.value.id
-                persist(appCtx) {
-                    it.remove(KEY_BG_PATH)
-                    it.remove(KEY_BG_THUMB_PATH)
-                    it.remove(KEY_BG_SEED_ARGB)
-                    it[KEY_PRESET] = presetId
-                }
-                try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
+                b.putString(KEY_BG_PATH, null)
+                b.putString(KEY_BG_THUMB_PATH, null)
+                b.putInt(KEY_BG_SEED_ARGB, null)
+                b.putString(KEY_PRESET, _preset.value.id)
+                try { defaultThumbFile(b).delete() } catch (_: Throwable) {}
             }
         }
     }
 
-    /**
-     * Checks the system desktop wallpaper id; if changed (or forced), caches its image into a
-     * dedicated desktop cache file and reuses the background bitmap and seed-color pipeline.
-     */
-    fun syncDesktopBackgroundIfNeeded(context: Context, force: Boolean) {
-        ensureLoaded(context)
+    fun syncDesktopBackgroundIfNeeded(force: Boolean) {
+        ensureLoaded()
+        val b = backend()
+        if (!b.supportsDesktopWallpaperSync) return
         if (!_followDesktopBackground.value && !force) return
-        val appCtx = context.applicationContext
         scope.launch {
-            val wm = android.app.WallpaperManager.getInstance(appCtx)
-            val wallpaperId = runCatching {
-                wm.getWallpaperId(android.app.WallpaperManager.FLAG_SYSTEM)
-            }.getOrDefault(-1)
-            val lastId = cachedDesktopWallpaperId
-            val destFile = desktopCacheFile(appCtx)
-            val thumbFile = desktopThumbFile(appCtx)
-            if (!force && wallpaperId == lastId && destFile.exists() && _wallpaperBitmap.value != null) {
-                return@launch
-            }
-
-            val prepared = withContext(Dispatchers.IO) {
-                runCatching {
-                    val drawable = wm.drawable ?: return@runCatching null
-                    val bmp = drawableToBitmap(drawable) ?: return@runCatching null
-                    try {
-                        writeScaledJpeg(bmp, destFile, 4096, quality = 95)
-                        writeThumbnail(destFile.absolutePath, thumbFile)
-                        val seed = extractDominantSeedColor(destFile.absolutePath)
-                        true to seed
-                    } finally {
-                        bmp.recycle()
-                    }
-                }.getOrNull()
+            val destFile = desktopCacheFile(b)
+            val thumbFile = desktopThumbFile(b)
+            val synced = withContext(Dispatchers.IO) {
+                b.syncDesktopWallpaperIfNeeded(
+                    force = force,
+                    lastWallpaperId = cachedDesktopWallpaperId,
+                    destFile = destFile,
+                    thumbFile = thumbFile,
+                )
             } ?: return@launch
-
+            val seed = withContext(Dispatchers.IO) {
+                extractDominantSeedColor(synced.destFile.absolutePath)
+            }
             if (!_followDesktopBackground.value) return@launch
-            val (_, resultSeed) = prepared
-            val newPath = destFile.absolutePath
+            val newPath = synced.destFile.absolutePath
             fullResJob?.cancel()
             completedFullPath = null
             _customBackgroundPath.value = newPath
-            _backgroundSeedColor.value = resultSeed
-            _wallpaperBitmap.value = decodeTinyThumbnail(thumbFile.absolutePath)?.asImageBitmap()
-            // Decode full-resolution wallpaper from disk and replace the thumbnail in place.
+            _backgroundSeedColor.value = seed
+            _wallpaperBitmap.value = platformDecodeThumbnailFile(synced.thumbFile)
             startFullResolutionLoad(newPath)
 
-            cachedDesktopWallpaperId = wallpaperId
-            persist(appCtx) {
-                it[KEY_BG_PATH] = newPath
-                it[KEY_BG_THUMB_PATH] = thumbFile.absolutePath
-                it[KEY_DESKTOP_WALLPAPER_ID] = wallpaperId
-                if (resultSeed != null) it[KEY_BG_SEED_ARGB] = resultSeed.toArgb() else it.remove(KEY_BG_SEED_ARGB)
-            }
+            cachedDesktopWallpaperId = synced.wallpaperId
+            b.putString(KEY_BG_PATH, newPath)
+            b.putString(KEY_BG_THUMB_PATH, synced.thumbFile.absolutePath)
+            b.putInt(KEY_DESKTOP_WALLPAPER_ID, synced.wallpaperId)
+            b.putInt(KEY_BG_SEED_ARGB, seed?.toArgb())
         }
     }
 
-    private fun desktopThumbFile(context: Context): File =
-        File(context.applicationContext.filesDir, "desktop_wallpaper_thumb.jpg")
+    private fun desktopThumbFile(b: PlatformThemeBackend): File =
+        File(b.filesDir(), "desktop_wallpaper_thumb.jpg")
 
-    private fun desktopCacheFile(context: Context): File =
-        File(context.applicationContext.filesDir, "desktop_wallpaper_cache.jpg")
+    private fun desktopCacheFile(b: PlatformThemeBackend): File =
+        File(b.filesDir(), "desktop_wallpaper_cache.jpg")
 
-    private fun drawableToBitmap(drawable: android.graphics.drawable.Drawable): Bitmap? {
-        if (drawable is android.graphics.drawable.BitmapDrawable && drawable.bitmap != null) {
-            val src = drawable.bitmap
-            // Keep original resolution (desktop wallpaper is typically 3200x3200 for horizontal panning);
-            // only scale down if absurdly large (> 4096) to protect memory.
-            if (maxOf(src.width, src.height) <= 4096) {
-                return src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
-            }
-            val scale = 4096f / maxOf(src.width, src.height)
-            val w = (src.width * scale).roundToInt().coerceAtLeast(1)
-            val h = (src.height * scale).roundToInt().coerceAtLeast(1)
-            return Bitmap.createScaledBitmap(src, w, h, true)
-        }
-        val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 1440
-        val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 3200
-        val scale = minOf(1f, 4096f / maxOf(w, h))
-        val bw = (w * scale).roundToInt().coerceAtLeast(1)
-        val bh = (h * scale).roundToInt().coerceAtLeast(1)
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bmp)
-        drawable.setBounds(0, 0, bw, bh)
-        drawable.draw(canvas)
-        return bmp
-    }
+    private fun defaultThumbFile(b: PlatformThemeBackend): File =
+        File(b.filesDir(), "custom_background_thumb.png")
 
-    private fun writeScaledJpeg(bmp: Bitmap, dest: File, maxDim: Int, quality: Int) {
-        val longest = maxOf(bmp.width, bmp.height)
-        val scale = (maxDim.toFloat() / longest.coerceAtLeast(1)).coerceAtMost(1f)
-        val w = (bmp.width * scale).roundToInt().coerceAtLeast(1)
-        val h = (bmp.height * scale).roundToInt().coerceAtLeast(1)
-        val scaled = if (w == bmp.width && h == bmp.height) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
-        SystemFileSystem.sink(Path(dest.path)).buffered().asOutputStream().use { out ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        }
-        if (scaled !== bmp) scaled.recycle()
-    }
-    fun preloadWallpaperAsync(context: Context) {
-        ensureLoaded(context)
+    fun preloadWallpaperAsync() {
+        ensureLoaded()
         val path = _customBackgroundPath.value ?: return
         startFullResolutionLoad(path)
     }
@@ -426,19 +347,17 @@ object ThemePresetStore {
         if (completedFullPath == path && _wallpaperBitmap.value != null) return
         fullResJob?.cancel()
         fullResJob = scope.launch {
-            val bitmap = decodeSampledBitmap(path, WALLPAPER_MAX_DIM) ?: return@launch
+            val bitmap = platformDecodeImageFile(File(path), WALLPAPER_MAX_DIM) ?: return@launch
             if (_customBackgroundPath.value == path) {
-                _wallpaperBitmap.value = bitmap.asImageBitmap()
+                _wallpaperBitmap.value = bitmap
                 completedFullPath = path
             }
         }
     }
 
-    @Volatile
-    private var completedFullPath: String? = null
-
-    fun select(context: Context, next: VelaThemePreset) {
-        ensureLoaded(context)
+    fun select(next: VelaThemePreset) {
+        ensureLoaded()
+        val b = backend()
         if (next == VelaThemePreset.BACKGROUND && _customBackgroundPath.value == null) return
         if (next == VelaThemePreset.BACKGROUND) {
             val cached = _backgroundSeedColor.value
@@ -450,7 +369,7 @@ object ThemePresetStore {
                     val seed = extractDominantSeedColor(path)
                     if (seed != null && _customBackgroundPath.value == path) {
                         _backgroundSeedColor.value = seed
-                        persist(context) { it[KEY_BG_SEED_ARGB] = seed.toArgb() }
+                        b.putInt(KEY_BG_SEED_ARGB, seed.toArgb())
                     }
                 }
             }
@@ -460,84 +379,72 @@ object ThemePresetStore {
             _selectedThemePresetBackgroundId.value = null
             _customThemeSeedColor.value = null
         }
-        persist(context) {
-            it[KEY_PRESET] = next.id
-            if (next != VelaThemePreset.CUSTOM) {
-                it.remove(KEY_THEME_PRESET_BG_ID)
-                it.remove(KEY_CUSTOM_THEME_SEED_ARGB)
-            }
+        b.putString(KEY_PRESET, next.id)
+        if (next != VelaThemePreset.CUSTOM) {
+            b.putString(KEY_THEME_PRESET_BG_ID, null)
+            b.putInt(KEY_CUSTOM_THEME_SEED_ARGB, null)
         }
     }
 
-    /**
-     * Extracts the dominant color from a [VelaPresetBackground] cutout drawable and applies it
-     * strictly as the app's theme seed color **without modifying the background wallpaper**.
-     */
-    suspend fun selectPresetThemeColor(context: Context, preset: VelaPresetBackground): Color? {
-        ensureLoaded(context)
-        val appCtx = context.applicationContext
+    suspend fun selectPresetThemeColor(preset: VelaPresetBackground): Color? {
+        ensureLoaded()
+        val b = backend()
         val seed = withContext(Dispatchers.IO) {
-            extractDrawableSeedColor(appCtx, preset.drawableRes)
+            val bytes = platformReadPresetBackgroundBytes(preset.id) ?: return@withContext null
+            val pixels = platformDecodePixelsForQuantize(bytes, 128) ?: return@withContext null
+            pickSeedColorFromPixels(pixels)
         } ?: return null
         _selectedThemePresetBackgroundId.value = preset.id
         _customThemeSeedColor.value = seed
         _preset.value = VelaThemePreset.CUSTOM
-        persist(appCtx) {
-            it[KEY_PRESET] = VelaThemePreset.CUSTOM.id
-            it[KEY_THEME_PRESET_BG_ID] = preset.id
-            it[KEY_CUSTOM_THEME_SEED_ARGB] = seed.toArgb()
-        }
+        b.putString(KEY_PRESET, VelaThemePreset.CUSTOM.id)
+        b.putString(KEY_THEME_PRESET_BG_ID, preset.id)
+        b.putInt(KEY_CUSTOM_THEME_SEED_ARGB, seed.toArgb())
         return seed
     }
 
-    fun selectCustomSeedColor(context: Context, seed: Color) {
-        ensureLoaded(context)
+    fun selectCustomSeedColor(seed: Color) {
+        ensureLoaded()
+        val b = backend()
         _selectedThemePresetBackgroundId.value = null
         _customThemeSeedColor.value = seed
         _preset.value = VelaThemePreset.CUSTOM
-        persist(context) {
-            it[KEY_PRESET] = VelaThemePreset.CUSTOM.id
-            it.remove(KEY_THEME_PRESET_BG_ID)
-            it[KEY_CUSTOM_THEME_SEED_ARGB] = seed.toArgb()
-        }
+        b.putString(KEY_PRESET, VelaThemePreset.CUSTOM.id)
+        b.putString(KEY_THEME_PRESET_BG_ID, null)
+        b.putInt(KEY_CUSTOM_THEME_SEED_ARGB, seed.toArgb())
     }
 
-    fun selectDarkMode(context: Context, next: VelaDarkMode) {
-        ensureLoaded(context)
+    fun selectDarkMode(next: VelaDarkMode) {
+        ensureLoaded()
         _darkMode.value = next
-        persist(context) { it[KEY_DARK_MODE] = next.id }
+        backend().putString(KEY_DARK_MODE, next.id)
     }
 
-    suspend fun setCustomBackgroundFromUri(context: Context, uri: Uri): Boolean =
-        applyBackgroundStream(context, presetId = null, fileExtension = "img") { destFile ->
-            context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                destFile.outputStream().use { output -> input.copyTo(output) }
-            } != null
+    suspend fun setCustomBackgroundFromBytes(bytes: ByteArray, fileExtension: String = "img"): Boolean =
+        applyBackgroundStream(presetId = null, fileExtension = fileExtension) { destFile ->
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
+            true
         }
 
-    /**
-     * Applies one of the bundled [VelaPresetBackground] portraits using the exact same background
-     * bitmap + `extractDominantSeedColor` pipeline, and switches theme preset to
-     * [VelaThemePreset.BACKGROUND] so the derived Material palette applies immediately.
-     */
-    suspend fun applyPresetBackground(context: Context, preset: VelaPresetBackground): Boolean =
-        applyBackgroundStream(context, presetId = preset.id, fileExtension = "webp") { destFile ->
-            context.applicationContext.resources.openRawResource(preset.drawableRes).use { input ->
-                destFile.outputStream().use { output -> input.copyTo(output) }
-            }
+    suspend fun applyPresetBackground(preset: VelaPresetBackground): Boolean =
+        applyBackgroundStream(presetId = preset.id, fileExtension = "webp") { destFile ->
+            val bytes = platformReadPresetBackgroundBytes(preset.id) ?: return@applyBackgroundStream false
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
             true
         }
 
     private suspend fun applyBackgroundStream(
-        context: Context,
         presetId: String?,
         fileExtension: String,
         writer: (File) -> Boolean,
     ): Boolean {
-        ensureLoaded(context)
+        ensureLoaded()
+        val b = backend()
         _followDesktopBackground.value = false
-        val appCtx = context.applicationContext
-        val destFile = File(appCtx.filesDir, "custom_background_${System.currentTimeMillis()}.$fileExtension")
+        val filesDir = b.filesDir().apply { mkdirs() }
+        val destFile = File(filesDir, "custom_background_${System.currentTimeMillis()}.$fileExtension")
         val prepared = withContext(Dispatchers.IO) {
             val ok = runCatching {
                 writer(destFile) && destFile.exists() && destFile.length() > 0L
@@ -547,10 +454,10 @@ object ThemePresetStore {
                 return@withContext null
             }
 
-            val thumbFile = defaultThumbFile(appCtx)
-            writeThumbnail(destFile.absolutePath, thumbFile)
+            val thumbFile = defaultThumbFile(b)
+            platformWriteThumbnailPng(destFile, THUMB_MAX_DIM, thumbFile)
             val seed = extractDominantSeedColor(destFile.absolutePath)
-            val fullBitmap = decodeSampledBitmap(destFile.absolutePath, WALLPAPER_MAX_DIM)?.asImageBitmap()
+            val fullBitmap = platformDecodeImageFile(destFile, WALLPAPER_MAX_DIM)
             Triple(thumbFile.absolutePath, seed, fullBitmap)
         } ?: return false
 
@@ -567,32 +474,30 @@ object ThemePresetStore {
         if (fullBitmap != null) {
             _wallpaperBitmap.value = fullBitmap
         } else {
-            decodeSampledBitmap(thumbPath, THUMB_MAX_DIM)?.let { _wallpaperBitmap.value = it.asImageBitmap() }
+            platformDecodeImageFile(File(thumbPath), THUMB_MAX_DIM)?.let { _wallpaperBitmap.value = it }
         }
 
         cachedUserBgPath = destFile.absolutePath
-        persist(appCtx) {
-            it[KEY_BG_PATH] = destFile.absolutePath
-            it[KEY_BG_USER_PATH] = destFile.absolutePath
-            it[KEY_BG_FOLLOW_DESKTOP] = false
-            it[KEY_BG_THUMB_PATH] = thumbPath
-            if (presetId != null) {
-                it[KEY_BG_PRESET_ID] = presetId
-                it[KEY_PRESET] = VelaThemePreset.BACKGROUND.id
-            } else {
-                it.remove(KEY_BG_PRESET_ID)
-            }
-            if (seed != null) it[KEY_BG_SEED_ARGB] = seed.toArgb() else it.remove(KEY_BG_SEED_ARGB)
+        b.putString(KEY_BG_PATH, destFile.absolutePath)
+        b.putString(KEY_BG_USER_PATH, destFile.absolutePath)
+        b.putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
+        b.putString(KEY_BG_THUMB_PATH, thumbPath)
+        if (presetId != null) {
+            b.putString(KEY_BG_PRESET_ID, presetId)
+            b.putString(KEY_PRESET, VelaThemePreset.BACKGROUND.id)
+        } else {
+            b.putString(KEY_BG_PRESET_ID, null)
         }
+        b.putInt(KEY_BG_SEED_ARGB, seed?.toArgb())
         if (oldPath != null && oldPath != destFile.absolutePath) {
             try { File(oldPath).delete() } catch (_: Throwable) {}
         }
         return true
     }
 
-    fun clearCustomBackground(context: Context) {
-        ensureLoaded(context)
-        val appCtx = context.applicationContext
+    fun clearCustomBackground() {
+        ensureLoaded()
+        val b = backend()
         val userPath = cachedUserBgPath
         cachedUserBgPath = null
         val currentPath = _customBackgroundPath.value
@@ -606,106 +511,35 @@ object ThemePresetStore {
         if (_preset.value == VelaThemePreset.BACKGROUND) {
             _preset.value = VelaThemePreset.DYNAMIC
         }
-        val presetId = _preset.value.id
-        persist(appCtx) {
-            it.remove(KEY_BG_PATH)
-            it.remove(KEY_BG_USER_PATH)
-            it.remove(KEY_BG_THUMB_PATH)
-            it.remove(KEY_BG_SEED_ARGB)
-            it.remove(KEY_BG_PRESET_ID)
-            it[KEY_BG_FOLLOW_DESKTOP] = false
-            it[KEY_PRESET] = presetId
-        }
-        listOfNotNull(userPath, currentPath, desktopCacheFile(appCtx).absolutePath).distinct().forEach { p ->
+        b.putString(KEY_BG_PATH, null)
+        b.putString(KEY_BG_USER_PATH, null)
+        b.putString(KEY_BG_THUMB_PATH, null)
+        b.putInt(KEY_BG_SEED_ARGB, null)
+        b.putString(KEY_BG_PRESET_ID, null)
+        b.putBoolean(KEY_BG_FOLLOW_DESKTOP, false)
+        b.putString(KEY_PRESET, _preset.value.id)
+        listOfNotNull(userPath, currentPath, desktopCacheFile(b).absolutePath).distinct().forEach { p ->
             try { File(p).delete() } catch (_: Throwable) {}
         }
-        try { defaultThumbFile(appCtx).delete() } catch (_: Throwable) {}
-        try { desktopThumbFile(appCtx).delete() } catch (_: Throwable) {}
+        try { defaultThumbFile(b).delete() } catch (_: Throwable) {}
+        try { desktopThumbFile(b).delete() } catch (_: Throwable) {}
     }
 
-    private fun defaultThumbFile(context: Context): File =
-        File(context.applicationContext.filesDir, "custom_background_thumb.png")
-
-    /** Decodes the pre-shrunk thumbnail PNG preserving transparency (~1ms). */
-    private fun decodeTinyThumbnail(path: String): Bitmap? = runCatching {
-        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        })
-    }.getOrNull()
-
-    private fun ensureThumbnailCache(sourcePath: String, thumbFile: File) {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(sourcePath, bounds)
-            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-            if (maxSide <= 0) return
-            var sample = 1
-            while (maxSide / sample > THUMB_MAX_DIM * 2) sample *= 2
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val src = BitmapFactory.decodeFile(sourcePath, opts) ?: return
-            try {
-                val longest = maxOf(src.width, src.height).coerceAtLeast(1)
-                val scale = (THUMB_MAX_DIM.toFloat() / longest).coerceAtMost(1f)
-                val w = (src.width * scale).roundToInt().coerceAtLeast(1)
-                val h = (src.height * scale).roundToInt().coerceAtLeast(1)
-                val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
-                SystemFileSystem.sink(Path(thumbFile.path)).buffered().asOutputStream().use { out ->
-                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
-                }
-                if (scaled !== src) scaled.recycle()
-            } finally {
-                src.recycle()
-            }
-        }
-    }
-
-    private fun decodeSampledBitmap(path: String, maxDim: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        if (maxSide <= 0) return null
-        var sample = 1
-        while (maxSide / sample > maxDim * 2) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeFile(path, opts)
-    }.getOrNull()
-
-    private fun writeThumbnail(sourcePath: String, thumbFile: File) {
-        val src = decodeSampledBitmap(sourcePath, THUMB_MAX_DIM) ?: return
-        try {
-            val longest = maxOf(src.width, src.height).coerceAtLeast(1)
-            val scale = (THUMB_MAX_DIM.toFloat() / longest).coerceAtMost(1f)
-            val w = (src.width * scale).roundToInt().coerceAtLeast(1)
-            val h = (src.height * scale).roundToInt().coerceAtLeast(1)
-            val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
-            SystemFileSystem.sink(Path(thumbFile.path)).buffered().asOutputStream().use { out ->
-                scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
-            if (scaled !== src) scaled.recycle()
-        } catch (_: Throwable) {
-        } finally {
-            src.recycle()
-        }
-    }
-
-    fun setBackgroundDim(context: Context, dim: Float) {
-        ensureLoaded(context)
+    fun setBackgroundDim(dim: Float) {
+        ensureLoaded()
         val clamped = dim.coerceIn(0.25f, 0.92f)
         _backgroundDim.value = clamped
-        persist(context) { it[KEY_BG_DIM] = clamped }
+        backend().putFloat(KEY_BG_DIM, clamped)
     }
 
-    fun selectLiquidIntensity(context: Context, next: LiquidGlassIntensity) {
-        ensureLoaded(context)
+    fun selectLiquidIntensity(next: LiquidGlassIntensity) {
+        ensureLoaded()
         _liquidIntensity.value = next
-        persist(context) { it[KEY_LIQUID_INTENSITY] = next.id }
+        backend().putString(KEY_LIQUID_INTENSITY, next.id)
     }
 
-    fun exportSnapshot(context: Context): dev.koft.veladl.data.backup.BackupTheme {
-        ensureLoaded(context)
+    fun exportSnapshot(): dev.koft.veladl.data.backup.BackupTheme {
+        ensureLoaded()
         return dev.koft.veladl.data.backup.BackupTheme(
             presetId = _preset.value.id,
             darkModeId = _darkMode.value.id,
@@ -718,24 +552,21 @@ object ThemePresetStore {
         )
     }
 
-    suspend fun restoreSnapshot(
-        context: Context,
-        snapshot: dev.koft.veladl.data.backup.BackupTheme,
-    ) {
-        ensureLoaded(context)
-        val appCtx = context.applicationContext
-        selectDarkMode(appCtx, VelaDarkMode.fromId(snapshot.darkModeId))
+    suspend fun restoreSnapshot(snapshot: dev.koft.veladl.data.backup.BackupTheme) {
+        ensureLoaded()
+        val b = backend()
+        selectDarkMode(VelaDarkMode.fromId(snapshot.darkModeId))
         snapshot.liquidIntensityId?.let {
-            selectLiquidIntensity(appCtx, LiquidGlassIntensity.fromId(it))
+            selectLiquidIntensity(LiquidGlassIntensity.fromId(it))
         }
-        setBackgroundDim(appCtx, snapshot.backgroundDim)
+        setBackgroundDim(snapshot.backgroundDim)
 
-        if (snapshot.followDesktopBackground) {
-            setFollowDesktopBackground(appCtx, true)
+        if (snapshot.followDesktopBackground && b.supportsDesktopWallpaperSync) {
+            setFollowDesktopBackground(true)
         } else {
             val presetBg = VelaPresetBackground.fromId(snapshot.selectedPresetBackgroundId)
             if (presetBg != null) {
-                applyPresetBackground(appCtx, presetBg)
+                applyPresetBackground(presetBg)
             }
         }
 
@@ -743,70 +574,67 @@ object ThemePresetStore {
         val themePresetBg = VelaPresetBackground.fromId(snapshot.selectedThemePresetBackgroundId)
         when {
             targetPreset == VelaThemePreset.CUSTOM && themePresetBg != null -> {
-                selectPresetThemeColor(appCtx, themePresetBg)
+                selectPresetThemeColor(themePresetBg)
             }
             targetPreset == VelaThemePreset.CUSTOM && snapshot.customThemeSeedArgb != null -> {
-                selectCustomSeedColor(appCtx, Color(snapshot.customThemeSeedArgb))
+                selectCustomSeedColor(Color(snapshot.customThemeSeedArgb))
             }
             targetPreset == VelaThemePreset.BACKGROUND && _customBackgroundPath.value == null -> {
                 _preset.value = VelaThemePreset.DYNAMIC
-                persist(appCtx) { it[KEY_PRESET] = VelaThemePreset.DYNAMIC.id }
+                b.putString(KEY_PRESET, VelaThemePreset.DYNAMIC.id)
             }
             else -> {
                 _preset.value = targetPreset
-                persist(appCtx) { it[KEY_PRESET] = targetPreset.id }
+                b.putString(KEY_PRESET, targetPreset.id)
             }
         }
     }
 
-    /** Synchronous cached mirror of DataStore's dynamicColorEnabled so frame 1 never flashes. */
-    fun readDynamicColorEnabledSync(context: Context): Boolean {
-        ensureLoaded(context)
+    fun readDynamicColorEnabledSync(): Boolean {
+        ensureLoaded()
         return cachedDynamicColorEnabled
     }
 
-    fun mirrorDynamicColorEnabled(context: Context, enabled: Boolean) {
+    fun mirrorDynamicColorEnabled(enabled: Boolean) {
         cachedDynamicColorEnabled = enabled
-        persist(context) { it[KEY_DYNAMIC_COLOR_ENABLED] = enabled }
+        backend().putBoolean(KEY_DYNAMIC_COLOR_ENABLED, enabled)
     }
 
-    /** Resolves the window background color synchronously so the cold-start splash matches the first frame. */
-    fun resolveWindowBackgroundColor(context: Context): Int {
-        ensureLoaded(context)
-        val nightMask = context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK
-        val systemDark = nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    fun resolveWindowBackgroundColor(): Int {
+        ensureLoaded()
+        val b = backend()
+        val systemDark = b.isSystemDark()
         val dark = when (_darkMode.value) {
             VelaDarkMode.SYSTEM -> systemDark
             VelaDarkMode.LIGHT -> false
             VelaDarkMode.DARK -> true
         }
-        val preset = _preset.value
-        val seed = _backgroundSeedColor.value
         val scheme = resolveColorScheme(
-            context = context,
-            preset = preset,
-            dynamicColor = readDynamicColorEnabledSync(context),
+            preset = _preset.value,
+            dynamicColor = readDynamicColorEnabledSync(),
             dark = dark,
-            bgSeedColor = seed,
+            bgSeedColor = _backgroundSeedColor.value,
             customSeedColor = _customThemeSeedColor.value,
         )
         return scheme.background.toArgb()
     }
+
+    internal fun resolveDynamicColorScheme(dark: Boolean): ColorScheme? =
+        backend().dynamicColorSchemeOrNull(dark)
+
+    internal fun supportsDynamicColor(): Boolean = backend().supportsDynamicColor
 }
 
 /** Computes the exact primary color for a preset, matching [VelaTheme]'s color scheme resolution. */
 fun resolvePresetPrimaryForSwatch(
-    context: Context,
     preset: VelaThemePreset,
     dynamicColorEnabled: Boolean,
     dark: Boolean,
     bgSeedColor: Color?,
     customSeedColor: Color? = null,
-): Color = resolveColorScheme(context, preset, dynamicColorEnabled, dark, bgSeedColor, customSeedColor).primary
+): Color = resolveColorScheme(preset, dynamicColorEnabled, dark, bgSeedColor, customSeedColor).primary
 
 private fun resolveColorScheme(
-    context: Context,
     preset: VelaThemePreset,
     dynamicColor: Boolean,
     dark: Boolean,
@@ -815,23 +643,17 @@ private fun resolveColorScheme(
 ): ColorScheme {
     val useMonet = preset == VelaThemePreset.DYNAMIC &&
         dynamicColor &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ThemePresetStore.supportsDynamicColor()
+    val dynamicScheme = if (useMonet) ThemePresetStore.resolveDynamicColorScheme(dark) else null
     return when {
         preset == VelaThemePreset.CUSTOM && customSeedColor != null -> seedColorScheme(customSeedColor, dark)
         preset == VelaThemePreset.BACKGROUND && bgSeedColor != null -> seedColorScheme(bgSeedColor, dark)
         preset == VelaThemePreset.BACKGROUND && dark -> FallbackDarkColorScheme
         preset == VelaThemePreset.BACKGROUND -> FallbackLightColorScheme
-        useMonet && dark -> dynamicDarkColorScheme(context)
-        useMonet -> dynamicLightColorScheme(context)
+        dynamicScheme != null -> dynamicScheme
         dark -> presetDarkColorScheme(preset)
         else -> presetLightColorScheme(preset)
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 private val FallbackDarkColorScheme = darkColorScheme(
@@ -924,56 +746,10 @@ val VelaTypography = Typography(
     ),
 )
 
-/**
- * Extracts a representative seed color from a background image file using Material's CIE/quantizer
- * (`QuantizerCelebi`) and picks the highest-ranked colorful pixel cluster (preferring moderate chroma
- * and mid-tone over near-black or near-white pixels).
- */
 private fun extractDominantSeedColor(filePath: String): Color? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(filePath, bounds)
-    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-    if (maxSide <= 0) return null
-    // Decode directly near 128px with ARGB_8888 so transparent cutouts retain their alpha channel.
-    var sample = 1
-    while (maxSide / sample > 256) sample *= 2
-    val opts = BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-    }
-    val bmp = BitmapFactory.decodeFile(filePath, opts) ?: return null
-    extractSeedFromBitmap(bmp)
+    val pixels = platformDecodePixelsForQuantize(File(filePath), 128) ?: return null
+    pickSeedColorFromPixels(pixels)
 }.getOrNull()
-
-internal fun extractDrawableSeedColor(context: Context, @DrawableRes resId: Int): Color? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeResource(context.resources, resId, bounds)
-    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-    if (maxSide <= 0) return null
-    var sample = 1
-    while (maxSide / sample > 256) sample *= 2
-    val opts = BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-    }
-    val bmp = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return null
-    extractSeedFromBitmap(bmp)
-}.getOrNull()
-
-private fun extractSeedFromBitmap(bmp: Bitmap): Color? {
-    val w = bmp.width.coerceAtMost(128).coerceAtLeast(1)
-    val h = bmp.height.coerceAtMost(128).coerceAtLeast(1)
-    val scaled = if (w == bmp.width && h == bmp.height) {
-        bmp
-    } else {
-        Bitmap.createScaledBitmap(bmp, w, h, true)
-    }
-    val pixels = IntArray(w * h)
-    scaled.getPixels(pixels, 0, w, 0, 0, w, h)
-    if (scaled !== bmp) scaled.recycle()
-    bmp.recycle()
-    return pickSeedColorFromPixels(pixels)
-}
 
 internal fun pickSeedColorFromPixels(pixels: IntArray): Color? {
     if (pixels.isEmpty()) return null
@@ -986,7 +762,6 @@ internal fun pickSeedColorFromPixels(pixels: IntArray): Color? {
     val ranked = result.entries.sortedByDescending { entry ->
         val hct = com.materialkolor.hct.Hct.fromInt(entry.key)
         val pop = entry.value / total
-        // Weight frequency plus prefer colors that have perceptual chroma and readable mid-tone
         val chromaWeight = when {
             hct.chroma < 8.0 -> 0.15
             else -> (hct.chroma / 48.0).coerceAtMost(1.2)
@@ -1096,10 +871,7 @@ fun VelaTheme(
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    // Synchronous lightweight load so the first frame uses the persisted theme and seed color.
-    ThemePresetStore.ensureLoaded(context)
+    ThemePresetStore.ensureLoaded()
     val selectedPreset by ThemePresetStore.preset.collectAsStateWithLifecycle()
     val selectedDarkMode by ThemePresetStore.darkMode.collectAsStateWithLifecycle()
     val bgSeedColor by ThemePresetStore.backgroundSeedColor.collectAsStateWithLifecycle()
@@ -1112,23 +884,9 @@ fun VelaTheme(
         VelaDarkMode.DARK -> true
     }
 
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = context.findActivity()?.window ?: return@SideEffect
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isStatusBarContrastEnforced = false
-                window.isNavigationBarContrastEnforced = false
-            }
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !resolvedDark
-            controller.isAppearanceLightNavigationBars = !resolvedDark
-        }
-    }
+    PlatformSystemBarsEffect(darkTheme = resolvedDark)
 
     val colorScheme = resolveColorScheme(
-        context = context,
         preset = selectedPreset,
         dynamicColor = dynamicColor,
         dark = resolvedDark,

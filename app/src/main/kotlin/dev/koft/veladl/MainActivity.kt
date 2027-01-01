@@ -13,9 +13,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,9 +31,14 @@ import dev.koft.veladl.intent.IncomingIntentParser
 import dev.koft.veladl.intent.PendingExternalInput
 import dev.koft.veladl.service.TorrentForegroundService
 import dev.koft.veladl.ui.navigation.VelaAppShell
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.PlatformIncomingInput
+import dev.koft.veladl.ui.platform.rememberAndroidPlatformActions
 import dev.koft.veladl.ui.theme.VelaTheme
 import dev.koft.veladl.ui.theme.ThemePresetStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
@@ -54,7 +61,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Match the window background to the persisted theme before the first Compose frame draws.
         window.setBackgroundDrawable(
-            ColorDrawable(ThemePresetStore.resolveWindowBackgroundColor(this)),
+            ColorDrawable(ThemePresetStore.resolveWindowBackgroundColor()),
         )
         enableEdgeToEdge()
         if (savedInstanceState == null) {
@@ -63,23 +70,58 @@ class MainActivity : ComponentActivity() {
         }
         resumeActiveTasksOnLaunch()
 
-        val initialDynamicColor = ThemePresetStore.readDynamicColorEnabledSync(this)
+        val initialDynamicColor = ThemePresetStore.readDynamicColorEnabledSync()
         setContent {
             val settings by settingsRepository.settings.collectAsStateWithLifecycle(
                 initialValue = AppSettings(dynamicColorEnabled = initialDynamicColor),
             )
             val effectiveDynamicColor = settings.dynamicColorEnabled
             LaunchedEffect(effectiveDynamicColor) {
-                ThemePresetStore.mirrorDynamicColorEnabled(this@MainActivity, effectiveDynamicColor)
+                ThemePresetStore.mirrorDynamicColorEnabled(effectiveDynamicColor)
             }
-            VelaTheme(
-                darkTheme = isSystemInDarkTheme(),
-                dynamicColor = effectiveDynamicColor,
-            ) {
-                VelaAppShell(
-                    pendingExternalInput = pendingExternalInput,
-                    onConsumePendingExternalInput = { pendingExternalInput = null },
-                )
+            val platformActions = rememberAndroidPlatformActions()
+            var resolvedPlatformInput by remember { mutableStateOf<PlatformIncomingInput?>(null) }
+            LaunchedEffect(pendingExternalInput) {
+                val input = pendingExternalInput ?: run {
+                    resolvedPlatformInput = null
+                    return@LaunchedEffect
+                }
+                resolvedPlatformInput = when (input) {
+                    is PendingExternalInput.Magnet -> PlatformIncomingInput.Magnet(input.uri, input.nonce)
+                    is PendingExternalInput.RemoteTorrent -> PlatformIncomingInput.RemoteTorrent(input.url, input.nonce)
+                    is PendingExternalInput.RawLinkInput -> PlatformIncomingInput.RawLinkInput(input.text, input.nonce)
+                    is PendingExternalInput.TorrentContent -> {
+                        val bytes = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openInputStream(input.uri)?.use { it.readBytes() }
+                            }.getOrNull()
+                        }
+                        if (bytes != null) {
+                            PlatformIncomingInput.TorrentBytes(
+                                name = input.uri.lastPathSegment.orEmpty().ifBlank { "torrent" },
+                                bytes = bytes,
+                                uriString = input.uri.toString(),
+                                nonce = input.nonce,
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalPlatformActions provides platformActions) {
+                VelaTheme(
+                    darkTheme = isSystemInDarkTheme(),
+                    dynamicColor = effectiveDynamicColor,
+                ) {
+                    VelaAppShell(
+                        pendingExternalInput = resolvedPlatformInput,
+                        onConsumePendingExternalInput = {
+                            pendingExternalInput = null
+                            resolvedPlatformInput = null
+                        },
+                    )
+                }
             }
         }
     }

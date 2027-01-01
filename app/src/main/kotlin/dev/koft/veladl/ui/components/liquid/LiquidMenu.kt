@@ -1,7 +1,7 @@
 package dev.koft.veladl.ui.components.liquid
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import dev.koft.veladl.ui.platform.PlatformBackHandler
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
@@ -227,7 +227,7 @@ fun LiquidMenuOverlay(
     val isLightTheme = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val density = LocalDensity.current
 
-    BackHandler(enabled = activeRequest != null) { controller.handleBack() }
+    PlatformBackHandler(enabled = activeRequest != null) { controller.handleBack() }
 
     var menuSize by remember(request) { mutableStateOf(IntSize.Zero) }
     val isShowing = activeRequest != null && entered

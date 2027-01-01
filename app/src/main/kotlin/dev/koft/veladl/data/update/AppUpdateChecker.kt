@@ -19,42 +19,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Serializable
-data class AppReleaseInfo(
-    val tagName: String,
-    val versionName: String,
-    val title: String,
-    val releaseNotes: String,
-    val htmlUrl: String,
-    val apkDownloadUrl: String? = null,
-    val apkMirrorUrls: List<String> = emptyList(),
-    val apkFileName: String? = null,
-    val apkSizeBytes: Long? = null,
-    val apkSha256: String? = null,
-    val publishedAt: String? = null,
-    val isPrerelease: Boolean = false,
-) {
-    val apkDownloadUrls: List<String>
-        get() = buildList {
-            apkDownloadUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let(::add)
-            apkMirrorUrls.forEach { raw ->
-                val trimmed = raw.trim()
-                if (trimmed.startsWith("https://", ignoreCase = true) && trimmed !in this) {
-                    add(trimmed)
-                }
-            }
-        }
-
-    val preferredDownloadUrl: String
-        get() = apkDownloadUrls.firstOrNull() ?: htmlUrl
-}
-
-sealed interface UpdateCheckResult {
-    data object UpToDate : UpdateCheckResult
-    data class UpdateAvailable(val release: AppReleaseInfo) : UpdateCheckResult
-    data class Failed(val message: String) : UpdateCheckResult
-}
-
-@Serializable
 internal data class GithubReleaseAssetDto(
     val name: String = "",
     @SerialName("browser_download_url")

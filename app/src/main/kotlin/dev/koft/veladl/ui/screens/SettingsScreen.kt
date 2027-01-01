@@ -1,14 +1,8 @@
 package dev.koft.veladl.ui.screens
 
-import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,14 +35,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.Ipv6Mode
-import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.ui.theme.VelaDarkMode
 import dev.koft.veladl.ui.theme.VelaThemePreset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
-import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.ui.screens.settings.AppearanceSectionCard
 import dev.koft.veladl.ui.screens.settings.OtherSectionCard
 import dev.koft.veladl.ui.screens.settings.CustomBackgroundDialog
@@ -59,7 +50,6 @@ import dev.koft.veladl.ui.screens.settings.DownloadSectionCard
 import dev.koft.veladl.ui.screens.settings.GeneralSectionCard
 import dev.koft.veladl.ui.screens.settings.PlaybackSectionCard
 import dev.koft.veladl.ui.screens.settings.PreferredPlayerSheet
-import dev.koft.veladl.player.ExternalPlayerLauncher
 import dev.koft.veladl.ui.screens.settings.ScraperSectionCard
 import dev.koft.veladl.ui.screens.settings.ScraperProviderSheet
 import dev.koft.veladl.domain.model.ScraperProviderKey
@@ -77,7 +67,7 @@ import androidx.compose.ui.graphics.luminance
 import dev.koft.veladl.ui.theme.ThemePresetStore
 import dev.koft.veladl.ui.theme.resolvePresetPrimaryForSwatch
 import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.viewmodel.koinViewModel
 import dev.koft.veladl.ui.components.liquid.LiquidMenuItem
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.components.LocalAppToastController
@@ -93,7 +83,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
@@ -109,42 +99,12 @@ fun SettingsScreen(
     val isDarkThemeForSwatch = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val dynamicColorEnabledSetting = settings.dynamicColorEnabled
 
-    var hasAllFilesAccess by remember { mutableStateOf(DownloadTaskManager.hasPublicStorageAccess(context)) }
-    val legacyStorageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
-        hasAllFilesAccess = DownloadTaskManager.hasPublicStorageAccess(context)
-    }
+    var hasAllFilesAccess by remember { mutableStateOf(actions.hasPublicStorageAccess()) }
     val screenScope = androidx.compose.runtime.rememberCoroutineScope()
-    val backgroundPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            screenScope.launch { ThemePresetStore.setCustomBackgroundFromUri(context, uri) }
-        }
-    }
 
     fun requestPublicStoragePermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.parse("package:${context.packageName}")
-            }
-            runCatching { context.startActivity(intent) }.onFailure {
-                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else if (!hasAllFilesAccess) {
-            legacyStorageLauncher.launch(
-                arrayOf(
-                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ),
-            )
-        } else {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
-            }
-            context.startActivity(intent)
-        }
+        actions.requestPublicStorageAccess()
+        hasAllFilesAccess = actions.hasPublicStorageAccess()
     }
 
     var editingScraperProvider by remember { mutableStateOf<ScraperProviderKey?>(null) }
@@ -159,11 +119,9 @@ fun SettingsScreen(
     var showPreferredPlayerSheet by remember { mutableStateOf(false) }
     val installedPlayers by produceState<List<dev.koft.veladl.player.InstalledVideoPlayer>>(
         initialValue = emptyList(),
-        key1 = context,
+        key1 = actions,
     ) {
-        value = withContext(Dispatchers.IO) {
-            ExternalPlayerLauncher.listInstalledVideoPlayers(context)
-        }
+        value = viewModel.listInstalledVideoPlayers()
     }
 
     var showCustomBgDialog by remember { mutableStateOf(false) }
@@ -172,7 +130,7 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasAllFilesAccess = DownloadTaskManager.hasPublicStorageAccess(context)
+                hasAllFilesAccess = actions.hasPublicStorageAccess()
                 viewModel.refreshDhtStatus()
             }
         }
@@ -335,7 +293,7 @@ fun SettingsScreen(
                                 LiquidMenuItem(
                                     label = mode.label,
                                     selected = selectedDarkMode == mode,
-                                    onClick = { ThemePresetStore.selectDarkMode(context, mode) },
+                                    onClick = { ThemePresetStore.selectDarkMode(mode) },
                                 )
                             },
                         )
@@ -349,7 +307,7 @@ fun SettingsScreen(
                                     label = intensity.label,
                                     selected = selectedLiquidIntensity == intensity,
                                     onClick = {
-                                        ThemePresetStore.selectLiquidIntensity(context, intensity)
+                                        ThemePresetStore.selectLiquidIntensity(intensity)
                                     },
                                 )
                             },
@@ -363,7 +321,7 @@ fun SettingsScreen(
             item { SettingsSectionHeader(title = "其他") }
             item {
                 OtherSectionCard(
-                    versionName = BuildConfig.VERSION_NAME,
+                    versionName = VelaAppBuildInfo.current.versionName,
                     hasUpdate = availableUpdate != null,
                     onOpenBackup = onOpenBackup,
                     onOpenAbout = onOpenAbout,
@@ -525,16 +483,16 @@ fun SettingsScreen(
             hasBackground = hasCustomBg,
             bgDim = customBgDim,
             onSelectPresetTheme = { preset ->
-                screenScope.launch { ThemePresetStore.selectPresetThemeColor(context, preset) }
+                screenScope.launch { ThemePresetStore.selectPresetThemeColor(preset) }
             },
             onSelectClassicPreset = { preset ->
-                ThemePresetStore.select(context, preset)
+                ThemePresetStore.select(preset)
             },
             onSelectCustomSeed = { seed ->
-                ThemePresetStore.selectCustomSeedColor(context, seed)
+                ThemePresetStore.selectCustomSeedColor(seed)
             },
             onSelectFollowBackground = {
-                ThemePresetStore.select(context, VelaThemePreset.BACKGROUND)
+                ThemePresetStore.select(VelaThemePreset.BACKGROUND)
             },
             onDismiss = { showThemeColorSheet = false },
         )
@@ -547,19 +505,22 @@ fun SettingsScreen(
             selectedPresetId = selectedPresetBgId,
             dim = customBgDim,
             onPickImage = {
-                backgroundPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                actions.pickImageFile { picked ->
+                    if (picked != null) {
+                        val ext = picked.name.substringAfterLast('.', "img").lowercase().ifBlank { "img" }
+                        screenScope.launch { ThemePresetStore.setCustomBackgroundFromBytes(picked.bytes, ext) }
+                    }
+                }
             },
             onSelectPreset = { preset ->
-                screenScope.launch { ThemePresetStore.applyPresetBackground(context, preset) }
+                screenScope.launch { ThemePresetStore.applyPresetBackground(preset) }
             },
             onFollowDesktopChange = { follow ->
-                ThemePresetStore.setFollowDesktopBackground(context, follow)
+                ThemePresetStore.setFollowDesktopBackground(follow)
             },
-            onDimChange = { ThemePresetStore.setBackgroundDim(context, it) },
+            onDimChange = { ThemePresetStore.setBackgroundDim(it) },
             onClear = {
-                ThemePresetStore.clearCustomBackground(context)
+                ThemePresetStore.clearCustomBackground()
             },
             onDismiss = { showCustomBgDialog = false },
         )

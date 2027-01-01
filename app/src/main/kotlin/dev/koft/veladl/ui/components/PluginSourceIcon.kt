@@ -1,6 +1,5 @@
 package dev.koft.veladl.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,12 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.data.plugin.LoadedPlugin
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.platformDecodeImageFile
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,9 +71,7 @@ fun PluginSourceIcon(
                 return@produceState
             }
             value = withContext(Dispatchers.IO) {
-                runCatching {
-                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                }.getOrNull()
+                platformDecodeImageFile(file)
             }?.also { PluginIconMemoryCache.put(cacheKey, it) }
         }
         val bmp = bitmap
@@ -86,7 +83,7 @@ fun PluginSourceIcon(
                 modifier = Modifier
                     .size(24.dp)
                     .then(modifier)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)),
+                    .clip(RoundedCornerShape(5.dp)),
             )
             return
         }
@@ -114,7 +111,7 @@ fun RemotePluginIcon(
     shape: Shape = RoundedCornerShape(11.dp),
     httpClient: HttpClient = koinInject(),
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val localFile = localPlugin?.iconFile?.takeIf { it.exists() }
     val localCacheKey = localFile?.let { "${it.absolutePath}@${it.lastModified()}" }
 
@@ -132,7 +129,7 @@ fun RemotePluginIcon(
             return@produceState
         }
         value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull()
+            platformDecodeImageFile(f)
         }?.also { PluginIconMemoryCache.put(key, it) }
     }
 
@@ -143,7 +140,7 @@ fun RemotePluginIcon(
 
     var remoteBitmap by remember(cleanUrl, shouldLoadRemote) {
         mutableStateOf(
-            if (shouldLoadRemote) PosterImageCache.peekMemory(cleanUrl, maxTargetPx = 128)?.asImageBitmap()
+            if (shouldLoadRemote) PosterImageCache.peekMemory(cleanUrl, maxTargetPx = 128)
             else null,
         )
     }
@@ -154,15 +151,16 @@ fun RemotePluginIcon(
             return@LaunchedEffect
         }
         PosterImageCache.peekMemory(cleanUrl, maxTargetPx = 128)?.let {
-            remoteBitmap = it.asImageBitmap()
+            remoteBitmap = it
             return@LaunchedEffect
         }
         remoteBitmap = PosterImageCache.load(
-            context = context,
+            cacheDir = actions.appCacheDir(),
+            userAgent = actions.defaultUserAgent,
             client = httpClient,
             url = cleanUrl,
             maxTargetPx = 128,
-        )?.asImageBitmap()
+        )
     }
 
     val resolved = localBitmap ?: remoteBitmap

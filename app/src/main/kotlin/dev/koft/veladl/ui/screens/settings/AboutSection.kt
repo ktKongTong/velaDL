@@ -1,8 +1,5 @@
 package dev.koft.veladl.ui.screens.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,12 +57,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontFamily
@@ -78,8 +71,10 @@ import androidx.compose.ui.unit.sp
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
-import dev.koft.veladl.BuildConfig
-import dev.koft.veladl.R
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.VelaAppBuildInfo
+import dev.koft.veladl.ui.platform.platformAppIconBackgroundColor
+import dev.koft.veladl.ui.platform.platformAppIconPainter
 import dev.koft.veladl.data.update.AppReleaseInfo
 import dev.koft.veladl.data.update.AppUpdateInstallState
 import dev.koft.veladl.domain.model.UpdateChannel
@@ -137,32 +132,44 @@ internal fun AboutDetailScreen(
     onOpenAvailableUpdate: (AppReleaseInfo) -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val uriHandler = LocalUriHandler.current
     val toast = LocalAppToastController.current
     val liquidMenu = LocalLiquidMenuController.current
     var channelAnchor by remember { mutableStateOf(Rect.Zero) }
-    val installedVersionLabel = remember {
-        BuildConfig.RELEASE_TAG.trim().ifEmpty { "v${BuildConfig.VERSION_NAME}" }
+    val buildInfo = VelaAppBuildInfo.current
+    val installedVersionLabel = remember(buildInfo) {
+        buildInfo.releaseTag.trim().ifEmpty { "v${buildInfo.versionName}" }
     }
-    val versionCopyText = remember {
-        "velaDL $installedVersionLabel (${BuildConfig.VERSION_CODE}) · " +
-            "${BuildConfig.BUILD_TYPE} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+    val versionCopyText = remember(buildInfo, installedVersionLabel) {
+        buildString {
+            append("velaDL ")
+            append(installedVersionLabel)
+            append(" (")
+            append(buildInfo.versionCode)
+            append(") · ")
+            append(buildInfo.buildType)
+            if (buildInfo.platformSummary.isNotBlank()) {
+                append(" · ")
+                append(buildInfo.platformSummary)
+            }
+        }
     }
-    val repoUrl = "https://github.com/${BuildConfig.GITHUB_UPDATE_REPO}"
+    val repoUrl = "https://github.com/${buildInfo.githubUpdateRepo}"
     val issuesUrl = "$repoUrl/issues"
     val docsUrl = "https://veladl.koft.dev"
     val telegramUrl = "https://t.me/vela_downloader"
     val qqGroupUrl = "https://qm.qq.com/q/jn9csUbcIw"
 
     fun openExternalUrl(url: String) {
-        runCatching { uriHandler.openUri(url) }
-            .onFailure { toast?.show("无法打开浏览器") }
+        if (!actions.openUrl(url)) {
+            runCatching { uriHandler.openUri(url) }
+                .onFailure { toast?.show("无法打开浏览器") }
+        }
     }
 
     fun copyText(label: String, text: String, toastMessage: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        actions.copyText(text = text, label = label)
         toast?.show(toastMessage)
     }
 
@@ -193,26 +200,28 @@ internal fun AboutDetailScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = colorResource(R.color.ic_launcher_background),
+                        color = platformAppIconBackgroundColor(),
                         shadowElevation = 2.dp,
                         modifier = Modifier.size(84.dp),
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_launcher_foreground),
-                            contentDescription = stringResource(R.string.app_name),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.32f
-                                    scaleY = 1.32f
-                                },
-                        )
+                        platformAppIconPainter()?.let { iconPainter ->
+                            Image(
+                                painter = iconPainter,
+                                contentDescription = "velaDL",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = 1.32f
+                                        scaleY = 1.32f
+                                    },
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = stringResource(R.string.app_name),
+                        text = "velaDL",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = onSurface,
                     )
@@ -248,7 +257,7 @@ internal fun AboutDetailScreen(
                                 .background(cardColor),
                         ) {
                             Text(
-                                text = if (BuildConfig.DEBUG) "Debug" else "Release",
+                                text = if (buildInfo.buildType.equals("debug", ignoreCase = true)) "Debug" else "Release",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -515,11 +524,11 @@ internal fun AboutDetailScreen(
                             .background(cardColor),
                     ) {
                         val links = listOf(
-                            Triple("项目", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}", repoUrl to Icons.Rounded.Code),
+                            Triple("项目", "github.com/${buildInfo.githubUpdateRepo}", repoUrl to Icons.Rounded.Code),
                             Triple("文档", "veladl.koft.dev", docsUrl to Icons.AutoMirrored.Rounded.MenuBook),
                             Triple("Telegram", "t.me/vela_downloader", telegramUrl to Icons.AutoMirrored.Rounded.Send),
                             Triple("QQ 群", "499185186", qqGroupUrl to Icons.Rounded.Groups),
-                            Triple("问题反馈", "github.com/${BuildConfig.GITHUB_UPDATE_REPO}/issues", issuesUrl to Icons.Rounded.BugReport),
+                            Triple("问题反馈", "github.com/${buildInfo.githubUpdateRepo}/issues", issuesUrl to Icons.Rounded.BugReport),
                         )
                         links.forEachIndexed { index, (title, subtitle, urlAndIcon) ->
                             val (url, icon) = urlAndIcon
@@ -608,7 +617,9 @@ internal fun AppUpdateSheet(
     }
 
     val installedVersionLabel = remember {
-        BuildConfig.RELEASE_TAG.trim().ifEmpty { "v${BuildConfig.VERSION_NAME}" }
+        VelaAppBuildInfo.current.let { info ->
+            info.releaseTag.trim().ifEmpty { "v${info.versionName}" }
+        }
     }
     val hasApkUrl = release.apkDownloadUrls.isNotEmpty()
     val showReleasePageButton = release.htmlUrl.isNotBlank() &&

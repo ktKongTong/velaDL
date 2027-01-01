@@ -250,16 +250,23 @@ fun Project.registerVelaPluginTasks(): TaskProvider<CollectBuiltinPluginsTask> {
 
     val pluginBuildTasks = allPluginDirs.map { pluginDir ->
         val id = pluginDir.name
-        val pluginSourceTree = fileTree(pluginDir) {
-            exclude("node_modules/**", "dist/**", "test/**", "vitest.config.ts", "tsconfig.test.json")
-        }
-        val task = tasks.register<BuildPluginTask>("buildPlugin${pluginTaskSuffix(id)}") {
-            group = "build"
-            description = "Builds plugin '$id' with its own tsdown config."
-            pluginDirPath.set(pluginDir.absolutePath)
-            pluginSources.from(pluginSourceTree)
-            workspaceFiles.from(pluginWorkspaceInputs)
-            distDir.fileValue(File(pluginDir, "dist"))
+        val taskName = "buildPlugin${pluginTaskSuffix(id)}"
+        // Register each plugin build task once on rootProject so multiple modules share
+        // the same owner for plugins/<id>/dist without Gradle implicit-dependency conflicts.
+        val task = if (taskName in rootProject.tasks.names) {
+            rootProject.tasks.named(taskName, BuildPluginTask::class.java)
+        } else {
+            val pluginSourceTree = rootProject.fileTree(pluginDir) {
+                exclude("node_modules/**", "dist/**", "test/**", "vitest.config.ts", "tsconfig.test.json")
+            }
+            rootProject.tasks.register<BuildPluginTask>(taskName) {
+                group = "build"
+                description = "Builds plugin '$id' with its own tsdown config."
+                pluginDirPath.set(pluginDir.absolutePath)
+                pluginSources.from(pluginSourceTree)
+                workspaceFiles.from(pluginWorkspaceInputs)
+                distDir.fileValue(File(pluginDir, "dist"))
+            }
         }
         id to task
     }

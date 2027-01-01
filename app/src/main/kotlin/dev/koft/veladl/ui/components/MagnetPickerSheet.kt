@@ -1,7 +1,5 @@
 package dev.koft.veladl.ui.components
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import dev.koft.veladl.ui.platform.LocalPlatformActions
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -112,7 +110,7 @@ fun MagnetPickerSheet(
 ) {
     if (state is MagnetSheetState.Hidden) return
 
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
     val initialText = (state as? MagnetSheetState.InputMagnet)?.initialText.orEmpty()
     var input by rememberSaveable(initialText) { mutableStateOf(initialText) }
     val trimmed = input.trim()
@@ -132,8 +130,7 @@ fun MagnetPickerSheet(
     }
 
     fun pasteFromClipboard() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+        val clip = actions.readClipboardText().orEmpty()
         if (clip.isNotBlank()) input = clip
     }
 

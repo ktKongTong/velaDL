@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +41,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -53,10 +53,11 @@ import dev.koft.veladl.domain.model.DownloadStorageMode
 import dev.koft.veladl.domain.model.MagnetResult
 import dev.koft.veladl.domain.plugin.PluginManifest
 import dev.koft.veladl.domain.plugin.matchesPluginFilters
-import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.ui.components.LocalAppToastController
 import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.navigation.LocalWallpaperBackdrop
+import dev.koft.veladl.ui.platform.LocalPlatformActions
+import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
 import dev.koft.veladl.ui.screens.search.SearchDetailBottomSheet
 import dev.koft.veladl.ui.screens.search.SearchFloatingBar
 import dev.koft.veladl.ui.screens.search.SearchFloatingHistoryPanel
@@ -67,7 +68,7 @@ import dev.koft.veladl.ui.screens.search.filterHistoryItems
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.viewmodel.koinViewModel
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
@@ -79,7 +80,8 @@ fun SearchScreen(
     onNavigateToSettings: () -> Unit = {},
     viewModel: SearchViewModel = koinViewModel(),
 ) {
-    val context = LocalContext.current
+    val actions = LocalPlatformActions.current
+    val windowSizeClass = LocalVelaWindowSizeClass.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
@@ -103,7 +105,7 @@ fun SearchScreen(
     }
 
     fun copyWithFeedback(text: String, toast: String? = null) {
-        if (!copyTextToClipboard(context, "vela_copy", text)) return
+        if (!copyTextToClipboard(actions, "vela_copy", text)) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val message = toast ?: "已复制磁力链接"
         appToast?.show(message, autoDismissMs = 2_000L) ?: viewModel.notifyCopied(message)
@@ -226,7 +228,7 @@ fun SearchScreen(
     }
     val showFloatingHistory = isSearchFocused && state.results.isNotEmpty() && filteredHistory.isNotEmpty()
     val needsStoragePermChip = state.storageMode == DownloadStorageMode.PUBLIC_DOWNLOAD &&
-        !DownloadTaskManager.hasPublicStorageAccess(context)
+        !actions.hasPublicStorageAccess()
 
     Box(
         modifier = Modifier
@@ -328,7 +330,13 @@ fun SearchScreen(
                         }
                     },
                     onRetryLoadMore = viewModel::loadMoreResults,
-                    modifier = Modifier.nestedScroll(dismissKeyboardOnScroll),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .then(
+                            if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 960.dp)
+                            else Modifier
+                        )
+                        .nestedScroll(dismissKeyboardOnScroll),
                 )
             }
         }
@@ -396,6 +404,10 @@ fun SearchScreen(
             onClearFilters = viewModel::clearPluginFilters,
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .then(
+                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 840.dp)
+                    else Modifier
+                )
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
         )
 
@@ -409,6 +421,10 @@ fun SearchScreen(
                 shrinkVertically(animationSpec = tween(150), shrinkTowards = Alignment.Top),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .then(
+                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 840.dp)
+                    else Modifier
+                )
                 .padding(top = topInset + 10.dp + 44.dp + 10.dp, start = 20.dp, end = 20.dp)
                 .fillMaxWidth(),
         ) {
