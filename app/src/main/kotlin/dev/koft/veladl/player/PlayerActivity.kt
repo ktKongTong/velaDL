@@ -92,6 +92,7 @@ class PlayerActivity : ComponentActivity() {
     private var playerViewRef: PlayerView? = null
 
     private var request: PlayerRequest? = null
+    private var loadedPlayerMediaKey: String? = null
     private var uiState by mutableStateOf(PlayerUiState())
     private var externalSubtitles: MutableList<PlayerSubtitleItem> = mutableListOf()
     private var lastSelectedSubtitleId: String? = null
@@ -354,7 +355,6 @@ class PlayerActivity : ComponentActivity() {
                 }
         }
         lifecycleScope.launch {
-            var wasConnected = false
             kotlinx.coroutines.flow.combine(
                 castSessionManager.state,
                 castSessionManager.devices,
@@ -368,11 +368,10 @@ class PlayerActivity : ComponentActivity() {
                     scanError = scanError,
                 )
             }.collect { castState ->
-                if (castState.isConnected && !wasConnected && ::player.isInitialized) {
+                if (castState.isConnected && ::player.isInitialized && player.isPlaying) {
                     player.pause()
                     updateKeepScreenOn(false)
                 }
-                wasConnected = castState.isConnected
                 uiState = uiState.copy(cast = castState)
             }
         }
@@ -427,6 +426,10 @@ class PlayerActivity : ComponentActivity() {
                     onCastToggleIncludeSubtitle = { include -> castSessionManager.setIncludeSubtitle(include) },
                     onCopyLanLink = ::copyLanShareLink,
                     onShareLanLink = ::shareLanShareLink,
+                    onCloseLanShare = {
+                        castSessionManager.closeLanShare()
+                        uiState = uiState.copy(noticeMessage = "已关闭局域网链接")
+                    },
                     onOpenExternal = ::handoffToExternalPlayer,
                     onRetry = {
                         request?.let { req ->
@@ -478,6 +481,9 @@ class PlayerActivity : ComponentActivity() {
         if (!::player.isInitialized) return
         val previousReq = request
         saveCurrentPosition()
+        if (castSessionManager.isActiveForService) {
+            castSessionManager.stopCast(closeLanServer = true)
+        }
         switchEpisodeJob?.cancel()
         onlineSubtitleSearchJob?.cancel()
         onlineSubtitleDownloadJob?.cancel()
@@ -730,6 +736,7 @@ class PlayerActivity : ComponentActivity() {
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .build()
             player.setMediaItem(mediaItemBuilder.build())
+            loadedPlayerMediaKey = req.positionKey
             player.playbackParameters = PlaybackParameters(uiState.playbackSpeed)
             if (preservePositionMs != null && preservePositionMs > 0L) {
                 hasAppliedResumePosition = true
@@ -778,9 +785,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun saveCurrentPosition() {
         val req = request ?: return
-        if (!::player.isInitialized) return
-        val pos = player.currentPosition.coerceAtLeast(0L)
-        val dur = player.duration.coerceAtLeast(0L)
+        val castSession = castSessionManager.state.value
+        val (pos, dur) = if (castSession.isConnected) {
+            castSession.positionMs.coerceAtLeast(0L) to castSession.durationMs.coerceAtLeast(0L)
+        } else {
+            if (!::player.isInitialized) return
+            player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
+        }
         if (pos > 0L) {
             val store = playbackHistoryStore
             val posKey = req.positionKey
@@ -2143,19 +2154,6 @@ class PlayerActivity : ComponentActivity() {
 
     private fun onOpenCastPanel() {
         castSessionManager.startDiscovery()
-        val req = request ?: return
-        lifecycleScope.launch {
-            val localFile = withContext(Dispatchers.IO) { resolveLocalFileForRequest(req) }
-            withContext(Dispatchers.IO) {
-                TorrentForegroundService.ensureRunning(this@PlayerActivity)
-                castSessionManager.prepareLanShareUrl(
-                    taskId = req.taskId,
-                    fileIndex = req.fileIndex,
-                    fileName = req.fileName,
-                    completedLocalFile = localFile,
-                )
-            }
-        }
     }
 
     private fun castToDevice(
@@ -2214,11 +2212,17 @@ class PlayerActivity : ComponentActivity() {
 
     private fun stopCasting() {
         val lastPosMs = castSessionManager.stopCast(closeLanServer = true)
-        if (::player.isInitialized) {
-            if (lastPosMs > 1_000L) {
-                player.seekTo(lastPosMs)
+        val req = request
+        if (::player.isInitialized && req != null) {
+            if (loadedPlayerMediaKey != req.positionKey) {
+                uiState = uiState.copy(errorMessage = null)
+                loadMedia(req, preservePositionMs = lastPosMs.takeIf { it > 1_000L })
+            } else {
+                if (lastPosMs > 1_000L) {
+                    player.seekTo(lastPosMs)
+                }
+                player.play()
             }
-            player.play()
         }
         uiState = uiState.copy(noticeMessage = "已断开投屏，恢复本机播放")
     }
@@ -2251,8 +2255,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private suspend fun ensureLanShareUrl(req: PlayerRequest): String? {
-        val existing = castSessionManager.state.value.lanShareUrl?.takeIf { it.isNotBlank() }
-        if (existing != null && castSessionManager.isActiveForService) return existing
+        val snapshot = castSessionManager.state.value
+        val existing = snapshot.lanShareUrl?.takeIf { it.isNotBlank() }
+        val matchesCurrentMedia = snapshot.lanShareTaskId.equals(req.taskId, ignoreCase = true) &&
+            snapshot.lanShareFileIndex == req.fileIndex
+        if (existing != null && matchesCurrentMedia && castSessionManager.isActiveForService) return existing
         val localFile = withContext(Dispatchers.IO) { resolveLocalFileForRequest(req) }
         val result = withContext(Dispatchers.IO) {
             TorrentForegroundService.ensureRunning(this@PlayerActivity)

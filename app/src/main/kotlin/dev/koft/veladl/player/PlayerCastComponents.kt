@@ -3,6 +3,7 @@ package dev.koft.veladl.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +88,7 @@ internal fun CastPanelContent(
     onToggleIncludeSubtitle: (Boolean) -> Unit,
     onCopyLanLink: () -> Unit,
     onShareLanLink: () -> Unit,
+    onCloseLanShare: () -> Unit,
 ) {
     val session = cast.session
     Column(
@@ -332,12 +336,30 @@ internal fun CastPanelContent(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "局域网播放链接",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "局域网播放链接",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!session.isConnected && !session.lanShareUrl.isNullOrBlank()) {
+                            Text(
+                                text = "关闭链接",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onCloseLanShare)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = session.lanShareUrl?.takeIf { it.isNotBlank() }
                             ?: "开启后生成一次性局域网地址，可供 VLC / Kodi / 电视浏览器直接播放，断开投屏即失效。",
@@ -417,17 +439,22 @@ internal fun CastRemoteOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xF50B0D11))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .windowInsetsPadding(WindowInsets.displayCutout)
             .navigationBarsPadding(),
     ) {
-        // Minimal top bar
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Minimal top bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -452,16 +479,22 @@ internal fun CastRemoteOverlay(
             }
         }
 
-        // Center remote card
-        Column(
+        // Scrollable remote card so landscape phones never clip actions or overlap the top bar.
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 460.dp)
+                .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.Center,
         ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             Box(
                 modifier = Modifier
                     .size(64.dp)
@@ -694,6 +727,8 @@ internal fun CastRemoteOverlay(
                     Text("退出投屏", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
+            }
+        }
         }
     }
 }

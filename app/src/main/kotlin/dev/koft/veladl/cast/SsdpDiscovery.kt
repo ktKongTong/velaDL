@@ -6,11 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -30,7 +33,10 @@ class SsdpDiscovery(
         val discovered = ConcurrentHashMap<String, CastDevice>()
         try {
             val bindIp = LanNetworkUtils.findBestLanIpv4Address()
-            val socket = DatagramSocket(null).apply {
+            val bindInterface = bindIp?.let { ip ->
+                runCatching { NetworkInterface.getByInetAddress(ip) }.getOrNull()
+            }
+            val socket = MulticastSocket(null).apply {
                 reuseAddress = true
                 if (bindIp != null) {
                     runCatching { bind(InetSocketAddress(bindIp, 0)) }
@@ -38,6 +44,10 @@ class SsdpDiscovery(
                 } else {
                     bind(InetSocketAddress(0))
                 }
+                if (bindInterface != null) {
+                    runCatching { networkInterface = bindInterface }
+                }
+                runCatching { timeToLive = SSDP_MULTICAST_TTL }
                 soTimeout = 400
             }
 
@@ -45,14 +55,15 @@ class SsdpDiscovery(
                 val multicastAddr = InetAddress.getByName(SSDP_HOST)
                 // Send two rounds for packet-loss resilience on busy home Wi-Fi.
                 for (round in 0 until 2) {
+                    if (!currentCoroutineContext().isActive) break
                     for (st in SEARCH_TARGETS) {
                         val payload = buildMSearchRequest(st, mxSeconds = 2).toByteArray(Charsets.US_ASCII)
                         val packet = DatagramPacket(payload, payload.size, multicastAddr, SSDP_PORT)
                         runCatching { sock.send(packet) }
                     }
-                    val deadline = System.currentTimeMillis() + if (round == 0) timeoutMs / 2 else timeoutMs / 2
+                    val deadline = System.currentTimeMillis() + (timeoutMs / 2)
                     val buf = ByteArray(4096)
-                    while (System.currentTimeMillis() < deadline) {
+                    while (currentCoroutineContext().isActive && System.currentTimeMillis() < deadline) {
                         val packet = DatagramPacket(buf, buf.size)
                         try {
                             sock.receive(packet)
@@ -109,6 +120,7 @@ class SsdpDiscovery(
     companion object {
         const val SSDP_HOST = "239.255.255.250"
         const val SSDP_PORT = 1900
+        private const val SSDP_MULTICAST_TTL = 4
         const val DEFAULT_DISCOVERY_TIMEOUT_MS = 3_000L
 
         internal val SEARCH_TARGETS = listOf(

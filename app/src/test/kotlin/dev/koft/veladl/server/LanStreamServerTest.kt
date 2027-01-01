@@ -226,8 +226,8 @@ class LanStreamServerTest {
             override val descriptor = EngineDescriptor(
                 id = EngineId.LIBTORRENT,
                 supportedProtocols = setOf(ProtocolFamily.TORRENT),
-                displayName = "FakeXunlei",
-                shortLabel = "FakeXL",
+                displayName = "FakeStreamEngine",
+                shortLabel = "FakeSE",
                 description = "Fake",
                 capabilities = emptySet(),
             )
@@ -266,6 +266,137 @@ class LanStreamServerTest {
                 assertEquals("bytes 4096-12287/${upstreamPayload.size}", res.header("Content-Range"))
                 assertEquals("Streaming", res.header("transferMode.dlna.org"))
                 assertArrayEquals(upstreamPayload.copyOfRange(4096, 12288), res.body.bytes())
+            }
+        } finally {
+            server.stop()
+            upstream.stop(0)
+        }
+    }
+
+    @Test
+    fun lanServer_rejectsUnregisteredStreamIdAndInvalidatesAfterClear() {
+        val repo = object : TaskRepository {
+            override fun observeTasks(): Flow<List<DownloadTask>> = MutableStateFlow(emptyList())
+            override suspend fun getTask(infoHash: String): DownloadTask? = null
+            override suspend fun getAllTasks(): List<DownloadTask> = emptyList()
+            override suspend fun upsertTask(task: DownloadTask) {}
+            override suspend fun deleteTask(infoHash: String) {}
+        }
+        val engine = object : DownloadEngine {
+            override val descriptor = EngineDescriptor(
+                id = EngineId.LIBTORRENT,
+                supportedProtocols = setOf(ProtocolFamily.TORRENT),
+                displayName = "Fake",
+                shortLabel = "Fake",
+                description = "Fake",
+                capabilities = emptySet(),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
+            override fun canHandle(uri: String) = true
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
+            override suspend fun pause(taskId: String) {}
+            override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
+            override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
+            override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? = null
+            override fun getFileSize(task: DownloadTask, fileIndex: Int) = 0L
+        }
+        val server = LanStreamServer(
+            downloadTaskManager = createTaskManager(repo, engine),
+            bindAddressProvider = { InetAddress.getByName("127.0.0.1") },
+            allowLoopbackForTest = true,
+        )
+        val client = createClient()
+        try {
+            val registeredUrl = server.registerTaskStreamUrl("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", 0, "ep.mp4").getOrThrow()
+            val status = server.status.value
+            val fakeUrl = "http://${status.host}:${status.port}/cast/${status.token}/stream/notregistered123/ep.mp4"
+            client.newCall(Request.Builder().url(fakeUrl).build()).execute().use { res ->
+                assertEquals(404, res.code)
+            }
+            server.clearRegisteredRoutes()
+            client.newCall(Request.Builder().url(registeredUrl).build()).execute().use { res ->
+                assertEquals(404, res.code)
+            }
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun lanServer_proxyLoopbackClosesConnectionWhenUpstreamContentLengthUnknown() = runBlocking {
+        val hash = "b1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        val payload = ByteArray(8 * 1024) { (it % 127).toByte() }
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val upstreamPort = upstream.address.port
+        upstream.createContext("/chunked-stream") { ex ->
+            ex.responseHeaders.add("Content-Type", "video/mp4")
+            // length = 0 triggers chunked transfer encoding (unknown Content-Length)
+            ex.sendResponseHeaders(200, 0L)
+            ex.responseBody.use { it.write(payload) }
+        }
+        upstream.start()
+
+        val task = DownloadTask(
+            infoHash = hash,
+            title = "chunked.mp4",
+            magnetUri = "magnet:?xt=urn:btih:$hash",
+            savePath = tempFolder.root.absolutePath,
+            totalBytes = 0L,
+            downloadedBytes = 0L,
+            downloadSpeedBytes = 0L,
+            uploadSpeedBytes = 0L,
+            peers = 1,
+            status = TaskStatus.DOWNLOADING,
+            protocolFamily = ProtocolFamily.TORRENT,
+            selectedFileIndices = listOf(0),
+            primaryMediaFile = "chunked.mp4",
+            files = listOf(
+                TorrentFileEntry(index = 0, path = "chunked.mp4", sizeBytes = 0L),
+            ),
+        )
+        val repo = object : TaskRepository {
+            private val flow = MutableStateFlow(listOf(task))
+            override fun observeTasks(): Flow<List<DownloadTask>> = flow
+            override suspend fun getTask(infoHash: String): DownloadTask? = if (infoHash == hash) task else null
+            override suspend fun getAllTasks(): List<DownloadTask> = listOf(task)
+            override suspend fun upsertTask(task: DownloadTask) {}
+            override suspend fun deleteTask(infoHash: String) {}
+        }
+        val engine = object : DownloadEngine, StreamUrlProvider {
+            override val descriptor = EngineDescriptor(
+                id = EngineId.LIBTORRENT,
+                supportedProtocols = setOf(ProtocolFamily.TORRENT),
+                displayName = "FakeStreamEngine",
+                shortLabel = "FakeSE",
+                description = "Fake",
+                capabilities = emptySet(),
+            )
+            override val isRunning: StateFlow<Boolean> = MutableStateFlow(true)
+            override fun canHandle(uri: String) = true
+            override suspend fun startOrResume(task: DownloadTask, sequential: Boolean, requestHeaders: Map<String, String>) {}
+            override suspend fun pause(taskId: String) {}
+            override suspend fun remove(task: DownloadTask, deleteLocalFiles: Boolean) {}
+            override suspend fun refreshTask(task: DownloadTask, streamingFileIndex: Int?) = task
+            override fun resolveMediaFile(task: DownloadTask, fileIndex: Int): File? = null
+            override fun getFileSize(task: DownloadTask, fileIndex: Int) = 0L
+            override fun localStreamUrl(task: DownloadTask, fileIndex: Int): String =
+                "http://127.0.0.1:$upstreamPort/chunked-stream"
+        }
+
+        val server = LanStreamServer(
+            downloadTaskManager = createTaskManager(repo, engine),
+            bindAddressProvider = { InetAddress.getByName("127.0.0.1") },
+            allowLoopbackForTest = true,
+        )
+        val client = createClient()
+        try {
+            val url = server.registerTaskStreamUrl(hash, 0, "chunked.mp4").getOrThrow()
+            client.newCall(
+                Request.Builder().url(url).header("Connection", "keep-alive").build(),
+            ).execute().use { res ->
+                assertEquals(200, res.code)
+                assertEquals("close", res.header("Connection")?.lowercase())
+                assertArrayEquals(payload, res.body.bytes())
             }
         } finally {
             server.stop()

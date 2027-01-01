@@ -79,6 +79,8 @@ data class CastSessionState(
     val volumePercent: Int = 50,
     val supportsVolume: Boolean = false,
     val lanShareUrl: String? = null,
+    val lanShareTaskId: String? = null,
+    val lanShareFileIndex: Int? = null,
     val transportState: CastTransportState = CastTransportState.STOPPED,
     val errorMessage: String? = null,
     val includeSubtitle: Boolean = true,

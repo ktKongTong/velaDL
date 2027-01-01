@@ -1,5 +1,6 @@
 package dev.koft.veladl.cast
 
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.InetSocketAddress
@@ -90,7 +91,7 @@ class LanHttpClient(
             }
             out.flush()
 
-            val resp = readResponse(s.getInputStream())
+            val resp = readResponse(BufferedInputStream(s.getInputStream()))
             if (resp.code in 301..303 && maxRedirects > 0) {
                 val location = resp.headers["location"]?.takeIf { it.isNotBlank() }
                 if (location != null) {

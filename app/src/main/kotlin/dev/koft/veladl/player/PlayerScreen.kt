@@ -71,8 +71,6 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -221,6 +219,7 @@ fun PlayerScreen(
     onCastToggleIncludeSubtitle: (Boolean) -> Unit,
     onCopyLanLink: () -> Unit,
     onShareLanLink: () -> Unit,
+    onCloseLanShare: () -> Unit,
     onOpenExternal: () -> Unit,
     onRetry: () -> Unit,
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
@@ -439,8 +438,8 @@ fun PlayerScreen(
             },
         )
 
-        // Unified gesture layer (disabled in PiP and while any overlay panel is open).
-        if (!state.isInPipMode && activeSheet == null) {
+        // Unified gesture layer (disabled in PiP, cast remote mode, and while any overlay panel is open).
+        if (!state.isInPipMode && activeSheet == null && !state.cast.isConnected) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1063,34 +1062,6 @@ fun PlayerScreen(
                 }
             }
 
-            // Notice pill (e.g. subtitle imported, aspect changed, speed locked, resumed position).
-            val activeNotice = transientNotice ?: state.noticeMessage
-            AnimatedVisibility(
-                visible = activeNotice != null && !longPressSpeedActive,
-                enter = fadeIn(tween(140)),
-                exit = fadeOut(tween(180)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
-                    .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
-            ) {
-                activeNotice?.let { msg ->
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.64f),
-                        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
-                    ) {
-                        Text(
-                            text = msg,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-
             // Playback error overlay with retry + external player fallback.
             if (state.errorMessage != null) {
                 Surface(
@@ -1159,6 +1130,34 @@ fun PlayerScreen(
                 )
             }
 
+            // Notice pill (e.g. subtitle imported, aspect changed, speed locked, resumed position).
+            val activeNotice = transientNotice ?: state.noticeMessage
+            AnimatedVisibility(
+                visible = activeNotice != null && !longPressSpeedActive,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                    .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
+            ) {
+                activeNotice?.let { msg ->
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.64f),
+                        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                    ) {
+                        Text(
+                            text = msg,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
             // Responsive overlay container: right-side translucent drawer in landscape,
             // ModalBottomSheet in portrait.
             if (isLandscape) {
@@ -1203,6 +1202,7 @@ fun PlayerScreen(
                         onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
                         onCopyLanLink = onCopyLanLink,
                         onShareLanLink = onShareLanLink,
+                        onCloseLanShare = onCloseLanShare,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1250,6 +1250,7 @@ fun PlayerScreen(
                         onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
                         onCopyLanLink = onCopyLanLink,
                         onShareLanLink = onShareLanLink,
+                        onCloseLanShare = onCloseLanShare,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1355,6 +1356,7 @@ private fun PlayerOverlayPanelContent(
     onCastToggleIncludeSubtitle: (Boolean) -> Unit,
     onCopyLanLink: () -> Unit,
     onShareLanLink: () -> Unit,
+    onCloseLanShare: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
     when (sheet) {
@@ -1416,6 +1418,7 @@ private fun PlayerOverlayPanelContent(
                 onToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
                 onCopyLanLink = onCopyLanLink,
                 onShareLanLink = onShareLanLink,
+                onCloseLanShare = onCloseLanShare,
             )
         }
         PlayerOverlaySheet.More -> {

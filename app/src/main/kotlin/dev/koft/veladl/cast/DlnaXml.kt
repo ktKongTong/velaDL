@@ -36,7 +36,7 @@ object DlnaXml {
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
-        return "%02d:%02d:%02d".format(hours, minutes, seconds)
+        return "%02d:%02d:%02d".format(java.util.Locale.US, hours, minutes, seconds)
     }
 
     fun parseDlnaTimeMs(raw: String?): Long {
@@ -62,11 +62,11 @@ object DlnaXml {
     ): String {
         val safeTitle = escapeXml(title.ifBlank { "Video" })
         val safeMediaUrl = escapeXml(mediaUrl)
-        val safeMime = escapeXml(mimeType.ifBlank { "video/mp4" })
+        val effectiveMime = mimeType.ifBlank { "video/mp4" }
         val sizeAttr = if (sizeBytes > 0L) " size=\"$sizeBytes\"" else ""
         val dlnaFeatures =
             "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-        val protocolInfo = escapeXml("http-get:*:$mimeType:$dlnaFeatures")
+        val protocolInfo = escapeXml("http-get:*:$effectiveMime:$dlnaFeatures")
 
         val subtitleXml = if (subtitle != null && subtitle.url.isNotBlank()) {
             val safeSubUrl = escapeXml(subtitle.url)

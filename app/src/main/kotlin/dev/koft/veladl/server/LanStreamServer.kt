@@ -35,7 +35,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.min
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -56,12 +58,12 @@ data class LanStreamServerStatus(
  * - Accepts clients only from private RFC1918 / link-local addresses (plus loopback when
  *   explicitly enabled in JVM unit tests).
  * - Requires a fresh 128-bit random token per session, invalidated immediately on [stop].
- * - Serves local files and subtitles strictly from session-registered whitelist IDs.
+ * - Serves task streams, local files, and subtitles strictly from session-registered opaque whitelist IDs.
  *
  * Supports:
- * - `/cast/<token>/stream/<infoHash>/<fileIndex>/<fileName>` (downloading tasks via
+ * - `/cast/<token>/stream/<streamId>/<fileName>` (downloading tasks via
  *   `RangeReadable`, completed local files via `RandomAccessFile`, or transparent HTTP Range
- *   reverse-proxy when an engine plugin exposes a loopback `StreamUrlProvider`).
+ *   reverse-proxy when an external engine exposes a loopback `StreamUrlProvider`).
  * - `/cast/<token>/file/<fileId>/<fileName>` (completed local video files).
  * - `/cast/<token>/sub/<subId>/<fileName>` (external/companion subtitle files).
  */
@@ -81,8 +83,16 @@ class LanStreamServer(
     private var acceptThread: Thread? = null
     private var executor: ExecutorService? = null
 
+    private val registeredStreams = ConcurrentHashMap<String, RegisteredStream>()
     private val registeredFiles = ConcurrentHashMap<String, File>()
     private val registeredSubtitles = ConcurrentHashMap<String, RegisteredSubtitle>()
+    private val activeStreamSeq = ConcurrentHashMap<String, AtomicLong>()
+
+    private data class RegisteredStream(
+        val infoHash: String,
+        val fileIndex: Int,
+        val fileName: String,
+    )
 
     private data class RegisteredSubtitle(
         val file: File,
@@ -174,8 +184,14 @@ class LanStreamServer(
 
     fun registerTaskStreamUrl(infoHash: String, fileIndex: Int, fileName: String): Result<String> {
         val started = ensureStarted().getOrElse { return Result.failure(it) }
+        val id = generateToken().take(16)
+        registeredStreams[id] = RegisteredStream(
+            infoHash = infoHash.lowercase(),
+            fileIndex = fileIndex,
+            fileName = fileName,
+        )
         val encoded = encodePathSegment(fileName)
-        val url = "http://${started.host}:${started.port}/cast/${started.token}/stream/${infoHash.lowercase()}/$fileIndex/$encoded"
+        val url = "http://${started.host}:${started.port}/cast/${started.token}/stream/$id/$encoded"
         _status.value = _status.value.copy(activeStreamUrl = url)
         return Result.success(url)
     }
@@ -209,16 +225,20 @@ class LanStreamServer(
     }
 
     fun clearRegisteredRoutes() {
+        registeredStreams.clear()
         registeredFiles.clear()
         registeredSubtitles.clear()
+        activeStreamSeq.clear()
     }
 
     @Synchronized
     fun stop() {
         runningFlag.store(false)
         sessionToken = ""
+        registeredStreams.clear()
         registeredFiles.clear()
         registeredSubtitles.clear()
+        activeStreamSeq.clear()
         closeQuietly(serverSocket)
         serverSocket = null
         executor?.shutdownNow()
@@ -286,12 +306,14 @@ class LanStreamServer(
 
                     val keepConnection = when (segments[2]) {
                         "stream" -> handleTaskStream(
-                            segments = segments,
+                            streamId = segments[3],
+                            fallbackName = segments.getOrNull(4)?.let(::decodePathSegment),
                             method = method,
                             rangeHeader = rangeHeader,
                             keepAlive = keepAlive,
                             output = output,
-                            isCancelled = isCancelled,
+                            client = client,
+                            connectionAborted = connectionAborted,
                             onAbort = { connectionAborted.store(true) },
                         )
                         "file" -> handleRegisteredFile(
@@ -334,26 +356,28 @@ class LanStreamServer(
     }
 
     private fun handleTaskStream(
-        segments: List<String>,
+        streamId: String,
+        fallbackName: String?,
         method: String,
         rangeHeader: String?,
         keepAlive: Boolean,
         output: Sink,
-        isCancelled: () -> Boolean,
+        client: Socket,
+        connectionAborted: AtomicBoolean,
         onAbort: () -> Unit,
     ): Boolean {
-        if (segments.size < 5) {
-            writeSimpleResponse(output, 400, "Bad Request")
+        val registered = registeredStreams[streamId]
+        if (registered == null) {
+            writeSimpleResponse(output, 404, "Not Found")
             return false
         }
-        val infoHash = segments[3].lowercase()
-        val fileIndex = segments[4].toIntOrNull()
-        if (fileIndex == null) {
-            writeSimpleResponse(output, 400, "Bad Request")
-            return false
-        }
-        val fileName = segments.getOrNull(5)?.let(::decodePathSegment) ?: "video.mp4"
+        val infoHash = registered.infoHash
+        val fileIndex = registered.fileIndex
+        val fileName = fallbackName?.takeIf { it.isNotBlank() } ?: registered.fileName.ifBlank { "video.mp4" }
         val mimeType = guessVideoMimeType(fileName)
+        val baseCancelled = {
+            !runningFlag.load() || client.isClosed || connectionAborted.load()
+        }
 
         // Check completed local file or engine-hosted StreamUrlProvider first.
         val task = runBlocking { downloadTaskManager.getTaskSnapshotForStreaming(infoHash) }
@@ -370,7 +394,7 @@ class LanStreamServer(
                     rangeHeader = rangeHeader,
                     keepAlive = keepAlive,
                     output = output,
-                    isCancelled = isCancelled,
+                    isCancelled = baseCancelled,
                     onAbort = onAbort,
                 )
             }
@@ -383,7 +407,7 @@ class LanStreamServer(
                     rangeHeader = rangeHeader,
                     keepAlive = keepAlive,
                     output = output,
-                    isCancelled = isCancelled,
+                    isCancelled = baseCancelled,
                     onAbort = onAbort,
                 )
             }
@@ -402,6 +426,26 @@ class LanStreamServer(
         }
 
         val contentLength = end - start + 1L
+        // Isolate small metadata probes (e.g. moov/cues) so they do not supersede active playback,
+        // while large/open-ended seek reads preempt stale range loops waiting on torrent pieces.
+        val isBoundedProbe = isPartial &&
+            contentLength <= SMALL_PROBE_MAX_BYTES &&
+            totalLength > SMALL_PROBE_MAX_BYTES * 2
+        val streamKey = "$infoHash:$fileIndex"
+        val seqHolder: AtomicLong?
+        val mySeq: Long?
+        if (method == "GET" && !isBoundedProbe) {
+            val holder = activeStreamSeq.computeIfAbsent(streamKey) { AtomicLong(0L) }
+            seqHolder = holder
+            mySeq = holder.incrementAndFetch()
+        } else {
+            seqHolder = null
+            mySeq = null
+        }
+        val isCancelled = {
+            baseCancelled() || (seqHolder != null && mySeq != null && seqHolder.load() != mySeq)
+        }
+
         var remoteMirrorPair: Pair<Call, Response>? = null
         var initialBytes: ByteArray? = null
 
@@ -597,8 +641,8 @@ class LanStreamServer(
     }
 
     /**
-     * Transparently reverse-proxies an engine plugin's self-hosted loopback stream URL
-     * (e.g., Xunlei `StreamUrlProvider` listening on `127.0.0.1`) to the LAN TV client
+     * Transparently reverse-proxies an external engine's self-hosted loopback stream URL
+     * (`StreamUrlProvider` listening on `127.0.0.1`) to the LAN TV client
      * without requiring any change to `:engine-api`.
      */
     private fun proxyLoopbackStream(
@@ -615,6 +659,7 @@ class LanStreamServer(
             .url(upstreamUrl)
             .method(method, null)
             .header("User-Agent", "velaDL/1.0 (Android)")
+            .header("Accept-Encoding", "identity")
         if (!rangeHeader.isNullOrBlank()) {
             reqBuilder.header("Range", rangeHeader)
         }
@@ -673,7 +718,9 @@ class LanStreamServer(
                     sent += read.toLong()
                 }
                 output.flush()
-                upstreamContentLength < 0L || sent >= upstreamContentLength
+                // When Content-Length is unknown we emitted `Connection: close`, so return false
+                // to close the client socket immediately instead of hanging keep-alive reads.
+                upstreamContentLength >= 0L && sent >= upstreamContentLength
             }
         } catch (_: Throwable) {
             onAbort()
@@ -940,6 +987,7 @@ class LanStreamServer(
             "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00D00000000000000000000000000000"
 
         private const val STREAM_CHUNK_BYTES = 256 * 1024
+        private const val SMALL_PROBE_MAX_BYTES = 2L * 1024L * 1024L
         private const val LOCAL_FILE_BUFFER_BYTES = 64 * 1024
         private const val SOCKET_SO_TIMEOUT_MS = 40_000
         private const val INITIAL_PROBE_TIMEOUT_MS = 20_000L
