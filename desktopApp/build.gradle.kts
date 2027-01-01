@@ -194,6 +194,13 @@ compose.desktop {
             "-Dfile.encoding=UTF-8",
             "--enable-native-access=ALL-UNNAMED",
             "-XX:ErrorFile=/tmp/velaDL-hs_err_%p.log",
+            "-Xmx384m",
+            "-XX:ReservedCodeCacheSize=64m",
+            "-XX:+UseG1GC",
+            "-XX:G1PeriodicGCInterval=30000",
+            "-XX:MinHeapFreeRatio=15",
+            "-XX:MaxHeapFreeRatio=30",
+            "-Dskiko.gpu.resourceCacheLimit=67108864",
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)

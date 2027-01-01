@@ -97,9 +97,10 @@ fun PlatformSystemBarsEffect(darkTheme: Boolean) {
     // Desktop windows use native title bar chrome; no mobile status/navigation bars to tint.
 }
 
-fun platformCreateHighlightShader(): PlatformHighlightShader? = runCatching {
-    val effect = RuntimeEffect.makeForShader(
-        """
+private val highlightRuntimeEffect: RuntimeEffect? by lazy {
+    runCatching {
+        RuntimeEffect.makeForShader(
+            """
 uniform float2 size;
 uniform half4 color;
 uniform float radius;
@@ -110,7 +111,13 @@ half4 main(float2 coord) {
     float intensity = smoothstep(radius, radius * 0.5, dist);
     return color * intensity;
 }""",
-    )
+        )
+    }.getOrNull()
+}
+
+private val sharedHighlightShader: PlatformHighlightShader? by lazy {
+    val effect = highlightRuntimeEffect ?: return@lazy null
+    val builder = RuntimeShaderBuilder(effect)
     object : PlatformHighlightShader {
         override fun buildBrush(
             width: Float,
@@ -120,16 +127,18 @@ half4 main(float2 coord) {
             positionX: Float,
             positionY: Float,
         ): ShaderBrush {
-            val builder = RuntimeShaderBuilder(effect)
-            builder.uniform("size", width, height)
+            val safeWidth = width.coerceAtLeast(0f)
+            val safeHeight = height.coerceAtLeast(0f)
+            val safeRadius = radius.coerceAtLeast(1e-3f)
+            builder.uniform("size", safeWidth, safeHeight)
             val ext = color.convert(ColorSpaces.ExtendedSrgb)
             val a = ext.alpha
             builder.uniform("color", ext.red * a, ext.green * a, ext.blue * a, a)
-            builder.uniform("radius", radius)
+            builder.uniform("radius", safeRadius)
             builder.uniform(
                 "position",
-                positionX.fastCoerceIn(0f, width),
-                positionY.fastCoerceIn(0f, height),
+                positionX.fastCoerceIn(0f, safeWidth),
+                positionY.fastCoerceIn(0f, safeHeight),
             )
             return object : ShaderBrush() {
                 override fun createShader(size: Size): androidx.compose.ui.graphics.Shader =
@@ -137,7 +146,9 @@ half4 main(float2 coord) {
             }
         }
     }
-}.getOrNull()
+}
+
+fun platformCreateHighlightShader(): PlatformHighlightShader? = sharedHighlightShader
 
 fun platformDecodeImageBitmap(bytes: ByteArray, maxTargetPx: Int = 0): ImageBitmap? = runCatching {
     if (bytes.isEmpty()) return null
@@ -243,10 +254,13 @@ private fun readClasspathBytes(path: String): ByteArray? =
     DesktopPlatformActions::class.java.classLoader.getResourceAsStream(path)?.use { it.readBytes() }
 
 @Composable
-private fun rememberClasspathPainter(resourcePath: String): Painter? {
-    val bitmap = remember(resourcePath) {
-        classpathResourceCache[resourcePath] ?: readClasspathBytes(resourcePath)?.let { bytes ->
-            platformDecodeImageBitmap(bytes)?.also { classpathResourceCache[resourcePath] = it }
+private fun rememberClasspathPainter(resourcePath: String, maxTargetPx: Int = 0): Painter? {
+    val cacheKey = if (maxTargetPx > 0) "$resourcePath@$maxTargetPx" else resourcePath
+    val bitmap = remember(cacheKey) {
+        classpathResourceCache[cacheKey] ?: readClasspathBytes(resourcePath)?.let { bytes ->
+            platformDecodeImageBitmap(bytes, maxTargetPx = maxTargetPx)?.also {
+                classpathResourceCache[cacheKey] = it
+            }
         }
     }
     return bitmap?.let { remember(it) { BitmapPainter(it) } }
@@ -265,7 +279,7 @@ private fun presetBackgroundResourcePath(id: String): String? = when (id) {
 @Composable
 fun platformPresetBackgroundPainter(id: String): Painter? {
     val path = presetBackgroundResourcePath(id) ?: return null
-    return rememberClasspathPainter(path)
+    return rememberClasspathPainter(path, maxTargetPx = 512)
 }
 
 fun platformReadPresetBackgroundBytes(id: String): ByteArray? {

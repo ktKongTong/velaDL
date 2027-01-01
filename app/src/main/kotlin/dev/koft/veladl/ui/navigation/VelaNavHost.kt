@@ -387,7 +387,7 @@ fun VelaAppShell(
 
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 2,
+                    beyondViewportPageCount = if (useSideRail) 0 else 2,
                     userScrollEnabled = !isDetailInTree && !useSideRail,
                     modifier = Modifier
                         .fillMaxSize()
