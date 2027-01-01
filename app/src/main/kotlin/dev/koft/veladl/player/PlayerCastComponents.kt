@@ -1,8 +1,16 @@
 package dev.koft.veladl.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +39,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
@@ -58,15 +68,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +95,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.koft.veladl.cast.CastDevice
 import dev.koft.veladl.cast.CastTransportState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -400,9 +425,88 @@ internal fun CastPanelContent(
     }
 }
 
+private data class CastDoubleTapFeedback(
+    val zone: Int,
+    val timestampMs: Long,
+    val targetPlaying: Boolean,
+)
+
+internal enum class CastDragGestureMode {
+    NONE,
+    IGNORED,
+    SEEK,
+    VOLUME,
+}
+
+internal object CastRemoteGestures {
+    fun resolveDragMode(
+        dragDeltaX: Float,
+        dragDeltaY: Float,
+        durationMs: Long,
+        supportsVolume: Boolean,
+        canScrollVertically: Boolean,
+    ): CastDragGestureMode {
+        return if (abs(dragDeltaX) >= abs(dragDeltaY)) {
+            if (durationMs > 0L) CastDragGestureMode.SEEK else CastDragGestureMode.IGNORED
+        } else {
+            if (supportsVolume && !canScrollVertically) {
+                CastDragGestureMode.VOLUME
+            } else {
+                CastDragGestureMode.IGNORED
+            }
+        }
+    }
+
+    fun computeSeekTargetAndDelta(
+        startPositionMs: Long,
+        dragDeltaX: Float,
+        widthPx: Float,
+        durationMs: Long,
+    ): Pair<Long, Long>? {
+        if (widthPx <= 0f || durationMs <= 0L) return null
+        val safeStart = startPositionMs.coerceIn(0L, durationMs)
+        val rawDelta = PlayerGestures.computeSeekDeltaMs(
+            dragDeltaX = dragDeltaX,
+            widthPx = widthPx,
+            durationMs = durationMs,
+        )
+        val target = (safeStart + rawDelta).coerceIn(0L, durationMs)
+        return target to (target - safeStart)
+    }
+
+    fun computeVolumeNorm(
+        startVolumePercent: Int,
+        dragDeltaY: Float,
+        heightPx: Float,
+    ): Float {
+        val startNorm = startVolumePercent.coerceIn(0, 100) / 100f
+        return (startNorm + PlayerGestures.computeVerticalDelta(dragDeltaY, heightPx))
+            .coerceIn(0f, 1f)
+    }
+
+    fun computeVolumePercent(
+        startVolumePercent: Int,
+        dragDeltaY: Float,
+        heightPx: Float,
+    ): Int = (computeVolumeNorm(startVolumePercent, dragDeltaY, heightPx) * 100f)
+        .roundToInt()
+        .coerceIn(0, 100)
+
+    fun buildGestureHint(durationMs: Long, supportsVolume: Boolean): String {
+        val canSeek = durationMs > 0L
+        return when {
+            canSeek && supportsVolume -> "左右滑动调进度 · 上下滑动调音量 · 双击快进/快退"
+            canSeek -> "左右滑动调进度 · 双击快进/快退"
+            supportsVolume -> "上下滑动调音量 · 双击快进/快退"
+            else -> "双击左/中/右侧可快退、播停或快进"
+        }
+    }
+}
+
 @Composable
 internal fun CastRemoteOverlay(
     state: PlayerUiState,
+    gesturesEnabled: Boolean = true,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -413,6 +517,10 @@ internal fun CastRemoteOverlay(
     onCopyLanLink: () -> Unit,
     onStopCast: () -> Unit,
 ) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
     val session = state.cast.session
     val deviceName = session.device?.friendlyName.orEmpty().ifBlank { "投屏设备" }
     val statusLabel = when {
@@ -424,19 +532,66 @@ internal fun CastRemoteOverlay(
 
     var isSeeking by remember { mutableStateOf(false) }
     var seekSliderValue by remember { mutableFloatStateOf(0f) }
-    val durationMs = session.durationMs.coerceAtLeast(0L)
-    val effectivePositionMs = if (isSeeking && durationMs > 0L) {
-        (seekSliderValue * durationMs).roundToLong()
-    } else {
-        session.positionMs.coerceAtLeast(0L)
+
+    // Live gesture HUD states
+    var dragSeekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var dragSeekDurationMs by remember { mutableLongStateOf(0L) }
+    var dragVolumePercent by remember { mutableStateOf<Int?>(null) }
+    var volumeHudNorm by remember { mutableStateOf<Float?>(null) }
+    var volumeHideJob by remember { mutableStateOf<Job?>(null) }
+    var doubleTapFeedback by remember { mutableStateOf<CastDoubleTapFeedback?>(null) }
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapZone by remember { mutableIntStateOf(Int.MIN_VALUE) }
+
+    LaunchedEffect(doubleTapFeedback) {
+        if (doubleTapFeedback != null) {
+            delay(650L)
+            doubleTapFeedback = null
+        }
     }
-    val sliderFraction = if (durationMs > 0L) {
-        (if (isSeeking) seekSliderValue else (session.positionMs.toFloat() / durationMs.toFloat())).coerceIn(0f, 1f)
+
+    val edgeGuardPx = with(density) { 24.dp.toPx() }
+    val touchSlopPx = with(density) { 12.dp.toPx() }
+
+    val portraitScrollState = rememberScrollState()
+    val landscapeScrollState = rememberScrollState()
+
+    val latestSession by rememberUpdatedState(session)
+    val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+    val latestOnSeekBy by rememberUpdatedState(onSeekBy)
+    val latestOnSetVolume by rememberUpdatedState(onSetVolume)
+
+    val durationMs = session.durationMs.coerceAtLeast(0L)
+    val activeGestureSeekMs = dragSeekPreviewMs
+    val effectiveDurationMs = if (activeGestureSeekMs != null && dragSeekDurationMs > 0L) {
+        dragSeekDurationMs
+    } else {
+        durationMs
+    }
+    val effectivePositionMs = when {
+        activeGestureSeekMs != null -> activeGestureSeekMs
+        isSeeking && durationMs > 0L -> (seekSliderValue * durationMs).roundToLong()
+        else -> session.positionMs.coerceAtLeast(0L)
+    }
+    val sliderFraction = if (effectiveDurationMs > 0L) {
+        when {
+            activeGestureSeekMs != null -> (activeGestureSeekMs.toFloat() / effectiveDurationMs.toFloat())
+            isSeeking -> seekSliderValue
+            else -> (session.positionMs.toFloat() / effectiveDurationMs.toFloat())
+        }.coerceIn(0f, 1f)
     } else {
         0f
     }
 
     val mediaTitle = state.title.ifBlank { state.fileName }
+    val gestureHint = remember(durationMs > 0L, session.supportsVolume) {
+        CastRemoteGestures.buildGestureHint(
+            durationMs = durationMs,
+            supportsVolume = session.supportsVolume,
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -451,8 +606,198 @@ internal fun CastRemoteOverlay(
             .navigationBarsPadding(),
     ) {
         val isCompactLandscape = maxHeight < 520.dp && maxWidth >= 520.dp
+        val latestCanScrollVertically by rememberUpdatedState(
+            if (isCompactLandscape) landscapeScrollState.maxValue > 0 else portraitScrollState.maxValue > 0,
+        )
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(
+                    gesturesEnabled,
+                    session.device?.id,
+                    session.media?.taskId,
+                    session.media?.fileIndex,
+                    edgeGuardPx,
+                    touchSlopPx,
+                ) {
+                    if (!gesturesEnabled) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        if (PlayerGestures.isInEdgeGuardZone(down.position.x, w, edgeGuardPx)) {
+                            return@awaitEachGesture
+                        }
+
+                        var dragMode = CastDragGestureMode.NONE
+                        var seekStartMs = latestSession.positionMs.coerceAtLeast(0L)
+                        var seekDurationMs = latestSession.durationMs.coerceAtLeast(0L)
+                        var startVolumePercent = latestSession.volumePercent.coerceIn(0, 100)
+                        var lastVolumeNorm = startVolumePercent / 100f
+                        var pointerEnded = false
+                        var childConsumed = false
+                        var committedNormalRelease = false
+
+                        try {
+                            while (!pointerEnded) {
+                                val ev = awaitPointerEvent(PointerEventPass.Main)
+                                if (ev.changes.count { it.pressed } >= 2) {
+                                    // Abort cleanly on multi-touch without committing seek/volume.
+                                    break
+                                }
+                                val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed) {
+                                    childConsumed = true
+                                    break
+                                }
+
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+
+                                if (dragMode == CastDragGestureMode.NONE) {
+                                    if (!change.pressed) {
+                                        pointerEnded = true
+                                        break
+                                    }
+                                    if (hypot(dx, dy) > touchSlopPx) {
+                                        val nextMode = CastRemoteGestures.resolveDragMode(
+                                            dragDeltaX = dx,
+                                            dragDeltaY = dy,
+                                            durationMs = latestSession.durationMs.coerceAtLeast(0L),
+                                            supportsVolume = latestSession.supportsVolume,
+                                            canScrollVertically = latestCanScrollVertically,
+                                        )
+                                        dragMode = nextMode
+                                        if (nextMode != CastDragGestureMode.IGNORED) {
+                                            change.consume()
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        when (nextMode) {
+                                            CastDragGestureMode.SEEK -> {
+                                                seekStartMs = latestSession.positionMs.coerceAtLeast(0L)
+                                                seekDurationMs = latestSession.durationMs.coerceAtLeast(0L)
+                                                dragSeekDurationMs = seekDurationMs
+                                                dragSeekPreviewMs = seekStartMs
+                                                dragSeekDeltaMs = 0L
+                                            }
+                                            CastDragGestureMode.VOLUME -> {
+                                                volumeHideJob?.cancel()
+                                                volumeHideJob = null
+                                                startVolumePercent = latestSession.volumePercent.coerceIn(0, 100)
+                                                lastVolumeNorm = startVolumePercent / 100f
+                                                dragVolumePercent = startVolumePercent
+                                                volumeHudNorm = lastVolumeNorm
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                } else {
+                                    if (dragMode != CastDragGestureMode.IGNORED) {
+                                        change.consume()
+                                    }
+                                    when (dragMode) {
+                                        CastDragGestureMode.SEEK -> {
+                                            val result = CastRemoteGestures.computeSeekTargetAndDelta(
+                                                startPositionMs = seekStartMs,
+                                                dragDeltaX = dx,
+                                                widthPx = w,
+                                                durationMs = seekDurationMs,
+                                            )
+                                            if (result != null) {
+                                                dragSeekPreviewMs = result.first
+                                                dragSeekDeltaMs = result.second
+                                            }
+                                        }
+                                        CastDragGestureMode.VOLUME -> {
+                                            val nextNorm = CastRemoteGestures.computeVolumeNorm(
+                                                startVolumePercent = startVolumePercent,
+                                                dragDeltaY = dy,
+                                                heightPx = h,
+                                            )
+                                            lastVolumeNorm = nextNorm
+                                            dragVolumePercent = (nextNorm * 100f).roundToInt().coerceIn(0, 100)
+                                            volumeHudNorm = nextNorm
+                                        }
+                                        else -> Unit
+                                    }
+                                    if (!change.pressed) {
+                                        pointerEnded = true
+                                    }
+                                }
+                            }
+
+                            if (!pointerEnded || childConsumed) {
+                                return@awaitEachGesture
+                            }
+
+                            committedNormalRelease = true
+                            when (dragMode) {
+                                CastDragGestureMode.NONE -> {
+                                    val now = System.currentTimeMillis()
+                                    val zone = PlayerGestures.resolveDoubleTapZone(down.position.x, w)
+                                    if (zone == lastTapZone && (now - lastTapTimeMs) <= DOUBLE_TAP_WINDOW_MS) {
+                                        lastTapTimeMs = 0L
+                                        lastTapZone = Int.MIN_VALUE
+                                        when (zone) {
+                                            -1 -> {
+                                                latestOnSeekBy(-10_000L)
+                                                doubleTapFeedback = CastDoubleTapFeedback(-1, now, latestSession.isPlaying)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            1 -> {
+                                                latestOnSeekBy(10_000L)
+                                                doubleTapFeedback = CastDoubleTapFeedback(1, now, latestSession.isPlaying)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            else -> {
+                                                val targetPlaying = !latestSession.isPlaying
+                                                latestOnTogglePlayPause()
+                                                doubleTapFeedback = CastDoubleTapFeedback(0, now, targetPlaying)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    } else {
+                                        lastTapTimeMs = now
+                                        lastTapZone = zone
+                                    }
+                                }
+                                CastDragGestureMode.SEEK -> {
+                                    val target = dragSeekPreviewMs
+                                    dragSeekPreviewMs = null
+                                    dragSeekDeltaMs = 0L
+                                    dragSeekDurationMs = 0L
+                                    if (target != null) {
+                                        latestOnSeekTo(target)
+                                    }
+                                }
+                                CastDragGestureMode.VOLUME -> {
+                                    val targetVol = (lastVolumeNorm * 100f).roundToInt().coerceIn(0, 100)
+                                    latestOnSetVolume(targetVol)
+                                    dragVolumePercent = null
+                                    volumeHideJob?.cancel()
+                                    volumeHideJob = scope.launch {
+                                        delay(450L)
+                                        volumeHudNorm = null
+                                    }
+                                }
+                                CastDragGestureMode.IGNORED -> Unit
+                            }
+                        } finally {
+                            if (!committedNormalRelease) {
+                                dragSeekPreviewMs = null
+                                dragSeekDeltaMs = 0L
+                                dragSeekDurationMs = 0L
+                                dragVolumePercent = null
+                                volumeHideJob?.cancel()
+                                volumeHideJob = null
+                                volumeHudNorm = null
+                            }
+                        }
+                    }
+                },
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
             // Minimal top bar
             Row(
                 modifier = Modifier
@@ -540,6 +885,12 @@ internal fun CastRemoteOverlay(
                             color = Color.White.copy(alpha = 0.64f),
                             fontSize = 12.sp,
                         )
+                        Text(
+                            text = gestureHint,
+                            color = Color.White.copy(alpha = 0.42f),
+                            fontSize = 10.sp,
+                            textAlign = TextAlign.Center,
+                        )
                         if (!session.errorMessage.isNullOrBlank()) {
                             Text(
                                 text = session.errorMessage,
@@ -556,13 +907,13 @@ internal fun CastRemoteOverlay(
                     Column(
                         modifier = Modifier
                             .weight(1.1f)
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(landscapeScrollState),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CastSeekSection(
                             sliderFraction = sliderFraction,
-                            durationMs = durationMs,
+                            durationMs = effectiveDurationMs,
                             effectivePositionMs = effectivePositionMs,
                             compact = true,
                             onSeekChange = { ratio ->
@@ -585,6 +936,7 @@ internal fun CastRemoteOverlay(
                         if (session.supportsVolume) {
                             CastVolumeRow(
                                 volumePercent = session.volumePercent,
+                                overrideVolumePercent = dragVolumePercent,
                                 compact = true,
                                 onSetVolume = onSetVolume,
                             )
@@ -604,7 +956,7 @@ internal fun CastRemoteOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(portraitScrollState),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -669,7 +1021,7 @@ internal fun CastRemoteOverlay(
                         }
                         CastSeekSection(
                             sliderFraction = sliderFraction,
-                            durationMs = durationMs,
+                            durationMs = effectiveDurationMs,
                             effectivePositionMs = effectivePositionMs,
                             compact = false,
                             onSeekChange = { ratio ->
@@ -692,6 +1044,7 @@ internal fun CastRemoteOverlay(
                         if (session.supportsVolume) {
                             CastVolumeRow(
                                 volumePercent = session.volumePercent,
+                                overrideVolumePercent = dragVolumePercent,
                                 compact = false,
                                 onSetVolume = onSetVolume,
                             )
@@ -704,6 +1057,137 @@ internal fun CastRemoteOverlay(
                             onCopyLanLink = onCopyLanLink,
                             onStopCast = onStopCast,
                         )
+                        Text(
+                            text = gestureHint,
+                            color = Color.White.copy(alpha = 0.42f),
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+
+            // Seek preview HUD pill for horizontal drag gesture.
+            val seekPreview = dragSeekPreviewMs
+            AnimatedVisibility(
+                visible = seekPreview != null,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                if (seekPreview != null && effectiveDurationMs > 0L) {
+                    val progress = (seekPreview.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.78f),
+                        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 164.dp)
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = PlayerGestures.formatSignedDeltaTime(dragSeekDeltaMs),
+                                color = MaterialTheme.colorScheme.primary,
+                                style = TextStyle(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                            Text(
+                                text = "${PlayerGestures.formatPlayerTime(seekPreview)} / ${PlayerGestures.formatPlayerTime(effectiveDurationMs)}",
+                                color = Color.White,
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(124.dp)
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progress)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cast volume HUD pill for vertical drag gesture.
+            val vVal = volumeHudNorm
+            AnimatedVisibility(
+                visible = vVal != null,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(160)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 32.dp),
+            ) {
+                if (vVal != null) {
+                    val icon = when {
+                        vVal <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeMute
+                        vVal < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+                        else -> Icons.AutoMirrored.Rounded.VolumeUp
+                    }
+                    VerticalValueHud(
+                        icon = icon,
+                        value = vVal,
+                        label = "${(vVal * 100f).roundToInt()}%",
+                    )
+                }
+            }
+
+            // Double-tap seek / play-pause pulse indicator.
+            val dt = doubleTapFeedback
+            AnimatedVisibility(
+                visible = dt != null,
+                enter = fadeIn(tween(100)) + scaleIn(initialScale = 0.85f),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.align(
+                    when (dt?.zone) {
+                        -1 -> Alignment.CenterStart
+                        1 -> Alignment.CenterEnd
+                        else -> Alignment.Center
+                    },
+                ),
+            ) {
+                if (dt != null) {
+                    val (icon, text) = when (dt.zone) {
+                        -1 -> Icons.Rounded.FastRewind to "-10s"
+                        1 -> Icons.Rounded.FastForward to "+10s"
+                        else -> (if (dt.targetPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause) to
+                            (if (dt.targetPlaying) "播放" else "暂停")
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .padding(horizontal = 40.dp)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -824,12 +1308,14 @@ private fun CastTransportRow(
 @Composable
 private fun CastVolumeRow(
     volumePercent: Int,
+    overrideVolumePercent: Int? = null,
     compact: Boolean,
     onSetVolume: (Int) -> Unit,
 ) {
     var volSlider by remember(volumePercent) {
         mutableFloatStateOf(volumePercent.toFloat())
     }
+    val displayedVolume = overrideVolumePercent?.toFloat() ?: volSlider
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -844,7 +1330,7 @@ private fun CastVolumeRow(
             modifier = Modifier.size(if (compact) 18.dp else 20.dp),
         )
         Slider(
-            value = volSlider,
+            value = displayedVolume,
             valueRange = 0f..100f,
             onValueChange = { volSlider = it },
             onValueChangeFinished = { onSetVolume(volSlider.roundToInt()) },
@@ -858,7 +1344,7 @@ private fun CastVolumeRow(
             ),
         )
         Text(
-            text = "${volSlider.roundToInt()}%",
+            text = "${displayedVolume.roundToInt()}%",
             color = Color.White.copy(alpha = 0.72f),
             style = TextStyle(fontSize = if (compact) 11.sp else 12.sp, fontFeatureSettings = "tnum"),
             modifier = Modifier.width(34.dp),

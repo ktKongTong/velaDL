@@ -1115,6 +1115,7 @@ fun PlayerScreen(
             if (state.cast.isConnected) {
                 CastRemoteOverlay(
                     state = state,
+                    gesturesEnabled = !state.isInPipMode && activeSheet == null,
                     onBack = onBack,
                     onTogglePlayPause = onCastTogglePlayPause,
                     onSeekTo = onCastSeekTo,
@@ -2331,7 +2332,7 @@ private fun LongPressLockTarget(
 }
 
 @Composable
-private fun VerticalValueHud(
+internal fun VerticalValueHud(
     icon: ImageVector,
     value: Float,
     label: String,
@@ -3860,4 +3861,4 @@ private fun MorePanelContent(
 }
 
 private const val LONG_PRESS_TIMEOUT_MS = 320L
-private const val DOUBLE_TAP_WINDOW_MS = 260L
+internal const val DOUBLE_TAP_WINDOW_MS = 260L
