@@ -33,12 +33,15 @@ import dev.koft.veladl.data.remote.metadata.TmdbMetadataClient
 import dev.koft.veladl.data.remote.metadata.TmdbMetadataProvider
 import dev.koft.veladl.data.repository.SearchRepositoryImpl
 import dev.koft.veladl.data.repository.TaskRepositoryImpl
+import dev.koft.veladl.data.update.AppUpdateChecker
+import dev.koft.veladl.data.update.selectPreferredDesktopAsset
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.data.DesktopSettingsStore
 import dev.koft.veladl.desktop.engine.DesktopTorrentPlatformEnv
 import dev.koft.veladl.desktop.platform.DesktopPlatformInfo
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
 import dev.koft.veladl.desktop.platform.DesktopPlatformServices
+import dev.koft.veladl.desktop.update.DesktopAppUpdatePort
 import dev.koft.veladl.domain.event.AppNoticeChannel
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
 import dev.koft.veladl.domain.repository.SearchRepository
@@ -62,6 +65,7 @@ import dev.koft.veladl.resolver.LocalTorrentLinkResolver
 import dev.koft.veladl.resolver.MagnetLinkResolver
 import dev.koft.veladl.resolver.RemoteTorrentLinkResolver
 import dev.koft.veladl.ui.components.AppToastController
+import dev.koft.veladl.ui.platform.AppUpdatePort
 import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.ui.screens.SearchViewModel
@@ -302,6 +306,28 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             userAgent = "velaDL v${VelaAppBuildInfo.current.versionName}",
         )
     }
+    single {
+        val info = get<DesktopPlatformInfo>()
+        AppUpdateChecker(
+            okHttpClient = get(),
+            json = get(),
+            settingsRepository = get(),
+            currentVersionName = VelaAppBuildInfo.current.versionName,
+            currentReleaseTag = VelaAppBuildInfo.current.releaseTag,
+            assetSelector = { assets ->
+                selectPreferredDesktopAsset(assets, osName = info.osName, arch = info.arch)
+            },
+            allowReleaseWithoutAsset = true,
+        )
+    }
+    single<AppUpdatePort> {
+        val info = get<DesktopPlatformInfo>()
+        DesktopAppUpdatePort(
+            checker = get(),
+            okHttpClient = get(),
+            updatesDir = File(info.appDataDir, "cache/updates"),
+        )
+    }
     single<PlatformServices> {
         DesktopPlatformServices(
             platformInfo = get(),
@@ -310,6 +336,7 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             streamServer = get(),
             settingsRepository = get(),
             pluginRegistry = get(),
+            appUpdatePort = get(),
             okHttpClient = get(),
             json = get(),
         )

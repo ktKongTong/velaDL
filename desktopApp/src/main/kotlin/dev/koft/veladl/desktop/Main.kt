@@ -18,6 +18,7 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TrackerAutoSyncer
+import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.desktop.di.createDesktopModule
 import dev.koft.veladl.desktop.platform.DesktopOs
@@ -78,11 +79,15 @@ fun main() {
     platformInfo.defaultDownloadDir.mkdirs()
     DesktopPlatformPaths.fastResumeDir(platformInfo.appDataDir).mkdirs()
 
+    val resolvedVersion = System.getProperty("vela.app.version")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() }
+        ?: "0.3.0"
     VelaAppBuildInfo.current = AppBuildInfo(
-        versionName = "0.3.0",
+        versionName = resolvedVersion,
         versionCode = 30000,
         buildType = "desktop",
-        releaseTag = "v0.3.0-desktop",
+        releaseTag = "v$resolvedVersion-desktop",
         platformSummary = "${platformInfo.osName} ${platformInfo.osVersion} (${platformInfo.arch})",
     )
     ThemePresetStore.installBackend(DesktopThemeBackend(platformInfo.appDataDir))
@@ -104,6 +109,7 @@ fun main() {
     val taskManager = koin.get<DownloadTaskManager>()
     val trackerAutoSyncer = koin.get<TrackerAutoSyncer>()
     val streamServer = koin.get<LocalStreamServer>()
+    val appUpdateChecker = koin.get<AppUpdateChecker>()
     val settingsRepoRef = settingsRepo
 
     appScope.launch {
@@ -128,6 +134,8 @@ fun main() {
         }.onFailure { LOGGER.warning("Torrent engine start failed: ${it.message}") }
 
         trackerAutoSyncer.start(appScope)
+        runCatching { appUpdateChecker.checkAutomaticallyIfDue() }
+            .onFailure { LOGGER.warning("Auto update check failed: ${it.message}") }
     }
 
     appScope.launch {

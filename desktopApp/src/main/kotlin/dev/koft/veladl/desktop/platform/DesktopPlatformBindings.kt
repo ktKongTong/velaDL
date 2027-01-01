@@ -381,7 +381,7 @@ class DesktopPlatformActions(
 
     override val supportsDynamicColor: Boolean = false
     override val supportsDesktopWallpaperSync: Boolean = false
-    override val supportsAppUpdateInstall: Boolean = false
+    override val supportsAppUpdateInstall: Boolean = true
     override val supportsEnginePlugins: Boolean = false
     override val supportsStorageModeSwitch: Boolean = false
     override val supportsBuiltinPlayerToggle: Boolean = false

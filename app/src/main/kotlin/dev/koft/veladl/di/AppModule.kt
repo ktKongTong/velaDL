@@ -25,6 +25,7 @@ import dev.koft.veladl.data.remote.createAppHttpClient
 import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.backup.BackupManager
 import dev.koft.veladl.data.backup.WebDavClient
+import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.data.update.AppUpdateInstaller
 import dev.koft.veladl.data.remote.metadata.BangumiApiClient
@@ -137,7 +138,18 @@ val appModule = module {
     single { TrackerListClient(get()) }
     single { TorrentFileClient(get()) }
     single<RemoteTorrentFetcher> { get<TorrentFileClient>() }
-    single { AppUpdateChecker(get(), get(), get()) }
+    single {
+        AppUpdateChecker(
+            okHttpClient = get(),
+            json = get(),
+            settingsRepository = get(),
+            repo = BuildConfig.GITHUB_UPDATE_REPO,
+            releaseMirrorBaseUrls = listOf(BuildConfig.RELEASE_R2_BASE_URL),
+            currentVersionName = BuildConfig.VERSION_NAME,
+            currentReleaseTag = BuildConfig.RELEASE_TAG,
+            supportedAbisProvider = { android.os.Build.SUPPORTED_ABIS.toList() },
+        )
+    }
     single { AppUpdateInstaller(androidContext(), get()) }
     single { WebDavClient(get()) }
     single { BackupManager(androidContext(), get(), get(), get(), get()) }

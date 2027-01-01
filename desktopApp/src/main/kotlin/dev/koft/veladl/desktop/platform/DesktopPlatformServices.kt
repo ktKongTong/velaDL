@@ -21,7 +21,6 @@ import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.ui.platform.AppUpdatePort
 import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.ui.platform.EnginePluginPort
-import dev.koft.veladl.ui.platform.NoopAppUpdatePort
 import dev.koft.veladl.ui.platform.NoopEnginePluginPort
 import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
@@ -49,13 +48,13 @@ class DesktopPlatformServices(
     private val streamServer: LocalStreamServer,
     private val settingsRepository: SettingsRepository,
     private val pluginRegistry: PluginRegistry,
+    override val appUpdatePort: AppUpdatePort,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
 ) : PlatformServices {
 
     override val networkState: StateFlow<NetworkSnapshot> = MutableStateFlow(NetworkSnapshot.DESKTOP_DEFAULT)
     override val enginePluginPort: EnginePluginPort = NoopEnginePluginPort
-    override val appUpdatePort: AppUpdatePort = NoopAppUpdatePort
 
     private val webDavClient = WebDavClient(okHttpClient)
     private val webDavConfigState = MutableStateFlow(loadWebDavConfig())

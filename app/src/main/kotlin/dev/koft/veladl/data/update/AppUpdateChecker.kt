@@ -1,7 +1,5 @@
 package dev.koft.veladl.data.update
 
-import android.os.Build
-import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.domain.model.UpdateChannel
 import dev.koft.veladl.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -19,7 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Serializable
-internal data class GithubReleaseAssetDto(
+data class GithubReleaseAssetDto(
     val name: String = "",
     @SerialName("browser_download_url")
     val browserDownloadUrl: String = "",
@@ -135,20 +133,54 @@ internal fun selectPreferredApkAsset(
     return apkAssets.first()
 }
 
+fun selectPreferredDesktopAsset(
+    assets: List<GithubReleaseAssetDto>,
+    osName: String = System.getProperty("os.name").orEmpty(),
+    arch: String = System.getProperty("os.arch").orEmpty(),
+): GithubReleaseAssetDto? {
+    val httpsAssets = assets.filter {
+        it.browserDownloadUrl.startsWith("https://", ignoreCase = true)
+    }
+    if (httpsAssets.isEmpty()) return null
+    val lowerOs = osName.lowercase()
+    val lowerArch = arch.lowercase()
+    val isArm64 = lowerArch == "aarch64" || lowerArch == "arm64"
+    val extensions = when {
+        "mac" in lowerOs || "darwin" in lowerOs -> listOf(".dmg", ".pkg")
+        "win" in lowerOs -> listOf(".msi", ".exe")
+        "linux" in lowerOs -> listOf(".deb", ".appimage", ".tar.gz")
+        else -> return null
+    }
+    val archHints = if (isArm64) listOf("arm64", "aarch64") else listOf("x64", "x86_64", "amd64")
+    val candidates = httpsAssets.filter { asset ->
+        val lowerName = asset.name.lowercase()
+        extensions.any { ext -> lowerName.endsWith(ext) }
+    }
+    if (candidates.isEmpty()) return null
+    return candidates.firstOrNull { asset ->
+        val lowerName = asset.name.lowercase()
+        archHints.any { hint -> lowerName.contains(hint) }
+    } ?: candidates.first()
+}
+
 class AppUpdateChecker(
     private val okHttpClient: OkHttpClient,
     private val json: Json,
     private val settingsRepository: SettingsRepository,
-    private val repo: String = BuildConfig.GITHUB_UPDATE_REPO,
+    private val repo: String = DEFAULT_GITHUB_UPDATE_REPO,
     private val apiBaseUrl: String = "https://api.github.com",
     private val webBaseUrl: String = "https://github.com",
-    private val releaseMirrorBaseUrls: List<String> = listOf(BuildConfig.RELEASE_R2_BASE_URL),
-    private val currentVersionName: String = BuildConfig.VERSION_NAME,
-    private val currentReleaseTag: String = BuildConfig.RELEASE_TAG,
-    private val supportedAbisProvider: () -> List<String> = { Build.SUPPORTED_ABIS.toList() },
+    private val releaseMirrorBaseUrls: List<String> = listOf(DEFAULT_RELEASE_R2_BASE_URL),
+    private val currentVersionName: String = "0.1.0",
+    private val currentReleaseTag: String = "",
+    private val supportedAbisProvider: () -> List<String> = { emptyList() },
+    private val assetSelector: ((List<GithubReleaseAssetDto>) -> GithubReleaseAssetDto?)? = null,
+    private val allowReleaseWithoutAsset: Boolean = false,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val autoCheckCooldownMs: Long = DEFAULT_AUTO_CHECK_COOLDOWN_MS,
 ) {
+    private fun selectAsset(assets: List<GithubReleaseAssetDto>): GithubReleaseAssetDto? =
+        assetSelector?.invoke(assets) ?: selectPreferredApkAsset(assets, supportedAbisProvider())
     private val installedBaseline: String
         get() = currentReleaseTag.trim().ifEmpty { currentVersionName }
     private val _isChecking = MutableStateFlow(false)
@@ -299,9 +331,9 @@ class AppUpdateChecker(
                                 return@withContext UpdateCheckResult.UpToDate
                             }
 
-                            val asset = selectPreferredApkAsset(dto.assets, supportedAbisProvider())
-                            if (asset == null) {
-                                // Skip bare tags whose APK asset is still being built/uploaded by CI.
+                            val asset = selectAsset(dto.assets)
+                            if (asset == null && !allowReleaseWithoutAsset) {
+                                // Skip bare tags whose installer asset is still being built/uploaded by CI.
                                 settingsRepository.saveUpdateCheckCache(
                                     checkedAtMs = now,
                                     etag = responseEtag,
@@ -310,11 +342,12 @@ class AppUpdateChecker(
                                 _availableUpdate.value = null
                                 return@withContext UpdateCheckResult.UpToDate
                             }
-                            val assetSha256 = extractAssetSha256(asset)
-                                ?: fetchSha256FromChecksumsAsset(dto.assets, asset.name)
+                            val assetSha256 = asset?.let {
+                                extractAssetSha256(it) ?: fetchSha256FromChecksumsAsset(dto.assets, it.name)
+                            }
                             val resolvedTag = dto.tagName.trim()
-                            val resolvedFileName = asset.name.trim().takeIf { it.isNotEmpty() }
-                            val githubDownloadUrl = asset.browserDownloadUrl.trim().takeIf { it.isNotEmpty() }
+                            val resolvedFileName = asset?.name?.trim()?.takeIf { it.isNotEmpty() }
+                            val githubDownloadUrl = asset?.browserDownloadUrl?.trim()?.takeIf { it.isNotEmpty() }
                             val mirrorUrls = if (resolvedFileName != null) {
                                 buildReleaseMirrorUrls(
                                     baseUrls = releaseMirrorBaseUrls,
@@ -336,7 +369,7 @@ class AppUpdateChecker(
                                 apkDownloadUrl = primaryUrl,
                                 apkMirrorUrls = fallbackUrls,
                                 apkFileName = resolvedFileName,
-                                apkSizeBytes = asset.size.takeIf { it > 0L },
+                                apkSizeBytes = asset?.size?.takeIf { it > 0L },
                                 apkSha256 = assetSha256,
                                 publishedAt = dto.publishedAt?.trim()?.takeIf { it.isNotEmpty() },
                                 isPrerelease = dto.prerelease,
@@ -450,7 +483,7 @@ class AppUpdateChecker(
 
     private fun selectNightlyCandidate(releases: List<GithubReleaseDto>): GithubReleaseDto? {
         val valid = releases.filter {
-            !it.draft && it.tagName.isNotBlank() && selectPreferredApkAsset(it.assets, supportedAbisProvider()) != null
+            !it.draft && it.tagName.isNotBlank() && (allowReleaseWithoutAsset || selectAsset(it.assets) != null)
         }
         if (valid.isEmpty()) return null
         // Pick the highest SemVer release regardless of publish order (falling back to list order for non-SemVer tags).
@@ -529,6 +562,8 @@ class AppUpdateChecker(
     }
 
     companion object {
+        const val DEFAULT_GITHUB_UPDATE_REPO = "ktKongTong/velaDL"
+        const val DEFAULT_RELEASE_R2_BASE_URL = "https://veladl.koft.dev/releases"
         const val DEFAULT_AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
         private val SHA256_HEX_REGEX = Regex("""^[0-9a-f]{64}$""")
         private val ATOM_TAG_REGEX = Regex("""<id>[^<]*/releases/tag/([^<]+)</id>|/releases/tag/([^"'\s<>]+)""")
