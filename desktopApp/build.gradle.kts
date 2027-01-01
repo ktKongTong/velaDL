@@ -185,6 +185,7 @@ compose.desktop {
             "-Dapple.awt.application.name=velaDL",
             "-Dapple.awt.application.appearance=system",
             "-Dfile.encoding=UTF-8",
+            "--enable-native-access=ALL-UNNAMED",
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)

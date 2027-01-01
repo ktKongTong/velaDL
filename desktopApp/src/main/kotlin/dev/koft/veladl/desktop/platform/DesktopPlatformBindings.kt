@@ -10,10 +10,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asComposeShader
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -36,6 +38,8 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.RuntimeEffect
+import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.Surface
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -93,15 +97,56 @@ fun PlatformSystemBarsEffect(darkTheme: Boolean) {
     // Desktop windows use native title bar chrome; no mobile status/navigation bars to tint.
 }
 
-fun platformCreateHighlightShader(): PlatformHighlightShader? = null
+fun platformCreateHighlightShader(): PlatformHighlightShader? = runCatching {
+    val effect = RuntimeEffect.makeForShader(
+        """
+uniform float2 size;
+uniform half4 color;
+uniform float radius;
+uniform float2 position;
+
+half4 main(float2 coord) {
+    float dist = distance(coord, position);
+    float intensity = smoothstep(radius, radius * 0.5, dist);
+    return color * intensity;
+}""",
+    )
+    object : PlatformHighlightShader {
+        override fun buildBrush(
+            width: Float,
+            height: Float,
+            color: Color,
+            radius: Float,
+            positionX: Float,
+            positionY: Float,
+        ): ShaderBrush {
+            val builder = RuntimeShaderBuilder(effect)
+            builder.uniform("size", width, height)
+            val ext = color.convert(ColorSpaces.ExtendedSrgb)
+            val a = ext.alpha
+            builder.uniform("color", ext.red * a, ext.green * a, ext.blue * a, a)
+            builder.uniform("radius", radius)
+            builder.uniform(
+                "position",
+                positionX.fastCoerceIn(0f, width),
+                positionY.fastCoerceIn(0f, height),
+            )
+            return object : ShaderBrush() {
+                override fun createShader(size: Size): androidx.compose.ui.graphics.Shader =
+                    builder.makeShader().asComposeShader()
+            }
+        }
+    }
+}.getOrNull()
 
 fun platformDecodeImageBitmap(bytes: ByteArray, maxTargetPx: Int = 0): ImageBitmap? = runCatching {
     if (bytes.isEmpty()) return null
-    val img = Image.makeFromEncoded(bytes)
-    if (maxTargetPx > 0 && maxOf(img.width, img.height) > maxTargetPx * 2) {
-        scaleSkiaImage(img, maxTargetPx).toComposeImageBitmap()
-    } else {
-        img.toComposeImageBitmap()
+    Image.makeFromEncoded(bytes).use { img ->
+        if (maxTargetPx > 0 && maxOf(img.width, img.height) > maxTargetPx * 2) {
+            scaleSkiaImage(img, maxTargetPx).use { scaled -> scaled.toComposeImageBitmap() }
+        } else {
+            img.toComposeImageBitmap()
+        }
     }
 }.getOrNull()
 
@@ -120,42 +165,60 @@ fun platformDecodePixelsForQuantize(file: File, maxDim: Int = 128): IntArray? = 
 
 fun platformDecodePixelsForQuantize(bytes: ByteArray, maxDim: Int = 128): IntArray? = runCatching {
     if (bytes.isEmpty()) return null
-    val img = Image.makeFromEncoded(bytes)
-    val longest = maxOf(img.width, img.height).coerceAtLeast(1)
-    val scale = (maxDim.toFloat() / longest).coerceAtMost(1f)
-    val w = (img.width * scale).roundToInt().coerceAtLeast(1)
-    val h = (img.height * scale).roundToInt().coerceAtLeast(1)
-    val bitmap = Bitmap()
-    bitmap.allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL))
-    val surface = Surface.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL))
-    val canvas = surface.canvas
-    canvas.clear(0)
-    canvas.drawImageRect(
-        img,
-        org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()),
-    )
-    surface.makeImageSnapshot().readPixels(bitmap, 0, 0)
-    val raw = bitmap.readPixels() ?: return null
-    val pixels = IntArray(w * h)
-    var i = 0
-    while (i < pixels.size && i * 4 + 3 < raw.size) {
-        val b = raw[i * 4].toInt() and 0xFF
-        val g = raw[i * 4 + 1].toInt() and 0xFF
-        val r = raw[i * 4 + 2].toInt() and 0xFF
-        val a = raw[i * 4 + 3].toInt() and 0xFF
-        pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-        i++
+    Image.makeFromEncoded(bytes).use { img ->
+        val longest = maxOf(img.width, img.height).coerceAtLeast(1)
+        val scale = (maxDim.toFloat() / longest).coerceAtMost(1f)
+        val w = (img.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (img.height * scale).roundToInt().coerceAtLeast(1)
+        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
+        Bitmap().use { bitmap ->
+            bitmap.allocPixels(info)
+            Surface.makeRaster(info).use { surface ->
+                surface.canvas.clear(0)
+                surface.canvas.drawImageRect(
+                    img,
+                    org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()),
+                )
+                surface.makeImageSnapshot().use { snapshot ->
+                    snapshot.readPixels(bitmap, 0, 0)
+                }
+            }
+            val raw = bitmap.readPixels() ?: return null
+            val pixels = IntArray(w * h)
+            var i = 0
+            while (i < pixels.size && i * 4 + 3 < raw.size) {
+                val b = raw[i * 4].toInt() and 0xFF
+                val g = raw[i * 4 + 1].toInt() and 0xFF
+                val r = raw[i * 4 + 2].toInt() and 0xFF
+                val a = raw[i * 4 + 3].toInt() and 0xFF
+                pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                i++
+            }
+            pixels
+        }
     }
-    pixels
 }.getOrNull()
 
 fun platformWriteThumbnailPng(sourceFile: File, maxDim: Int, outFile: File): Boolean = runCatching {
     if (!sourceFile.isFile) return false
-    val img = Image.makeFromEncoded(sourceFile.readBytes())
-    val scaled = scaleSkiaImage(img, maxDim)
-    val encoded = scaled.encodeToData(EncodedImageFormat.PNG, 100) ?: return false
-    outFile.parentFile?.mkdirs()
-    outFile.writeBytes(encoded.bytes)
+    Image.makeFromEncoded(sourceFile.readBytes()).use { img ->
+        val longest = maxOf(img.width, img.height).coerceAtLeast(1)
+        val scale = (maxDim.toFloat() / longest).coerceAtMost(1f)
+        val w = (img.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (img.height * scale).roundToInt().coerceAtLeast(1)
+        val target = if (w == img.width && h == img.height) {
+            img.encodeToData(EncodedImageFormat.PNG, 100)
+        } else {
+            scaleSkiaImage(img, maxDim).use { scaled ->
+                scaled.encodeToData(EncodedImageFormat.PNG, 100)
+            }
+        }
+        val encoded = target ?: return false
+        encoded.use { data ->
+            outFile.parentFile?.mkdirs()
+            outFile.writeBytes(data.bytes)
+        }
+    }
     true
 }.getOrDefault(false)
 
@@ -165,12 +228,13 @@ private fun scaleSkiaImage(img: Image, maxDim: Int): Image {
     val w = (img.width * scale).roundToInt().coerceAtLeast(1)
     val h = (img.height * scale).roundToInt().coerceAtLeast(1)
     if (w == img.width && h == img.height) return img
-    val surface = Surface.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
-    surface.canvas.drawImageRect(
-        img,
-        org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()),
-    )
-    return surface.makeImageSnapshot()
+    return Surface.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL)).use { surface ->
+        surface.canvas.drawImageRect(
+            img,
+            org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()),
+        )
+        surface.makeImageSnapshot()
+    }
 }
 
 private val classpathResourceCache = ConcurrentHashMap<String, ImageBitmap>()

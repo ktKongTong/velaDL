@@ -46,11 +46,28 @@ import kotlinx.coroutines.runBlocking
 import org.koin.core.context.startKoin
 import java.awt.Dimension
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.util.Date
 import java.util.logging.Logger
 
 private val LOGGER = Logger.getLogger("velaDL-Desktop")
 
+private fun installCrashLogger() {
+    val logFile = File(System.getProperty("user.home"), "Library/Logs/velaDL-desktop.log")
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        runCatching {
+            logFile.parentFile?.mkdirs()
+            val sw = StringWriter()
+            throwable.printStackTrace(PrintWriter(sw))
+            logFile.appendText("[${Date()}] Uncaught on ${thread.name}:\n$sw\n")
+        }
+        throwable.printStackTrace()
+    }
+}
+
 fun main() {
+    installCrashLogger()
     val platformInfo = DesktopPlatformPaths.currentInfo()
     platformInfo.appDataDir.mkdirs()
     platformInfo.defaultDownloadDir.mkdirs()
@@ -130,7 +147,6 @@ fun main() {
             state = windowState,
             title = "velaDL",
         ) {
-            // Allow resizing smoothly across Compact (<600dp), Medium (600-839dp), and Expanded (>=840dp).
             window.minimumSize = Dimension(420, 620)
             val platformActions = remember { DesktopPlatformActions(platformInfo.appDataDir, cacheDir) }
             val settings by settingsRepo.settings.collectAsState(initial = AppSettings(dynamicColorEnabled = false))

@@ -1,6 +1,7 @@
 package dev.koft.veladl.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,14 +11,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -43,7 +46,14 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +74,7 @@ import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
 import dev.koft.veladl.ui.platform.PlatformBackHandler
 
-/** Default Prism text styles used by the shared bottom sheet chrome. */
+/** Default Prism text styles used by the shared sheet chrome. */
 object AppSheetText {
     val title: TextStyle = TextStyle(
         fontSize = 20.sp,
@@ -84,16 +94,95 @@ data class AppSheetAction(
     val label: String? = null,
 )
 
-/**
- * The single adaptive Sheet/Modal shell for the whole app (FLClash Prism visual language).
- *
- * - On `Compact` windows: renders [ModalBottomSheet] with 38dp top corners and drag handle.
- * - On `Medium` / `Expanded` windows: renders a centered floating Prism modal [Dialog] with
- *   [PrismCorner.alert] (34dp) corners, preserving the exact same header, capsule action group,
- *   liquid menu overlay, and toast host.
- */
 enum class AppSheetVariant { Form, ImmersiveDetail }
 
+@Stable
+class RightSideSheetEntry(
+    val key: Any,
+    renderer: @Composable () -> Unit,
+) {
+    var renderer: @Composable () -> Unit by mutableStateOf(renderer)
+    var onDismiss: () -> Unit by mutableStateOf({})
+}
+
+/**
+ * In-window host for wide-screen right-side sheets so sheets render inside the primary window
+ * without spawning a secondary native Dialog window (avoiding stretched aspect ratios and
+ * multi-window Metal/Skiko compositing overhead on macOS).
+ */
+@Stable
+class RightSideSheetHost {
+    val entries = mutableStateListOf<RightSideSheetEntry>()
+
+    fun put(entry: RightSideSheetEntry) {
+        if (entry !in entries) entries.add(entry)
+    }
+
+    fun remove(entry: RightSideSheetEntry) {
+        entries.remove(entry)
+    }
+}
+
+val LocalRightSideSheetHost = staticCompositionLocalOf<RightSideSheetHost?> { null }
+
+@Composable
+fun RightSideSheetOverlay(
+    host: RightSideSheetHost,
+    modifier: Modifier = Modifier,
+) {
+    val active = host.entries.isNotEmpty()
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = active,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        host.entries.lastOrNull()?.onDismiss?.invoke()
+                    },
+            )
+        }
+
+        host.entries.forEachIndexed { index, entry ->
+            val isTop = index == host.entries.lastIndex
+            AnimatedVisibility(
+                visible = true,
+                enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(160)),
+                exit = slideOutHorizontally(tween(190)) { it } + fadeOut(tween(140)),
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    entry.renderer()
+                    if (!isTop) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.14f)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The single adaptive Sheet shell for the whole app (FLClash Prism visual language).
+ *
+ * - On `Compact` windows: renders [ModalBottomSheet] with 38dp top corners and drag handle.
+ * - On `Medium` / `Expanded` windows: renders an in-window full-height `RightSideSheet`
+ *   docked to the trailing edge (falling back to a right-aligned [Dialog] if no host is mounted).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppBottomSheet(
@@ -116,32 +205,60 @@ fun AppBottomSheet(
     val effectiveLeadingClick = onLeadingClick ?: onDismissRequest
 
     if (windowSizeClass.isMediumOrExpanded) {
-        val maxWidth = if (variant == AppSheetVariant.ImmersiveDetail) 640.dp else 560.dp
+        val sideWidth = if (variant == AppSheetVariant.ImmersiveDetail) 520.dp else 440.dp
+        val host = LocalRightSideSheetHost.current
+        if (host != null) {
+            val latestContent by rememberUpdatedState(content)
+            val latestActions by rememberUpdatedState(actions)
+            val latestTitle by rememberUpdatedState(title)
+            val latestPageKey by rememberUpdatedState(pageKey)
+            val latestPageColor by rememberUpdatedState(pageColor)
+            val latestLeadingClick by rememberUpdatedState(effectiveLeadingClick)
+            val latestOnLeadingClick by rememberUpdatedState(onLeadingClick)
+            val latestLeadingIcon by rememberUpdatedState(leadingIcon)
+            val latestLeadingDesc by rememberUpdatedState(leadingDescription)
+            val latestVariant by rememberUpdatedState(variant)
+            val latestScrollable by rememberUpdatedState(contentScrollable)
+            val latestModifier by rememberUpdatedState(modifier)
+
+            val entry = remember {
+                RightSideSheetEntry(key = Any()) {
+                    RightSideSheetSurface(
+                        sideWidth = sideWidth,
+                        pageColor = latestPageColor,
+                        variant = latestVariant,
+                        title = latestTitle,
+                        onLeadingClick = latestOnLeadingClick,
+                        effectiveLeadingClick = latestLeadingClick,
+                        leadingIcon = latestLeadingIcon,
+                        leadingDescription = latestLeadingDesc,
+                        actions = latestActions,
+                        pageKey = latestPageKey,
+                        contentScrollable = latestScrollable,
+                        modifier = latestModifier,
+                        content = latestContent,
+                    )
+                }
+            }
+            entry.onDismiss = latestLeadingClick
+
+            DisposableEffect(host, entry) {
+                host.put(entry)
+                onDispose { host.remove(entry) }
+            }
+            return
+        }
+
         Dialog(
             onDismissRequest = effectiveLeadingClick,
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Surface(
-                shape = RoundedCornerShape(PrismCorner.alert),
-                color = pageColor,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 0.dp,
-                shadowElevation = 24.dp,
-                border = BorderStroke(
-                    0.5.dp,
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
-                ),
-                modifier = modifier
-                    .padding(horizontal = 24.dp, vertical = 24.dp)
-                    .fillMaxWidth()
-                    .widthIn(max = maxWidth)
-                    .heightIn(max = 760.dp),
-            ) {
-                AppSheetInnerChrome(
-                    isDialogMode = true,
+            Box(modifier = Modifier.fillMaxSize()) {
+                RightSideSheetSurface(
+                    sideWidth = sideWidth,
+                    pageColor = pageColor,
                     variant = variant,
                     title = title,
-                    pageColor = pageColor,
                     onLeadingClick = onLeadingClick,
                     effectiveLeadingClick = effectiveLeadingClick,
                     leadingIcon = leadingIcon,
@@ -149,6 +266,7 @@ fun AppBottomSheet(
                     actions = actions,
                     pageKey = pageKey,
                     contentScrollable = contentScrollable,
+                    modifier = modifier.align(Alignment.CenterEnd),
                     content = content,
                 )
             }
@@ -173,7 +291,58 @@ fun AppBottomSheet(
         modifier = modifier,
     ) {
         AppSheetInnerChrome(
-            isDialogMode = false,
+            isSideSheet = false,
+            variant = variant,
+            title = title,
+            pageColor = pageColor,
+            onLeadingClick = onLeadingClick,
+            effectiveLeadingClick = effectiveLeadingClick,
+            leadingIcon = leadingIcon,
+            leadingDescription = leadingDescription,
+            actions = actions,
+            pageKey = pageKey,
+            contentScrollable = contentScrollable,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun RightSideSheetSurface(
+    sideWidth: androidx.compose.ui.unit.Dp,
+    pageColor: Color,
+    variant: AppSheetVariant,
+    title: String,
+    onLeadingClick: (() -> Unit)?,
+    effectiveLeadingClick: () -> Unit,
+    leadingIcon: ImageVector,
+    leadingDescription: String,
+    actions: List<AppSheetAction>,
+    pageKey: String,
+    contentScrollable: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+        color = pageColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 20.dp,
+        border = BorderStroke(
+            0.5.dp,
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+        ),
+        modifier = modifier
+            .fillMaxHeight()
+            .width(sideWidth)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {},
+    ) {
+        AppSheetInnerChrome(
+            isSideSheet = true,
             variant = variant,
             title = title,
             pageColor = pageColor,
@@ -191,7 +360,7 @@ fun AppBottomSheet(
 
 @Composable
 private fun AppSheetInnerChrome(
-    isDialogMode: Boolean,
+    isSideSheet: Boolean,
     variant: AppSheetVariant,
     title: String,
     pageColor: Color,
@@ -215,26 +384,31 @@ private fun AppSheetInnerChrome(
         LocalPrismSurfaceLevel provides PrismSurfaceLevel.page,
         LocalLiquidMenuController provides sheetMenuController,
     ) {
-        PlatformBackHandler(enabled = onLeadingClick != null || isDialogMode) {
+        PlatformBackHandler(enabled = onLeadingClick != null || isSideSheet) {
             effectiveLeadingClick()
         }
 
         val appToastController = LocalAppToastController.current
-        DisposableEffect(appToastController) {
-            AppToastWindowRegistry.onModalWindowAttached()
+        DisposableEffect(appToastController, isSideSheet) {
+            if (!isSideSheet) {
+                AppToastWindowRegistry.onModalWindowAttached()
+            }
             onDispose {
-                AppToastWindowRegistry.onModalWindowDetached()
-                if (appToastController != null) {
-                    val activeId = appToastController.current.value?.id
-                    if (activeId != null) appToastController.dismiss(activeId)
+                if (!isSideSheet) {
+                    AppToastWindowRegistry.onModalWindowDetached()
+                    if (appToastController != null) {
+                        val activeId = appToastController.current.value?.id
+                        if (activeId != null) appToastController.dismiss(activeId)
+                    }
                 }
             }
         }
 
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().then(if (isSideSheet) Modifier.fillMaxHeight() else Modifier)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (isSideSheet) Modifier.fillMaxHeight() else Modifier)
                     .layerBackdrop(sheetBackdrop),
             ) {
                 when (variant) {
@@ -242,12 +416,13 @@ private fun AppSheetInnerChrome(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (isDialogMode) Modifier else Modifier.imePadding().navigationBarsPadding()),
+                                .then(if (isSideSheet) Modifier.fillMaxHeight() else Modifier.imePadding().navigationBarsPadding()),
                         ) {
                             if (contentScrollable) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(if (isSideSheet) Modifier.weight(1f) else Modifier)
                                         .verticalScroll(rememberScrollState()),
                                 ) {
                                     content()
@@ -263,15 +438,15 @@ private fun AppSheetInnerChrome(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (isDialogMode) {
-                                        Modifier.padding(top = 12.dp)
+                                    if (isSideSheet) {
+                                        Modifier.fillMaxHeight().statusBarsPadding().padding(top = 12.dp)
                                     } else {
                                         Modifier.statusBarsPadding().imePadding().navigationBarsPadding()
                                     },
                                 ),
                         ) {
                             Column(modifier = Modifier.fillMaxWidth().background(pageColor)) {
-                                if (!isDialogMode) {
+                                if (!isSideSheet) {
                                     AppSheetDragHandle(modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                                 }
                                 Box(
@@ -310,7 +485,7 @@ private fun AppSheetInnerChrome(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
                                                 .align(Alignment.Center)
-                                                .widthIn(max = if (isDialogMode) 300.dp else 190.dp)
+                                                .widthIn(max = if (isSideSheet) 240.dp else 190.dp)
                                                 .padding(horizontal = 6.dp),
                                         )
                                     }
@@ -405,7 +580,7 @@ private fun AppSheetInnerChrome(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f, fill = false),
+                                    .weight(1f, fill = isSideSheet),
                                 label = "app_sheet_page",
                             ) { _ ->
                                 if (contentScrollable) {
@@ -413,7 +588,7 @@ private fun AppSheetInnerChrome(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState())
-                                            .padding(bottom = if (isDialogMode) 22.dp else 28.dp),
+                                            .padding(bottom = 28.dp),
                                     ) {
                                         content()
                                     }
@@ -421,7 +596,7 @@ private fun AppSheetInnerChrome(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = if (isDialogMode) 22.dp else 28.dp),
+                                            .padding(bottom = 28.dp),
                                     ) {
                                         content()
                                     }
@@ -432,7 +607,7 @@ private fun AppSheetInnerChrome(
                 }
             }
 
-            if (variant == AppSheetVariant.ImmersiveDetail && !isDialogMode) {
+            if (variant == AppSheetVariant.ImmersiveDetail && !isSideSheet) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -453,7 +628,7 @@ private fun AppSheetInnerChrome(
                 }
             }
 
-            if (variant == AppSheetVariant.ImmersiveDetail && isDialogMode) {
+            if (variant == AppSheetVariant.ImmersiveDetail && isSideSheet) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),

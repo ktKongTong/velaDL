@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,12 +41,14 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -94,7 +99,10 @@ import dev.koft.veladl.ui.components.AppToastController
 import dev.koft.veladl.ui.components.AppToastHost
 import dev.koft.veladl.ui.components.AppToastWindowRegistry
 import dev.koft.veladl.ui.components.LocalAppToastController
+import dev.koft.veladl.ui.components.LocalRightSideSheetHost
 import dev.koft.veladl.ui.components.MagnetPickerSheet
+import dev.koft.veladl.ui.components.RightSideSheetHost
+import dev.koft.veladl.ui.components.RightSideSheetOverlay
 import dev.koft.veladl.ui.components.liquid.LiquidBottomTab
 import dev.koft.veladl.ui.components.liquid.LiquidBottomTabs
 import dev.koft.veladl.ui.components.liquid.LiquidMenuController
@@ -252,6 +260,8 @@ fun VelaAppShell(
     val customBgBitmap by ThemePresetStore.wallpaperBitmap.collectAsStateWithLifecycle()
 
     val liquidMenuController = remember { LiquidMenuController() }
+    val rightSideSheetHost = remember { RightSideSheetHost() }
+    var isSidebarExpanded by remember { mutableStateOf(true) }
     val appToastController: AppToastController = koinInject()
     val noticeChannel: AppNoticeChannel = koinInject()
     LaunchedEffect(noticeChannel, appToastController) {
@@ -277,11 +287,36 @@ fun VelaAppShell(
         val windowSizeClass = VelaWindowSizeClass.fromWidth(maxWidth)
         val useSideRail = windowSizeClass.isMediumOrExpanded
         val useSplitSettings = windowSizeClass.isExpanded
-        val railReserveStart = if (useSideRail) 108.dp else 0.dp
+        val targetSidebarWidth = when {
+            !useSideRail -> 0.dp
+            isSidebarExpanded && useSplitSettings -> 200.dp
+            else -> 68.dp
+        }
+        val railReserveStart by animateDpAsState(
+            targetValue = targetSidebarWidth,
+            animationSpec = tween(durationMillis = 180),
+            label = "sidebar_width",
+        )
+        val effectiveSidebarExpanded = useSideRail && isSidebarExpanded && useSplitSettings
         val screenPadding = PaddingValues(
             top = statusPadding.calculateTopPadding(),
             bottom = if (useSideRail) navBarBottomPadding + 20.dp else navBarBottomPadding + 116.dp,
         )
+
+        val selectTabAdaptive: (VelaDestination) -> Unit = { destination ->
+            if (useSideRail) {
+                val target = destination.ordinal
+                tabSwitchJob?.cancel()
+                pendingTabIndex = null
+                coroutineScope.launch {
+                    pagerAlpha.snapTo(1f)
+                    pagerShift.snapTo(0f)
+                    pagerState.scrollToPage(target)
+                }
+            } else {
+                selectTab(destination)
+            }
+        }
 
         LaunchedEffect(useSplitSettings) {
             if (useSplitSettings && detailStack.isNotEmpty()) {
@@ -303,6 +338,7 @@ fun VelaAppShell(
             LocalLiquidMenuController provides liquidMenuController,
             LocalAppToastController provides appToastController,
             LocalWallpaperBackdrop provides wallpaperBackdrop,
+            LocalRightSideSheetHost provides rightSideSheetHost,
         ) {
             Box(
                 modifier = Modifier
@@ -349,11 +385,11 @@ fun VelaAppShell(
                             onOpenMagnet = { link ->
                                 tasksViewModel.openLinkOrPreview(
                                     rawUrl = link,
-                                    onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
+                                    onNavigateToTasks = { selectTabAdaptive(VelaDestination.Tasks) },
                                 )
                             },
-                            onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
-                            onNavigateToSettings = { selectTab(VelaDestination.Settings) },
+                            onNavigateToTasks = { selectTabAdaptive(VelaDestination.Tasks) },
+                            onNavigateToSettings = { selectTabAdaptive(VelaDestination.Settings) },
                             viewModel = searchViewModel,
                         )
                         VelaDestination.Tasks -> TasksScreen(
@@ -459,16 +495,19 @@ fun VelaAppShell(
                     }
                 }
 
-                // Adaptive Navigation: Side Liquid Glass Rail (Medium/Expanded) vs Bottom Dock (Compact)
+                // Adaptive Navigation: FlClash-style collapsible left sidebar (Medium/Expanded) vs Bottom Dock (Compact)
                 if (useSideRail) {
-                    LiquidSideNavigationRail(
+                    CollapsibleSidebar(
                         selectedTabIndex = selectedTabIndex,
-                        backdrop = dockBackdrop,
-                        onSelectTab = selectTab,
+                        expanded = effectiveSidebarExpanded,
+                        canToggleExpand = useSplitSettings,
+                        width = railReserveStart,
+                        onToggleExpand = { isSidebarExpanded = !isSidebarExpanded },
+                        onSelectTab = selectTabAdaptive,
                         onAddClick = { tasksViewModel.openAddMagnetSheet() },
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 16.dp, top = statusPadding.calculateTopPadding() + 12.dp, bottom = navBarBottomPadding + 12.dp),
+                            .fillMaxHeight(),
                     )
                 } else {
                     AnimatedVisibility(
@@ -542,66 +581,71 @@ fun VelaAppShell(
                     )
                 }
 
+                RightSideSheetOverlay(
+                    host = rightSideSheetHost,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 LiquidMenuOverlay(
                     controller = liquidMenuController,
                     backdrop = dockBackdrop,
                 )
             }
+
+            MagnetPickerSheet(
+                state = sheetState,
+                onDismiss = tasksViewModel::dismissSheet,
+                onParseMagnet = tasksViewModel::openMagnetPreview,
+                onPickTorrentFile = {
+                    actions.pickTorrentFile { picked ->
+                        if (picked != null) {
+                            tasksViewModel.openTorrentBytes(picked.bytes, picked.uriString ?: picked.name)
+                        }
+                    }
+                },
+                onDirectDownloadMagnet = { magnet ->
+                    tasksViewModel.directDownloadUrl(
+                        rawUrl = magnet,
+                        onNavigateToTasks = { selectTabAdaptive(VelaDestination.Tasks) },
+                    )
+                },
+                onToggleFile = tasksViewModel::toggleFileSelection,
+                onToggleVideoOnlyFilter = tasksViewModel::toggleVideoOnlyFilter,
+                onSelectIndices = tasksViewModel::selectFileIndices,
+                onClearAll = tasksViewModel::clearAllFiles,
+                onConfirmDownload = { meta, indices, streamMode ->
+                    tasksViewModel.confirmParsedDownload(
+                        metadata = meta,
+                        selectedIndices = indices,
+                        streamMode = streamMode,
+                        onNavigateToTasks = { selectTabAdaptive(VelaDestination.Tasks) },
+                    )
+                },
+            )
+
+            val activeUpdateRelease = manualUpdateSheetRelease ?: pendingUpdatePrompt
+            if (activeUpdateRelease != null) {
+                val updateInstallState by settingsViewModel.updateInstallState.collectAsStateWithLifecycle()
+                AppUpdateSheet(
+                    release = activeUpdateRelease,
+                    installState = updateInstallState,
+                    onStartDownload = { settingsViewModel.downloadAndInstallUpdate(activeUpdateRelease) },
+                    onRetryInstall = { apkFile -> settingsViewModel.launchPendingApkInstall(apkFile) },
+                    onOpenPermissionSettings = { settingsViewModel.openInstallPermissionSettings() },
+                    onIgnore = {
+                        manualUpdateSheetRelease = null
+                        settingsViewModel.resetUpdateInstallState()
+                        settingsViewModel.ignoreUpdate(activeUpdateRelease.tagName)
+                    },
+                    onDismiss = {
+                        manualUpdateSheetRelease = null
+                        settingsViewModel.resetUpdateInstallState()
+                        settingsViewModel.dismissUpdatePrompt()
+                    },
+                )
+            }
         }
     }
-
-    val activeUpdateRelease = manualUpdateSheetRelease ?: pendingUpdatePrompt
-    if (activeUpdateRelease != null) {
-        val updateInstallState by settingsViewModel.updateInstallState.collectAsStateWithLifecycle()
-        AppUpdateSheet(
-            release = activeUpdateRelease,
-            installState = updateInstallState,
-            onStartDownload = { settingsViewModel.downloadAndInstallUpdate(activeUpdateRelease) },
-            onRetryInstall = { apkFile -> settingsViewModel.launchPendingApkInstall(apkFile) },
-            onOpenPermissionSettings = { settingsViewModel.openInstallPermissionSettings() },
-            onIgnore = {
-                manualUpdateSheetRelease = null
-                settingsViewModel.resetUpdateInstallState()
-                settingsViewModel.ignoreUpdate(activeUpdateRelease.tagName)
-            },
-            onDismiss = {
-                manualUpdateSheetRelease = null
-                settingsViewModel.resetUpdateInstallState()
-                settingsViewModel.dismissUpdatePrompt()
-            },
-        )
-    }
-
-    MagnetPickerSheet(
-        state = sheetState,
-        onDismiss = tasksViewModel::dismissSheet,
-        onParseMagnet = tasksViewModel::openMagnetPreview,
-        onPickTorrentFile = {
-            actions.pickTorrentFile { picked ->
-                if (picked != null) {
-                    tasksViewModel.openTorrentBytes(picked.bytes, picked.uriString ?: picked.name)
-                }
-            }
-        },
-        onDirectDownloadMagnet = { magnet ->
-            tasksViewModel.directDownloadUrl(
-                rawUrl = magnet,
-                onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
-            )
-        },
-        onToggleFile = tasksViewModel::toggleFileSelection,
-        onToggleVideoOnlyFilter = tasksViewModel::toggleVideoOnlyFilter,
-        onSelectIndices = tasksViewModel::selectFileIndices,
-        onClearAll = tasksViewModel::clearAllFiles,
-        onConfirmDownload = { meta, indices, streamMode ->
-            tasksViewModel.confirmParsedDownload(
-                metadata = meta,
-                selectedIndices = indices,
-                streamMode = streamMode,
-                onNavigateToTasks = { selectTab(VelaDestination.Tasks) },
-            )
-        },
-    )
 }
 
 @Composable
@@ -747,77 +791,171 @@ private fun SettingsDetailRouteContent(
 }
 
 @Composable
-private fun LiquidSideNavigationRail(
+private fun CollapsibleSidebar(
     selectedTabIndex: Int,
-    backdrop: Backdrop,
+    expanded: Boolean,
+    canToggleExpand: Boolean,
+    width: androidx.compose.ui.unit.Dp,
+    onToggleExpand: () -> Unit,
     onSelectTab: (VelaDestination) -> Unit,
     onAddClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glassStyle = LocalLiquidGlassStyle.current
     val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val railColor = glassStyle.tabScrimColor(MaterialTheme.colorScheme.surfaceContainerLowest)
+    val sidebarBg = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isLightTheme) 0.86f else 0.9f)
+    val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val selectedBg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isLightTheme) 0.08f else 0.12f)
     val accent = MaterialTheme.colorScheme.primary
 
-    Column(
-        modifier = modifier.width(76.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    Row(modifier = modifier.width(width).background(sidebarBg)) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedCornerShape(32.dp) },
-                    effects = { glassStyle.applyTabEffects(this) },
-                    highlight = { glassStyle.tabHighlight(isLightTheme) },
-                    shadow = { glassStyle.tabShadow(isLightTheme) },
-                    onDrawSurface = { drawRect(railColor) },
-                )
-                .clip(RoundedCornerShape(32.dp))
-                .padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            VelaDestination.entries.forEachIndexed { index, destination ->
-                val selected = index == selectedTabIndex
-                val contentTint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                val pillColor = if (selected) accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f) else Color.Transparent
-                Column(
+            if (canToggleExpand) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(pillColor)
-                        .clickable(role = Role.Tab) { onSelectTab(destination) }
-                        .padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                        .padding(bottom = 8.dp),
+                    contentAlignment = if (expanded) Alignment.CenterStart else Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = destination.label,
-                        tint = contentTint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = destination.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = contentTint,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        border = BorderStroke(0.5.dp, dividerColor),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleExpand),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
+                                contentDescription = if (expanded) "收起" else "展开",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            VelaDestination.entries.forEachIndexed { index, destination ->
+                val selected = index == selectedTabIndex
+                val contentTint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) selectedBg else Color.Transparent)
+                        .clickable(role = Role.Tab) { onSelectTab(destination) },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .width(3.dp)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(accent),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (expanded) 14.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (expanded) Arrangement.spacedBy(12.dp) else Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = destination.label,
+                            tint = if (selected) accent else contentTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (expanded) {
+                            Text(
+                                text = destination.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = contentTint,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            if (expanded) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button, onClick = onAddClick),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "添加下载",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = accent.copy(alpha = if (isLightTheme) 0.14f else 0.2f),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onAddClick),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "添加磁力或种子",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
-
-        LiquidGlassAddFab(
-            backdrop = backdrop,
-            onClick = onAddClick,
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(0.5.dp)
+                .background(dividerColor),
         )
-        Spacer(modifier = Modifier.width(1.dp))
     }
 }
 
