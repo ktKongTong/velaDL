@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -435,7 +436,9 @@ internal fun CastRemoteOverlay(
         0f
     }
 
-    Box(
+    val mediaTitle = state.title.ifBlank { state.fileName }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xF50B0D11))
@@ -447,288 +450,470 @@ internal fun CastRemoteOverlay(
             .windowInsetsPadding(WindowInsets.displayCutout)
             .navigationBarsPadding(),
     ) {
+        val isCompactLandscape = maxHeight < 520.dp && maxWidth >= 520.dp
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Minimal top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = Color.White,
-                )
-            }
-            Text(
-                text = "投屏遥控",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedButton(
-                onClick = onOpenDevices,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp),
-            ) {
-                Text("切换设备", fontSize = 12.sp)
-            }
-        }
-
-        // Scrollable remote card so landscape phones never clip actions or overlap the top bar.
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CastConnected,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp),
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = deviceName,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = state.title.ifBlank { state.fileName },
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = statusLabel,
-                    color = Color.White.copy(alpha = 0.64f),
-                    fontSize = 12.sp,
-                )
-            }
-
-            if (!session.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = session.errorMessage,
-                    color = Color(0xFFFFB4AB),
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Seek bar
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Slider(
-                    value = sliderFraction,
-                    enabled = durationMs > 0L,
-                    onValueChange = { ratio ->
-                        isSeeking = true
-                        seekSliderValue = ratio
-                    },
-                    onValueChangeFinished = {
-                        val target = (seekSliderValue * durationMs).roundToLong()
-                        isSeeking = false
-                        onSeekTo(target)
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.2f),
-                    ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = PlayerGestures.formatPlayerTime(effectivePositionMs),
-                        color = Color.White.copy(alpha = 0.78f),
-                        style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    )
-                    Text(
-                        text = if (durationMs > 0L) PlayerGestures.formatPlayerTime(durationMs) else "--:--",
-                        color = Color.White.copy(alpha = 0.54f),
-                        style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-
-            // Transport controls
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 4.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
-                    onClick = { onSeekBy(-10_000L) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f)),
+                    onClick = onBack,
+                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FastRewind,
-                        contentDescription = "快退 10 秒",
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp),
                     )
                 }
+                Text(
+                    text = "投屏遥控",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = onOpenDevices,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text("切换设备", fontSize = 12.sp)
+                }
+            }
 
+            if (isCompactLandscape) {
+                // Two-column landscape layout so every control fits cleanly without scrolling.
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Left: device badge + media info
+                    Column(
+                        modifier = Modifier.weight(0.9f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CastConnected,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Text(
+                            text = deviceName,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = mediaTitle,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = statusLabel,
+                            color = Color.White.copy(alpha = 0.64f),
+                            fontSize = 12.sp,
+                        )
+                        if (!session.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = session.errorMessage,
+                                color = Color(0xFFFFB4AB),
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Right: seek, transport, volume, quick actions
+                    Column(
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CastSeekSection(
+                            sliderFraction = sliderFraction,
+                            durationMs = durationMs,
+                            effectivePositionMs = effectivePositionMs,
+                            compact = true,
+                            onSeekChange = { ratio ->
+                                isSeeking = true
+                                seekSliderValue = ratio
+                            },
+                            onSeekFinish = {
+                                val target = (seekSliderValue * durationMs).roundToLong()
+                                isSeeking = false
+                                onSeekTo(target)
+                            },
+                        )
+                        CastTransportRow(
+                            isPlaying = session.isPlaying,
+                            isBuffering = session.isBuffering,
+                            compact = true,
+                            onSeekBy = onSeekBy,
+                            onTogglePlayPause = onTogglePlayPause,
+                        )
+                        if (session.supportsVolume) {
+                            CastVolumeRow(
+                                volumePercent = session.volumePercent,
+                                compact = true,
+                                onSetVolume = onSetVolume,
+                            )
+                        }
+                        CastQuickActionsRow(
+                            showEpisodes = state.episodes.size > 1,
+                            compact = true,
+                            onOpenEpisodes = onOpenEpisodes,
+                            onCopyLanLink = onCopyLanLink,
+                            onStopCast = onStopCast,
+                        )
+                    }
+                }
+            } else {
+                // Portrait layout
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .clickable(onClick = onTogglePlayPause),
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (session.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.5.dp,
-                            color = Color.White,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (session.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (session.isPlaying) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = { onSeekBy(10_000L) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FastForward,
-                        contentDescription = "快进 10 秒",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-
-            // Volume slider when device exposes RenderingControl
-            if (session.supportsVolume) {
-                var volSlider by remember(session.volumePercent) {
-                    mutableFloatStateOf(session.volumePercent.toFloat())
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = "音量",
-                        tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Slider(
-                        value = volSlider,
-                        valueRange = 0f..100f,
-                        onValueChange = { volSlider = it },
-                        onValueChangeFinished = { onSetVolume(volSlider.roundToInt()) },
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White.copy(alpha = 0.85f),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.2f),
-                        ),
-                    )
-                    Text(
-                        text = "${volSlider.roundToInt()}%",
-                        color = Color.White.copy(alpha = 0.72f),
-                        style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                        modifier = Modifier.width(36.dp),
-                        textAlign = TextAlign.End,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Quick actions
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (state.episodes.size > 1) {
-                    OutlinedButton(
-                        onClick = onOpenEpisodes,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 460.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("选集", fontSize = 13.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CastConnected,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = deviceName,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = mediaTitle,
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = statusLabel,
+                                color = Color.White.copy(alpha = 0.64f),
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (!session.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = session.errorMessage,
+                                color = Color(0xFFFFB4AB),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        CastSeekSection(
+                            sliderFraction = sliderFraction,
+                            durationMs = durationMs,
+                            effectivePositionMs = effectivePositionMs,
+                            compact = false,
+                            onSeekChange = { ratio ->
+                                isSeeking = true
+                                seekSliderValue = ratio
+                            },
+                            onSeekFinish = {
+                                val target = (seekSliderValue * durationMs).roundToLong()
+                                isSeeking = false
+                                onSeekTo(target)
+                            },
+                        )
+                        CastTransportRow(
+                            isPlaying = session.isPlaying,
+                            isBuffering = session.isBuffering,
+                            compact = false,
+                            onSeekBy = onSeekBy,
+                            onTogglePlayPause = onTogglePlayPause,
+                        )
+                        if (session.supportsVolume) {
+                            CastVolumeRow(
+                                volumePercent = session.volumePercent,
+                                compact = false,
+                                onSetVolume = onSetVolume,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        CastQuickActionsRow(
+                            showEpisodes = state.episodes.size > 1,
+                            compact = false,
+                            onOpenEpisodes = onOpenEpisodes,
+                            onCopyLanLink = onCopyLanLink,
+                            onStopCast = onStopCast,
+                        )
                     }
                 }
-                OutlinedButton(
-                    onClick = onCopyLanLink,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("复制链接", fontSize = 13.sp)
-                }
-                Button(
-                    onClick = onStopCast,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White.copy(alpha = 0.14f),
-                        contentColor = Color.White,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text("退出投屏", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-            }
             }
         }
+    }
+}
+
+@Composable
+private fun CastSeekSection(
+    sliderFraction: Float,
+    durationMs: Long,
+    effectivePositionMs: Long,
+    compact: Boolean,
+    onSeekChange: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            value = sliderFraction,
+            enabled = durationMs > 0L,
+            onValueChange = onSeekChange,
+            onValueChangeFinished = onSeekFinish,
+            modifier = if (compact) Modifier.height(30.dp) else Modifier,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = Color.White.copy(alpha = 0.2f),
+            ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = PlayerGestures.formatPlayerTime(effectivePositionMs),
+                color = Color.White.copy(alpha = 0.78f),
+                style = TextStyle(fontSize = if (compact) 11.sp else 12.sp, fontFeatureSettings = "tnum"),
+            )
+            Text(
+                text = if (durationMs > 0L) PlayerGestures.formatPlayerTime(durationMs) else "--:--",
+                color = Color.White.copy(alpha = 0.54f),
+                style = TextStyle(fontSize = if (compact) 11.sp else 12.sp, fontFeatureSettings = "tnum"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CastTransportRow(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    compact: Boolean,
+    onSeekBy: (Long) -> Unit,
+    onTogglePlayPause: () -> Unit,
+) {
+    val sideBtnSize = if (compact) 42.dp else 48.dp
+    val mainBtnSize = if (compact) 54.dp else 64.dp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = { onSeekBy(-10_000L) },
+            modifier = Modifier
+                .size(sideBtnSize)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastRewind,
+                contentDescription = "快退 10 秒",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(mainBtnSize)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+                .clickable(onClick = onTogglePlayPause),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(if (compact) 22.dp else 26.dp),
+                    strokeWidth = 2.5.dp,
+                    color = Color.White,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "暂停" else "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+                )
+            }
+        }
+        IconButton(
+            onClick = { onSeekBy(10_000L) },
+            modifier = Modifier
+                .size(sideBtnSize)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = "快进 10 秒",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CastVolumeRow(
+    volumePercent: Int,
+    compact: Boolean,
+    onSetVolume: (Int) -> Unit,
+) {
+    var volSlider by remember(volumePercent) {
+        mutableFloatStateOf(volumePercent.toFloat())
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = "音量",
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+        )
+        Slider(
+            value = volSlider,
+            valueRange = 0f..100f,
+            onValueChange = { volSlider = it },
+            onValueChangeFinished = { onSetVolume(volSlider.roundToInt()) },
+            modifier = Modifier
+                .weight(1f)
+                .then(if (compact) Modifier.height(30.dp) else Modifier),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White.copy(alpha = 0.85f),
+                inactiveTrackColor = Color.White.copy(alpha = 0.2f),
+            ),
+        )
+        Text(
+            text = "${volSlider.roundToInt()}%",
+            color = Color.White.copy(alpha = 0.72f),
+            style = TextStyle(fontSize = if (compact) 11.sp else 12.sp, fontFeatureSettings = "tnum"),
+            modifier = Modifier.width(34.dp),
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+private fun CastQuickActionsRow(
+    showEpisodes: Boolean,
+    compact: Boolean,
+    onOpenEpisodes: () -> Unit,
+    onCopyLanLink: () -> Unit,
+    onStopCast: () -> Unit,
+) {
+    val btnHeight = if (compact) 34.dp else 40.dp
+    val hPad = if (compact) 11.dp else 14.dp
+    val fontSize = if (compact) 12.sp else 13.sp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showEpisodes) {
+            OutlinedButton(
+                onClick = onOpenEpisodes,
+                modifier = Modifier.height(btnHeight),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+            ) {
+                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("选集", fontSize = fontSize)
+            }
+        }
+        OutlinedButton(
+            onClick = onCopyLanLink,
+            modifier = Modifier.height(btnHeight),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+        ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("复制链接", fontSize = fontSize)
+        }
+        Button(
+            onClick = onStopCast,
+            modifier = Modifier.height(btnHeight),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White.copy(alpha = 0.14f),
+                contentColor = Color.White,
+            ),
+            contentPadding = PaddingValues(horizontal = hPad + 2.dp, vertical = 4.dp),
+        ) {
+            Text("退出投屏", fontSize = fontSize, fontWeight = FontWeight.Medium)
         }
     }
 }
