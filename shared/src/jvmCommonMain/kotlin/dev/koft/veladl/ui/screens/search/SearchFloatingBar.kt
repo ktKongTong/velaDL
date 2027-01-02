@@ -207,7 +207,13 @@ internal fun SearchFloatingBar(
                 if (expanded) {
                     LiquidSearchBarSurface(
                         backdrop = backdrop,
-                        modifier = Modifier.width(WIDE_SEARCH_BAR_WIDTH),
+                        modifier = Modifier
+                            .width(WIDE_SEARCH_BAR_WIDTH)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { runCatching { searchFocusRequester.requestFocus() } },
+                            ),
                     ) {
                         SearchInputContent(
                             queryState = queryState,
@@ -546,7 +552,7 @@ private fun androidx.compose.foundation.layout.RowScope.SearchInputContent(
         },
         decorator = TextFieldDecorator { innerTextField ->
             Box(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (queryState.text.isEmpty()) {
@@ -567,6 +573,7 @@ private fun androidx.compose.foundation.layout.RowScope.SearchInputContent(
         },
         modifier = Modifier
             .weight(1f)
+            .fillMaxHeight()
             .focusRequester(focusRequester)
             .padding(
                 start = startPaddingDp,
