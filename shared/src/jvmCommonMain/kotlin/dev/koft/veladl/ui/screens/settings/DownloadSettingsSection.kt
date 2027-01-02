@@ -106,15 +106,15 @@ internal fun PlaybackSectionCard(
             )
 
             SettingsDivider(insetStartDp = 52)
+
+            SettingsValueRow(
+                title = "字幕",
+                icon = Icons.Rounded.Subtitles,
+                onClick = onOpenSubtitles,
+            )
+
+            SettingsDivider(insetStartDp = 52)
         }
-
-        SettingsValueRow(
-            title = "字幕",
-            icon = Icons.Rounded.Subtitles,
-            onClick = onOpenSubtitles,
-        )
-
-        SettingsDivider(insetStartDp = 52)
 
         SettingsValueRow(
             title = "默认外置播放器",
