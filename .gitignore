@@ -31,3 +31,6 @@ captures/
 node_modules/
 plugins/*/dist/
 dist/
+
+# Local engine plugins
+engine-plugins/
