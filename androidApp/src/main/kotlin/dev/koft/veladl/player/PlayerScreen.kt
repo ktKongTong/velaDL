@@ -69,6 +69,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -206,6 +208,18 @@ fun PlayerScreen(
     onSetOrientationMode: (PlayerOrientationMode) -> Unit,
     onToggleLock: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenCast: () -> Unit,
+    onRefreshCastDevices: () -> Unit,
+    onSelectCastDevice: (dev.koft.veladl.cast.CastDevice) -> Unit,
+    onStopCast: () -> Unit,
+    onCastTogglePlayPause: () -> Unit,
+    onCastSeekTo: (Long) -> Unit,
+    onCastSeekBy: (Long) -> Unit,
+    onCastSetVolume: (Int) -> Unit,
+    onCastToggleIncludeSubtitle: (Boolean) -> Unit,
+    onCopyLanLink: () -> Unit,
+    onShareLanLink: () -> Unit,
+    onCloseLanShare: () -> Unit,
     onOpenExternal: () -> Unit,
     onRetry: () -> Unit,
     onSelectAudioTrack: (PlayerTrackOption) -> Unit,
@@ -424,8 +438,8 @@ fun PlayerScreen(
             },
         )
 
-        // Unified gesture layer (disabled in PiP and while any overlay panel is open).
-        if (!state.isInPipMode && activeSheet == null) {
+        // Unified gesture layer (disabled in PiP, cast remote mode, and while any overlay panel is open).
+        if (!state.isInPipMode && activeSheet == null && !state.cast.isConnected) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -772,6 +786,10 @@ fun PlayerScreen(
                     onBack = onBack,
                     onOpenSubtitles = { activeSheet = PlayerOverlaySheet.Subtitles },
                     onEnterPip = onEnterPip,
+                    onOpenCast = {
+                        onOpenCast()
+                        activeSheet = PlayerOverlaySheet.Cast
+                    },
                     onOpenExternal = onOpenExternal,
                     onOpenMore = { activeSheet = PlayerOverlaySheet.More },
                 )
@@ -1044,34 +1062,6 @@ fun PlayerScreen(
                 }
             }
 
-            // Notice pill (e.g. subtitle imported, aspect changed, speed locked, resumed position).
-            val activeNotice = transientNotice ?: state.noticeMessage
-            AnimatedVisibility(
-                visible = activeNotice != null && !longPressSpeedActive,
-                enter = fadeIn(tween(140)),
-                exit = fadeOut(tween(180)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
-                    .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
-            ) {
-                activeNotice?.let { msg ->
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.64f),
-                        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
-                    ) {
-                        Text(
-                            text = msg,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-
             // Playback error overlay with retry + external player fallback.
             if (state.errorMessage != null) {
                 Surface(
@@ -1121,6 +1111,54 @@ fun PlayerScreen(
                 }
             }
 
+            // Active DLNA cast remote overlay replaces local video controls while casting.
+            if (state.cast.isConnected) {
+                CastRemoteOverlay(
+                    state = state,
+                    gesturesEnabled = !state.isInPipMode && activeSheet == null,
+                    onBack = onBack,
+                    onTogglePlayPause = onCastTogglePlayPause,
+                    onSeekTo = onCastSeekTo,
+                    onSeekBy = onCastSeekBy,
+                    onSetVolume = onCastSetVolume,
+                    onOpenDevices = {
+                        onOpenCast()
+                        activeSheet = PlayerOverlaySheet.Cast
+                    },
+                    onOpenEpisodes = { activeSheet = PlayerOverlaySheet.Episodes },
+                    onCopyLanLink = onCopyLanLink,
+                    onStopCast = onStopCast,
+                )
+            }
+
+            // Notice pill (e.g. subtitle imported, aspect changed, speed locked, resumed position).
+            val activeNotice = transientNotice ?: state.noticeMessage
+            AnimatedVisibility(
+                visible = activeNotice != null && !longPressSpeedActive,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                    .padding(top = if (controlsVisible && !state.isLocked) 58.dp else 28.dp),
+            ) {
+                activeNotice?.let { msg ->
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.64f),
+                        modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                    ) {
+                        Text(
+                            text = msg,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
             // Responsive overlay container: right-side translucent drawer in landscape,
             // ModalBottomSheet in portrait.
             if (isLandscape) {
@@ -1153,6 +1191,19 @@ fun PlayerScreen(
                             activeSheet = null
                             onSelectEpisode(ep)
                         },
+                        onRefreshCastDevices = onRefreshCastDevices,
+                        onSelectCastDevice = { device ->
+                            onSelectCastDevice(device)
+                            activeSheet = null
+                        },
+                        onStopCast = {
+                            activeSheet = null
+                            onStopCast()
+                        },
+                        onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                        onCopyLanLink = onCopyLanLink,
+                        onShareLanLink = onShareLanLink,
+                        onCloseLanShare = onCloseLanShare,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1188,6 +1239,19 @@ fun PlayerScreen(
                             activeSheet = null
                             onSelectEpisode(ep)
                         },
+                        onRefreshCastDevices = onRefreshCastDevices,
+                        onSelectCastDevice = { device ->
+                            onSelectCastDevice(device)
+                            activeSheet = null
+                        },
+                        onStopCast = {
+                            activeSheet = null
+                            onStopCast()
+                        },
+                        onCastToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                        onCopyLanLink = onCopyLanLink,
+                        onShareLanLink = onShareLanLink,
+                        onCloseLanShare = onCloseLanShare,
                         onClosePanel = { activeSheet = null },
                     )
                 }
@@ -1287,6 +1351,13 @@ private fun PlayerOverlayPanelContent(
     onSelectOnlineSubtitleProvider: (OnlineSubtitleProviderId) -> Unit,
     onSelectOnlineSubtitle: (OnlineSubtitleCandidate) -> Unit,
     onSelectEpisode: (PlayerEpisodeItem) -> Unit,
+    onRefreshCastDevices: () -> Unit,
+    onSelectCastDevice: (dev.koft.veladl.cast.CastDevice) -> Unit,
+    onStopCast: () -> Unit,
+    onCastToggleIncludeSubtitle: (Boolean) -> Unit,
+    onCopyLanLink: () -> Unit,
+    onShareLanLink: () -> Unit,
+    onCloseLanShare: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
     when (sheet) {
@@ -1337,6 +1408,20 @@ private fun PlayerOverlayPanelContent(
                 onSelect = onSelectEpisode,
             )
         }
+        PlayerOverlaySheet.Cast -> {
+            CastPanelContent(
+                cast = state.cast,
+                hasActiveLocalSubtitle = !state.subtitlesDisabled && !state.selectedExternalSubtitleId.isNullOrBlank(),
+                isSideDrawer = isSideDrawer,
+                onRefreshDevices = onRefreshCastDevices,
+                onSelectDevice = onSelectCastDevice,
+                onStopCast = onStopCast,
+                onToggleIncludeSubtitle = onCastToggleIncludeSubtitle,
+                onCopyLanLink = onCopyLanLink,
+                onShareLanLink = onShareLanLink,
+                onCloseLanShare = onCloseLanShare,
+            )
+        }
         PlayerOverlaySheet.More -> {
             MorePanelContent(
                 audioTracks = state.audioTracks,
@@ -1365,6 +1450,7 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenCast: () -> Unit,
     onOpenExternal: () -> Unit,
     onOpenMore: () -> Unit,
 ) {
@@ -1447,6 +1533,18 @@ private fun PlayerTopBar(
                         )
                     }
                 }
+            }
+
+            IconButton(
+                onClick = onOpenCast,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.cast.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                    contentDescription = "投屏",
+                    tint = if (state.cast.isConnected) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
             }
 
             if (state.isPipSupported) {
@@ -2234,7 +2332,7 @@ private fun LongPressLockTarget(
 }
 
 @Composable
-private fun VerticalValueHud(
+internal fun VerticalValueHud(
     icon: ImageVector,
     value: Float,
     label: String,
@@ -3763,4 +3861,4 @@ private fun MorePanelContent(
 }
 
 private const val LONG_PRESS_TIMEOUT_MS = 320L
-private const val DOUBLE_TAP_WINDOW_MS = 260L
+internal const val DOUBLE_TAP_WINDOW_MS = 260L

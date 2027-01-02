@@ -630,7 +630,7 @@ class LocalStreamServer(
          * Parses an HTTP `Range` header into `(startInclusive, endInclusive, isPartial)`.
          * Returns `start = -1L` when the range is unsatisfiable or syntactically malformed (`416`).
          */
-        internal fun parseRangeHeader(rangeHeader: String?, totalLength: Long): Triple<Long, Long, Boolean> {
+        fun parseRangeHeader(rangeHeader: String?, totalLength: Long): Triple<Long, Long, Boolean> {
             if (totalLength <= 0L) {
                 return Triple(-1L, -1L, true)
             }

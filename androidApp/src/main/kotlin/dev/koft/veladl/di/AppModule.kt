@@ -78,6 +78,11 @@ import dev.koft.veladl.resolver.LocalTorrentLinkResolver
 import dev.koft.veladl.resolver.MagnetLinkResolver
 import dev.koft.veladl.resolver.RemoteTorrentLinkResolver
 import dev.koft.veladl.engine.resolveAndroidDownloadDirectory
+import dev.koft.veladl.cast.CastController
+import dev.koft.veladl.cast.CastSessionManager
+import dev.koft.veladl.cast.DlnaCastController
+import dev.koft.veladl.cast.SsdpDiscovery
+import dev.koft.veladl.server.LanStreamServer
 import dev.koft.veladl.server.LocalStreamServer
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
 import dev.koft.veladl.torrent.AndroidTorrentPlatformEnv
@@ -274,6 +279,7 @@ val appModule = module {
             settingsRepository = get(),
             onBeforeRestart = {
                 appContext.stopService(Intent(appContext, TorrentForegroundService::class.java))
+                get<CastSessionManager>().stopAll()
                 get<LocalStreamServer>().stop()
                 get<EngineRegistry>().stopAll()
             },
@@ -341,6 +347,10 @@ val appModule = module {
         )
     }
     single { LocalStreamServer(get(), get(), get()) }
+    single { LanStreamServer(get(), get(), get()) }
+    single { SsdpDiscovery(androidContext()) }
+    single<CastController> { DlnaCastController() }
+    single { CastSessionManager(get(), get(), get()) }
     single { XunleiSubtitleClient(get(), get()) }
     single {
         val settingsRepo: SettingsRepository = get()
