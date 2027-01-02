@@ -41,7 +41,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
@@ -50,6 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -886,7 +889,7 @@ private fun CollapsibleSidebar(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
+                        imageVector = SidebarToggleIcon,
                         contentDescription = if (expanded) "收起" else "展开",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
@@ -1009,6 +1012,49 @@ private fun CollapsibleSidebar(
                 .background(dividerColor),
         )
     }
+}
+
+private val SidebarToggleIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SidebarLeft",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val stroke = SolidColor(Color.Black)
+        // Outer rounded frame matching macOS / FlClash left sidebar toggle.
+        path(
+            fill = null,
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(6.5f, 4.5f)
+            lineTo(17.5f, 4.5f)
+            quadTo(20.5f, 4.5f, 20.5f, 7.5f)
+            lineTo(20.5f, 16.5f)
+            quadTo(20.5f, 19.5f, 17.5f, 19.5f)
+            lineTo(6.5f, 19.5f)
+            quadTo(3.5f, 19.5f, 3.5f, 16.5f)
+            lineTo(3.5f, 7.5f)
+            quadTo(3.5f, 4.5f, 6.5f, 4.5f)
+            close()
+            // Left pane divider line.
+            moveTo(9f, 4.8f)
+            lineTo(9f, 19.2f)
+        }
+        // Three small indicator dots inside the left pane.
+        val r = 0.85f
+        for (cy in listOf(8.6f, 12f, 15.4f)) {
+            path(fill = stroke) {
+                moveTo(6.25f, cy - r)
+                arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, 6.24f, cy - r)
+                close()
+            }
+        }
+    }.build()
 }
 
 @Composable
