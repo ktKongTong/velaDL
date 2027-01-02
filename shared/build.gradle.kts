@@ -44,7 +44,7 @@ kotlin {
         val jvmCommonMain by creating {
             dependsOn(commonMain)
             dependencies {
-                api(project(":engine-api-core"))
+                api(project(":engine-api"))
 
                 api(libs.compose.multiplatform.material3)
                 api(libs.compose.multiplatform.material.icons.extended)
