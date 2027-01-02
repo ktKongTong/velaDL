@@ -151,7 +151,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(horizontal = 20.dp),
             contentPadding = PaddingValues(
-                top = topInset + 8.dp,
+                top = topInset + 14.dp,
                 bottom = contentPadding.calculateBottomPadding() + 32.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -194,6 +194,7 @@ fun SettingsScreen(
                 PlaybackSectionCard(
                     settings = settings,
                     preferredPlayerLabel = preferredLabel,
+                    showBuiltinPlayerToggle = actions.supportsBuiltinPlayerToggle,
                     onToggleUseBuiltinPlayer = viewModel::setUseBuiltinPlayer,
                     onEditPreferredPlayer = { showPreferredPlayerSheet = true },
                     onOpenSubtitles = onOpenSubtitles,
@@ -209,6 +210,8 @@ fun SettingsScreen(
                     engineRestartRequired = enginePluginRestartRequired,
                     engineHasLoadError = enginePlugins.any { it.loadError != null },
                     hasAllFilesAccess = hasAllFilesAccess,
+                    showStorageModeSwitch = actions.supportsStorageModeSwitch,
+                    showCellularLimit = actions.supportsCellularLimit,
                     onEditTorrentEngine = { anchor ->
                         val engines = viewModel.availableTorrentEngines()
                         liquidMenu?.show(

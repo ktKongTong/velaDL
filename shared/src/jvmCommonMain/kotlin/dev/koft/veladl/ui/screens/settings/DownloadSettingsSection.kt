@@ -90,20 +90,23 @@ internal fun GeneralSectionCard(
 internal fun PlaybackSectionCard(
     settings: AppSettings,
     preferredPlayerLabel: String,
+    showBuiltinPlayerToggle: Boolean = true,
     onToggleUseBuiltinPlayer: (Boolean) -> Unit,
     onEditPreferredPlayer: () -> Unit,
     onOpenSubtitles: () -> Unit,
 ) {
     SettingsTonalCard {
-        SettingsToggleRow(
-            title = "内置播放器",
-            icon = Icons.Rounded.SmartDisplay,
-            subtitle = "支持长按倍速、滑动变速、画中画与外挂字幕",
-            checked = settings.useBuiltinPlayer,
-            onCheckedChange = onToggleUseBuiltinPlayer,
-        )
+        if (showBuiltinPlayerToggle) {
+            SettingsToggleRow(
+                title = "内置播放器",
+                icon = Icons.Rounded.SmartDisplay,
+                subtitle = "支持长按倍速、滑动变速、画中画与外挂字幕",
+                checked = settings.useBuiltinPlayer,
+                onCheckedChange = onToggleUseBuiltinPlayer,
+            )
 
-        SettingsDivider(insetStartDp = 52)
+            SettingsDivider(insetStartDp = 52)
+        }
 
         SettingsValueRow(
             title = "字幕",
@@ -210,6 +213,8 @@ internal fun DownloadSectionCard(
     engineRestartRequired: Boolean,
     engineHasLoadError: Boolean = false,
     hasAllFilesAccess: Boolean,
+    showStorageModeSwitch: Boolean = true,
+    showCellularLimit: Boolean = true,
     onEditTorrentEngine: (Rect) -> Unit,
     onOpenEnginePlugins: () -> Unit,
     onEditStorageLocation: (Rect) -> Unit,
@@ -252,17 +257,19 @@ internal fun DownloadSectionCard(
             onClick = onOpenEnginePlugins,
         )
 
-        SettingsDivider(insetStartDp = 52)
+        if (showStorageModeSwitch) {
+            SettingsDivider(insetStartDp = 52)
 
-        SettingsValueRow(
-            title = "保存位置",
-            icon = Icons.Rounded.FolderOpen,
-            value = storageModeShortLabel(settings.storageMode),
-            subtitle = if (needsPermissionBanner) "未授权，暂存私有目录 · 点此授权" else null,
-            subtitleColor = MaterialTheme.colorScheme.error,
-            modifier = Modifier.onGloballyPositioned { storageAnchor = it.boundsInRoot() },
-            onClick = if (needsPermissionBanner) onRequestStoragePermission else ({ onEditStorageLocation(storageAnchor) }),
-        )
+            SettingsValueRow(
+                title = "保存位置",
+                icon = Icons.Rounded.FolderOpen,
+                value = storageModeShortLabel(settings.storageMode),
+                subtitle = if (needsPermissionBanner) "未授权，暂存私有目录 · 点此授权" else null,
+                subtitleColor = MaterialTheme.colorScheme.error,
+                modifier = Modifier.onGloballyPositioned { storageAnchor = it.boundsInRoot() },
+                onClick = if (needsPermissionBanner) onRequestStoragePermission else ({ onEditStorageLocation(storageAnchor) }),
+            )
+        }
 
         SettingsDivider(insetStartDp = 52)
 
@@ -291,14 +298,16 @@ internal fun DownloadSectionCard(
             onClick = onEditUploadLimit,
         )
 
-        SettingsDivider(insetStartDp = 52)
+        if (showCellularLimit) {
+            SettingsDivider(insetStartDp = 52)
 
-        SettingsValueRow(
-            title = "移动网络下载限制",
-            icon = Icons.Rounded.SignalCellularAlt,
-            value = formatCellularLimitLabel(settings.cellularDownloadLimitMb),
-            onClick = onEditCellularDownloadLimit,
-        )
+            SettingsValueRow(
+                title = "移动网络下载限制",
+                icon = Icons.Rounded.SignalCellularAlt,
+                value = formatCellularLimitLabel(settings.cellularDownloadLimitMb),
+                onClick = onEditCellularDownloadLimit,
+            )
+        }
     }
 }
 

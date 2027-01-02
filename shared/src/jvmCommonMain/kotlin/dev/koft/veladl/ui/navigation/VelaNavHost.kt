@@ -310,7 +310,11 @@ fun VelaAppShell(
             0.dp
         }
         val screenPadding = PaddingValues(
-            top = statusPadding.calculateTopPadding() + topChromePadding,
+            top = if (useSideRail) {
+                statusPadding.calculateTopPadding()
+            } else {
+                statusPadding.calculateTopPadding() + topChromePadding
+            },
             bottom = if (useSideRail) navBarBottomPadding + 20.dp else navBarBottomPadding + 116.dp,
         )
 
@@ -353,6 +357,7 @@ fun VelaAppShell(
 
         CompositionLocalProvider(
             LocalVelaWindowSizeClass provides windowSizeClass,
+            LocalTopWindowChromePadding provides (if (useSideRail) 0.dp else topChromePadding),
             LocalLiquidMenuController provides liquidMenuController,
             LocalAppToastController provides appToastController,
             LocalWallpaperBackdrop provides wallpaperBackdrop,
@@ -383,6 +388,17 @@ fun VelaAppShell(
                                 .background(backgroundColor.copy(alpha = customBgDim)),
                         )
                     }
+                }
+
+                // Transparent macOS titlebar drag zone behind interactive page/header controls so
+                // empty top chrome stays draggable without intercepting toolbar button clicks.
+                if (topChromePadding > 0.dp) {
+                    windowDragArea(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(topChromePadding),
+                    )
                 }
 
                 HorizontalPager(
@@ -522,16 +538,6 @@ fun VelaAppShell(
                             }
                         }
                     }
-                }
-
-                // Transparent macOS titlebar drag zone above page content (below sheets & sidebar).
-                if (topChromePadding > 0.dp) {
-                    windowDragArea(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(topChromePadding),
-                    )
                 }
 
                 // Adaptive Navigation: FlClash-style collapsible left sidebar (Medium/Expanded) vs Bottom Dock (Compact)
