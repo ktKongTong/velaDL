@@ -49,8 +49,6 @@ internal val ACTIVE_DOWNLOAD_STATUSES: Set<TaskStatus> = setOf(
     TaskStatus.PARSING,
     TaskStatus.WAITING,
     TaskStatus.DOWNLOADING,
-    TaskStatus.PLAYABLE,
-    TaskStatus.STREAMING,
 )
 
 internal fun remainingDownloadBytes(task: DownloadTask): Long =
@@ -388,7 +386,7 @@ class DownloadTaskManager(
                     val updated = if (shouldResume) {
                         existing.copy(
                             magnetUri = effectiveMagnet,
-                            status = if (existing.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
+                            status = TaskStatus.WAITING,
                             errorMessage = null,
                             mediaInfo = mergedMedia,
                         ).also { taskRepository.upsertTask(it) }
@@ -490,13 +488,7 @@ class DownloadTaskManager(
 
                 val nextStatus = when {
                     existing.status == TaskStatus.PAUSED || existing.status == TaskStatus.ERROR -> TaskStatus.WAITING
-                    existing.status == TaskStatus.COMPLETED && hasIncompleteSelection -> {
-                        if (mergedFiles.any { it.selected && it.isVideo && it.playable }) {
-                            TaskStatus.PLAYABLE
-                        } else {
-                            TaskStatus.WAITING
-                        }
-                    }
+                    existing.status == TaskStatus.COMPLETED && hasIncompleteSelection -> TaskStatus.WAITING
                     else -> existing.status
                 }
 
@@ -651,12 +643,8 @@ class DownloadTaskManager(
                         }
                         return@withLock null
                     }
-                    val normalized = if (current.status == TaskStatus.STREAMING || current.streamingFileIndex != null) {
-                        val hasPlayableFile = current.files.any { it.isVideo && it.playable }
-                        current.copy(
-                            status = if (hasPlayableFile) TaskStatus.PLAYABLE else TaskStatus.WAITING,
-                            streamingFileIndex = null,
-                        ).also { taskRepository.upsertTask(it) }
+                    val normalized = if (current.streamingFileIndex != null) {
+                        current.copy(streamingFileIndex = null).also { taskRepository.upsertTask(it) }
                     } else {
                         current
                     }
@@ -783,7 +771,7 @@ class DownloadTaskManager(
             val task = taskRepository.getTask(id) ?: return@withLock null
             if (task.status == TaskStatus.COMPLETED) return@withLock null
             val resumed = task.copy(
-                status = if (task.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
+                status = TaskStatus.WAITING,
                 errorMessage = null,
             )
             taskRepository.upsertTask(resumed)
@@ -1179,7 +1167,7 @@ class DownloadTaskManager(
                     allSelectedDone -> TaskStatus.COMPLETED
                     wasPaused -> TaskStatus.PAUSED
                     wasError -> TaskStatus.ERROR
-                    wasCompleted -> if (hasPlayableSelected) TaskStatus.PLAYABLE else TaskStatus.WAITING
+                    wasCompleted -> TaskStatus.WAITING
                     else -> existing.status
                 }
                 val isInactive = nextStatus == TaskStatus.COMPLETED ||
@@ -1275,7 +1263,7 @@ class DownloadTaskManager(
                 current.status == TaskStatus.COMPLETED -> current to null
                 current.status == TaskStatus.PAUSED || current.status == TaskStatus.ERROR -> {
                     val resumed = current.copy(
-                        status = if (current.isPlayable) TaskStatus.PLAYABLE else TaskStatus.WAITING,
+                        status = TaskStatus.WAITING,
                         errorMessage = null,
                     )
                     taskRepository.upsertTask(resumed)

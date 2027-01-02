@@ -66,7 +66,10 @@ fun DownloadTaskEntity.toDomain(): DownloadTask {
         downloadSpeedBytes = downloadSpeedBytes,
         uploadSpeedBytes = uploadSpeedBytes,
         peers = peers,
-        status = runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.WAITING),
+        status = when (status) {
+            "PLAYABLE", "STREAMING" -> TaskStatus.WAITING
+            else -> runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.WAITING)
+        },
         protocolFamily = runCatching { ProtocolFamily.valueOf(protocolFamily) }
             .getOrDefault(ProtocolFamily.TORRENT),
         engineId = engineId,

@@ -268,7 +268,8 @@ class DownloadTaskManagerTest {
         )
         val res = manager.enqueueTorrentMetadata(meta, listOf(0, 1), sequential = true)
         assertTrue(res.alreadyExisted)
-        assertEquals(TaskStatus.PLAYABLE, res.task.status)
+        assertEquals(TaskStatus.WAITING, res.task.status)
+        assertTrue(res.task.isPlayable)
         assertEquals(listOf(0, 1), res.task.selectedFileIndices)
         assertEquals(1, torrent.started.size)
     }
@@ -306,7 +307,7 @@ class DownloadTaskManagerTest {
                 downloadSpeedBytes = 0L,
                 uploadSpeedBytes = 0L,
                 peers = 0,
-                status = TaskStatus.STREAMING,
+                status = TaskStatus.WAITING,
                 streamingFileIndex = 0,
             ),
         )
@@ -460,7 +461,7 @@ class DownloadTaskManagerTest {
             downloadSpeedBytes = 0L,
             uploadSpeedBytes = 0L,
             peers = 0,
-            status = TaskStatus.PLAYABLE,
+            status = TaskStatus.DOWNLOADING,
             protocolFamily = ProtocolFamily.TORRENT,
             selectedFileIndices = listOf(0, 1),
             files = listOf(episodeComplete, episodePartial),
@@ -773,7 +774,8 @@ class DownloadTaskManagerTest {
 
         val updated = manager.updateTaskSelectedFiles(hash, listOf(0, 1), sequential = true).getOrThrow()
 
-        assertEquals(TaskStatus.PLAYABLE, updated.status)
+        assertEquals(TaskStatus.WAITING, updated.status)
+        assertTrue(updated.isPlayable)
         assertEquals(3_000L, updated.totalBytes)
         assertEquals(1_000L, updated.downloadedBytes)
         assertEquals(listOf(hash to listOf(0, 1)), torrent.updatedSelections)

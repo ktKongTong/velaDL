@@ -160,7 +160,7 @@ class SubtitleSupportTest {
             downloadSpeedBytes = 0L,
             uploadSpeedBytes = 0L,
             peers = 1,
-            status = TaskStatus.PLAYABLE,
+            status = TaskStatus.DOWNLOADING,
             files = listOf(video, localSub, zeroByteSub),
         )
 
@@ -405,7 +405,7 @@ class SubtitleSupportTest {
             downloadSpeedBytes = 0L,
             uploadSpeedBytes = 0L,
             peers = 1,
-            status = TaskStatus.PLAYABLE,
+            status = TaskStatus.DOWNLOADING,
             files = listOf(video1, video2, matchIncomplete, otherEp, otherDir, oversized),
         )
 

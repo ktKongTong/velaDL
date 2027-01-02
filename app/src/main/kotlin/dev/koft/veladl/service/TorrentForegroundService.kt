@@ -191,10 +191,9 @@ class TorrentForegroundService : LifecycleService() {
 
         internal fun isActiveNotificationTask(task: DownloadTask): Boolean =
             task.status == TaskStatus.DOWNLOADING ||
-                task.status == TaskStatus.PLAYABLE ||
                 task.status == TaskStatus.PARSING ||
                 task.status == TaskStatus.WAITING ||
-                task.status == TaskStatus.STREAMING
+                task.streamingFileIndex != null
 
         internal fun formatNotificationText(
             tasks: List<DownloadTask>,

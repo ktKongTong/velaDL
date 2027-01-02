@@ -146,8 +146,6 @@ class MainActivity : ComponentActivity() {
                     TaskStatus.PARSING,
                     TaskStatus.WAITING,
                     TaskStatus.DOWNLOADING,
-                    TaskStatus.PLAYABLE,
-                    TaskStatus.STREAMING,
                 )
             }
             if (hasActive) {

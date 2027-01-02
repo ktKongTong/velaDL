@@ -1734,10 +1734,8 @@ class TorrentEngineManager(
             val mappedStatus = when {
                 errorMap[hash] != null -> TaskStatus.ERROR
                 hash in pausedSet -> TaskStatus.PAUSED
-                streamingFileIndex != null -> TaskStatus.STREAMING
                 !st.hasMetadata() -> TaskStatus.PARSING
                 !hasIncompleteSelected && (isFinishedOrSeeding || (totalWanted > 0L && totalWantedDone >= totalWanted)) -> TaskStatus.COMPLETED
-                updatedFiles.any { it.isVideo && it.playable } -> TaskStatus.PLAYABLE
                 st.state() == TorrentStatus.State.DOWNLOADING && (st.downloadPayloadRate() > 0 || st.numPeers() > 0) -> TaskStatus.DOWNLOADING
                 else -> TaskStatus.WAITING
             }

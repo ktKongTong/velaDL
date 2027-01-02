@@ -29,15 +29,13 @@ data class TorrentFileEntry(
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
-enum class TaskStatus(val label: String) {
-    PARSING("解析中"),
-    WAITING("等待资源"),
-    DOWNLOADING("下载中"),
-    PLAYABLE("可播放"),
-    STREAMING("流服务运行中"),
-    COMPLETED("已完成"),
-    PAUSED("已暂停"),
-    ERROR("失败"),
+enum class TaskStatus {
+    PARSING,
+    WAITING,
+    DOWNLOADING,
+    COMPLETED,
+    PAUSED,
+    ERROR,
 }
 
 data class DownloadTask(
@@ -66,9 +64,7 @@ data class DownloadTask(
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
     val isPlayable: Boolean
-        get() = status == TaskStatus.PLAYABLE ||
-            status == TaskStatus.STREAMING ||
-            status == TaskStatus.COMPLETED ||
+        get() = status == TaskStatus.COMPLETED ||
             files.any { it.isVideo && it.playable }
 }
 

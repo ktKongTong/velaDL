@@ -9,8 +9,6 @@ internal val ACTIVE_TASK_STATUSES: Set<TaskStatus> = setOf(
     TaskStatus.PARSING,
     TaskStatus.WAITING,
     TaskStatus.DOWNLOADING,
-    TaskStatus.PLAYABLE,
-    TaskStatus.STREAMING,
 )
 
 internal enum class TaskVisualState {
