@@ -874,32 +874,23 @@ private fun CollapsibleSidebar(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (canToggleExpand) {
-                // Collapsed inner width is 68 - 20 = 48dp; 38dp button at start=5dp stays centered
-                // when collapsed and keeps the exact same X coordinate when expanded.
+                // Match nav item geometry (20dp icon at start=14dp) with no resting background,
+                // keeping the toggle icon aligned vertically with the tabs below in both states.
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 5.dp, bottom = 8.dp),
+                        .padding(bottom = 8.dp)
+                        .size(width = 48.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onToggleExpand)
+                        .padding(start = 14.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
-                        border = BorderStroke(0.5.dp, dividerColor),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleExpand),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
-                                contentDescription = if (expanded) "收起" else "展开",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
+                        contentDescription = if (expanded) "收起" else "展开",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
 
