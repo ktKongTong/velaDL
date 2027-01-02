@@ -12,6 +12,7 @@ import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.engine.EngineRegistry
 import dev.koft.veladl.engine.plugin.EngineHostContext
 import dev.koft.veladl.engine.plugin.EnginePluginEntry
+import dev.koft.veladl.engine.plugin.HostPlatformContext
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -183,12 +184,13 @@ private class AndroidDexEngineAdapter(
         val entryClass = classLoader.loadClass(request.manifest.entryClass)
         val entry = entryClass.getDeclaredConstructor().newInstance() as EnginePluginEntry
         val host = object : EngineHostContext {
-            override val context: Context = appContext
+            override val platform: HostPlatformContext = HostPlatformContext(appContext)
             override val config: Map<String, String> = request.config
             override val storageMode = request.storageMode
             override val downloadLimitKbps: Int = request.downloadLimitKbps
             override val uploadLimitKbps: Int = request.uploadLimitKbps
             override val pluginDir: File = request.pluginDir
+            override val nativeLibDir: File? = nativeLibDir.takeIf { it.isDirectory }
         }
         val engine = entry.createEngine(host)
         return LoadedEngineHandle(

@@ -62,7 +62,7 @@ class DesktopEnginePluginTest {
                   "versions": [
                     {
                       "version": "2.0.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "artifacts": {
                         "android-arm64": { "runtime": "dex", "downloadUrl": "https://example.com/android.zip", "sha256": "aa", "size": 10 },
                         "macos-arm64": { "runtime": "jvm", "downloadUrl": "https://example.com/mac-arm64.zip", "sha256": "bb", "size": 20 },
@@ -72,7 +72,7 @@ class DesktopEnginePluginTest {
                     },
                     {
                       "version": "1.9.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "artifacts": {
                         "macos-arm64": { "runtime": "dex", "downloadUrl": "https://example.com/bad-runtime.zip", "sha256": "ee", "size": 50 }
                       }
@@ -132,7 +132,7 @@ class DesktopEnginePluginTest {
                       "id": "dummy_jvm",
                       "name": "Dummy JVM Engine",
                       "version": "1.0.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "runtime": "jvm",
                       "targets": ["macos-arm64"],
                       "codeFile": "engine.jar",
@@ -218,7 +218,7 @@ class DesktopEnginePluginTest {
                       "id": "win_only",
                       "name": "Win Only",
                       "version": "1.0.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "runtime": "jvm",
                       "targets": ["windows-x64"],
                       "codeFile": "engine.jar",
@@ -240,7 +240,7 @@ class DesktopEnginePluginTest {
                       "id": "dex_only",
                       "name": "Dex Only",
                       "version": "1.0.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "runtime": "dex",
                       "targets": ["android-arm64"],
                       "entryClass": "dev.test.Dex"
@@ -260,7 +260,7 @@ class DesktopEnginePluginTest {
                       "id": "bad_sha",
                       "name": "Bad SHA",
                       "version": "1.0.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "runtime": "jvm",
                       "targets": ["jvm"],
                       "codeFile": "engine.jar",
@@ -294,7 +294,7 @@ class DesktopEnginePluginTest {
                       "id": "remote_jvm",
                       "name": "Remote JVM",
                       "version": "1.2.0",
-                      "apiVersion": 1,
+                      "apiVersion": 2,
                       "runtime": "jvm",
                       "targets": ["jvm"],
                       "codeFile": "engine.jar",
@@ -317,7 +317,7 @@ class DesktopEnginePluginTest {
                       "versions": [
                         {
                           "version": "1.2.0",
-                          "apiVersion": 1,
+                          "apiVersion": 2,
                           "artifacts": {
                             "jvm": {
                               "runtime": "jvm",
@@ -447,8 +447,8 @@ class DesktopEnginePluginTest {
                 import dev.koft.veladl.engine.DownloadEngine;
                 import dev.koft.veladl.engine.EngineDescriptor;
                 import dev.koft.veladl.engine.ProtocolFamily;
-                import dev.koft.veladl.engine.plugin.JvmEngineHostContext;
-                import dev.koft.veladl.engine.plugin.JvmEnginePluginEntry;
+                import dev.koft.veladl.engine.plugin.EngineHostContext;
+                import dev.koft.veladl.engine.plugin.EnginePluginEntry;
                 import kotlin.jvm.internal.DefaultConstructorMarker;
                 import kotlinx.coroutines.flow.StateFlowKt;
                 import java.lang.reflect.Constructor;
@@ -456,9 +456,9 @@ class DesktopEnginePluginTest {
                 import java.util.Collections;
                 import java.util.Set;
 
-                public class $cls implements JvmEnginePluginEntry {
+                public class $cls implements EnginePluginEntry {
                     @Override
-                    public DownloadEngine createEngine(JvmEngineHostContext host) {
+                    public DownloadEngine createEngine(EngineHostContext host) {
                         EngineDescriptor descriptor;
                         try {
                             Constructor<EngineDescriptor> ctor = EngineDescriptor.class.getConstructor(

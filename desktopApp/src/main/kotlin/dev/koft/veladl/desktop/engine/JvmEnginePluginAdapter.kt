@@ -8,8 +8,9 @@ import dev.koft.veladl.data.engineplugin.EngineRuntimeLoadRequest
 import dev.koft.veladl.data.engineplugin.LoadedEngineHandle
 import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.desktop.platform.DesktopPlatformInfo
-import dev.koft.veladl.engine.plugin.JvmEngineHostContext
-import dev.koft.veladl.engine.plugin.JvmEnginePluginEntry
+import dev.koft.veladl.engine.plugin.EngineHostContext
+import dev.koft.veladl.engine.plugin.EnginePluginEntry
+import dev.koft.veladl.engine.plugin.HostPlatformContext
 import java.io.File
 import java.net.URLClassLoader
 import java.util.logging.Level
@@ -59,8 +60,9 @@ class JvmEnginePluginAdapter(
         val classLoader = URLClassLoader(arrayOf(jarFile.toURI().toURL()), this::class.java.classLoader)
         return try {
             val entryClass = classLoader.loadClass(manifest.entryClass)
-            val entry = entryClass.getDeclaredConstructor().newInstance() as JvmEnginePluginEntry
-            val host = object : JvmEngineHostContext {
+            val entry = entryClass.getDeclaredConstructor().newInstance() as EnginePluginEntry
+            val host = object : EngineHostContext {
+                override val platform: HostPlatformContext = HostPlatformContext()
                 override val config: Map<String, String> = request.config
                 override val storageMode = request.storageMode
                 override val downloadLimitKbps: Int = request.downloadLimitKbps
