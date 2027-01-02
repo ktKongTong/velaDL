@@ -22,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -352,6 +353,77 @@ class DesktopEnginePluginTest {
             assertEquals("1.2.0", result.version)
         } finally {
             server.close()
+            client.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveStagingIndexEndToEnd() = runTest {
+        val indexUrl = System.getenv("VELA_STAGING_INDEX_URL")?.trim().orEmpty()
+        assumeFalse("Set VELA_STAGING_INDEX_URL to run live staging E2E", indexUrl.isEmpty())
+
+        val tempDir = Files.createTempDirectory("vela-live-staging-").toFile()
+        val client = HttpClient(OkHttp)
+        try {
+            val store = DesktopSettingsStore(
+                storageFile = File(tempDir, "prefs.preferences_pb"),
+                defaultDownloadDir = tempDir,
+                json = json,
+                pluginRegistry = PluginRegistry(),
+            )
+            val rootDir = File(tempDir, "engine_plugins")
+            val adapter = JvmEnginePluginAdapter(macArm64Info(tempDir), hostVersionCode = 30000)
+
+            val m1 = SharedEnginePluginManager({ rootDir }, client, json, store, adapter)
+            val doc = m1.fetchIndex(indexUrl).getOrThrow()
+            assertEquals(2, doc.schemaVersion)
+            assertTrue(doc.plugins.size >= 4)
+
+            val hybrid = doc.plugins.first { it.id == "test_jvm_hybrid" }
+            val recHybrid = hybrid.recommendedVersion(1, 30000, adapter.hostTarget)
+            assertNotNull(recHybrid)
+            assertEquals("1.1.0", recHybrid!!.version)
+            assertTrue(
+                recHybrid.resolveArtifact(adapter.hostTarget)!!.downloadUrl
+                    .endsWith("test_jvm_hybrid-1.1.0-macos-arm64.zip"),
+            )
+            m1.installFromIndexEntry(hybrid).getOrThrow()
+
+            val universal = doc.plugins.first { it.id == "test_jvm_universal" }
+            m1.installFromIndexEntry(universal).getOrThrow()
+
+            val winOnly = doc.plugins.first { it.id == "test_win_only" }
+            assertTrue(m1.installFromIndexEntry(winOnly).isFailure)
+
+            val androidV1 = doc.plugins.first { it.id == "test_android_v1" }
+            assertTrue(m1.installFromIndexEntry(androidV1).isFailure)
+
+            // Simulate restart and verify loaded EngineDescriptors.
+            val m2 = SharedEnginePluginManager({ rootDir }, client, json, store, adapter)
+            val reg2 = EngineRegistry()
+            m2.initializeAndLoad(reg2)
+            assertEquals("Staging Hybrid (macOS arm64)", reg2.get("test_jvm_hybrid")?.descriptor?.displayName)
+            assertEquals("Staging Universal JVM", reg2.get("test_jvm_universal")?.descriptor?.displayName)
+
+            // Rollback test_jvm_hybrid to 1.0.0 and reload.
+            val v100 = hybrid.effectiveVersions().first { it.version == "1.0.0" }
+            m2.installFromIndexEntry(hybrid, v100).getOrThrow()
+            val m3 = SharedEnginePluginManager({ rootDir }, client, json, store, adapter)
+            val reg3 = EngineRegistry()
+            m3.initializeAndLoad(reg3)
+            assertEquals("Staging Hybrid v1.0.0 (macOS arm64)", reg3.get("test_jvm_hybrid")?.descriptor?.displayName)
+
+            // Schedule removal and verify cleanup.
+            m3.scheduleRemoval("test_jvm_hybrid")
+            m3.scheduleRemoval("test_jvm_universal")
+            val m4 = SharedEnginePluginManager({ rootDir }, client, json, store, adapter)
+            val reg4 = EngineRegistry()
+            m4.initializeAndLoad(reg4)
+            assertTrue(m4.pluginsFlow.value.isEmpty())
+            assertNull(reg4.get("test_jvm_hybrid"))
+            assertNull(reg4.get("test_jvm_universal"))
+        } finally {
             client.close()
             tempDir.deleteRecursively()
         }
