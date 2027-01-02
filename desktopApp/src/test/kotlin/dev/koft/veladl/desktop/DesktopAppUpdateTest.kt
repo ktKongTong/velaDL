@@ -21,7 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
-import java.security.MessageDigest
 
 class DesktopAppUpdateTest {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -125,12 +124,7 @@ class DesktopAppUpdateTest {
         val client = OkHttpClient()
         try {
             val payload = "bad-installer-bytes".toByteArray()
-            // DesktopAppUpdatePort enforces https URLs in apkDownloadUrls, so test bad-hash path via direct check?
-            // Use sha256 mismatch check via AppUpdateChecker mirror list helper / HTTPS filter contract.
-            assertEquals(
-                "0".repeat(64),
-                AppUpdateChecker.parseSha256Sums("${"0".repeat(64)}  velaDL-macos-arm64.dmg\n", "velaDL-macos-arm64.dmg"),
-            )
+            server.enqueue(MockResponse(code = 200, body = String(payload)))
             val store = SettingsRepositoryImpl(
                 createDesktopSettingsDataStore(
                     storageFile = File(tempDir, "prefs.preferences_pb"),
@@ -145,22 +139,34 @@ class DesktopAppUpdateTest {
                 apiBaseUrl = server.url("/").toString().trimEnd('/'),
                 currentVersionName = "0.3.0",
             )
-            val port = DesktopAppUpdatePort(checker, client, File(tempDir, "updates"))
+            val updatesDir = File(tempDir, "updates")
+            val port = DesktopAppUpdatePort(
+                checker = checker,
+                okHttpClient = client,
+                updatesDir = updatesDir,
+                urlValidator = { it.startsWith("http://") || it.startsWith("https://") },
+            )
             port.launchInstaller(File(tempDir, "missing.dmg"))
             assertTrue(port.installState.value is AppUpdateInstallState.Failed)
 
-            val goodSha = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
-            assertEquals(64, goodSha.length)
-            assertTrue(
-                AppReleaseInfo(
-                    tagName = "v0.4.0",
-                    versionName = "0.4.0",
-                    title = "0.4.0",
-                    releaseNotes = "",
-                    htmlUrl = "https://github.com/ktKongTong/velaDL/releases/tag/v0.4.0",
-                    apkDownloadUrl = "https://example.com/velaDL.dmg",
-                ).apkDownloadUrls.size == 1,
+            val badRelease = AppReleaseInfo(
+                tagName = "v0.4.0",
+                versionName = "0.4.0",
+                title = "0.4.0",
+                releaseNotes = "",
+                htmlUrl = "https://github.com/ktKongTong/velaDL/releases/tag/v0.4.0",
+                apkDownloadUrl = server.url("/velaDL-macos-arm64.dmg").toString(),
+                apkFileName = "velaDL-macos-arm64.dmg",
+                apkSha256 = "0".repeat(64),
             )
+            port.downloadAndInstall(badRelease)
+            assertTrue(
+                "Expected Failed state on SHA-256 mismatch, got ${port.installState.value}",
+                port.installState.value is AppUpdateInstallState.Failed,
+            )
+            assertTrue((port.installState.value as AppUpdateInstallState.Failed).message.contains("SHA-256"))
+            assertTrue(!File(updatesDir, "velaDL-macos-arm64.dmg").exists())
+            assertTrue(!File(updatesDir, "velaDL-macos-arm64.dmg.part").exists())
         } finally {
             server.close()
             client.dispatcher.executorService.shutdown()

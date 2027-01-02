@@ -27,11 +27,15 @@ import dev.koft.veladl.data.remote.TrackerAutoSyncer
 import dev.koft.veladl.data.remote.TrackerListClient
 import dev.koft.veladl.data.remote.createAppHttpClient
 import dev.koft.veladl.data.plugin.PluginIndexClient
-import dev.koft.veladl.data.backup.BackupManager
+import dev.koft.veladl.data.plugin.ensureInitialized
+import dev.koft.veladl.data.backup.SharedBackupService
 import dev.koft.veladl.data.backup.WebDavClient
 import dev.koft.veladl.BuildConfig
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.data.update.AppUpdateInstaller
+import dev.koft.veladl.data.update.SharedAppUpdatePort
+import dev.koft.veladl.ui.platform.AppUpdatePort
+import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.data.remote.metadata.BangumiApiClient
 import dev.koft.veladl.data.remote.metadata.BangumiMetadataProvider
 import dev.koft.veladl.data.remote.metadata.ImdbMetadataClient
@@ -156,9 +160,34 @@ val appModule = module {
             supportedAbisProvider = { android.os.Build.SUPPORTED_ABIS.toList() },
         )
     }
-    single { AppUpdateInstaller(androidContext(), get()) }
+    single { AppUpdateInstaller(androidContext()) }
+    single<AppUpdatePort> {
+        val ctx = androidContext()
+        val installer: AppUpdateInstaller = get()
+        SharedAppUpdatePort(
+            checker = get(),
+            okHttpClient = get(),
+            updatesDir = File(ctx.cacheDir, AppUpdateInstaller.UPDATES_DIR_NAME),
+            missingDownloadUrlMessage = "当前版本未提供 APK 下载直链",
+            fileNameSanitizer = AppUpdateInstaller::apkFileName,
+            onLaunchInstaller = installer::launchInstaller,
+            onOpenInstallPermissionSettings = installer::openInstallPermissionSettings,
+        )
+    }
     single { WebDavClient(get()) }
-    single { BackupManager(androidContext(), get(), get(), get(), get()) }
+    single<BackupPort> {
+        val ctx = androidContext()
+        val registry: PluginRegistry = get()
+        SharedBackupService(
+            json = get(),
+            settingsDataStore = get(),
+            pluginRegistry = registry,
+            webDavClient = get(),
+            appPackage = ctx.packageName,
+            appVersionProvider = { BuildConfig.VERSION_NAME },
+            ensurePluginsInitialized = { registry.ensureInitialized(ctx, get()) },
+        )
+    }
     single { PluginIndexClient(get(), get(), get()) }
 
     single { SettingsDataStore(androidContext().velaDataStore, get(), get()) }
@@ -306,10 +335,9 @@ val appModule = module {
             localStreamServer = get(),
             networkMonitor = get(),
             cellularDownloadGuard = get(),
-            backupManager = get(),
+            backupPort = get(),
             enginePluginManager = get(),
-            appUpdateChecker = get(),
-            appUpdateInstaller = get(),
+            appUpdatePort = get(),
         )
     }
     single { LocalStreamServer(get(), get(), get()) }

@@ -1,13 +1,5 @@
 package dev.koft.veladl.desktop.platform
 
-import dev.koft.veladl.data.backup.BackupCrypto
-import dev.koft.veladl.data.backup.BackupPayload
-import dev.koft.veladl.data.backup.BackupPlugins
-import dev.koft.veladl.data.backup.BackupRestoreReport
-import dev.koft.veladl.data.backup.BackupSettings
-import dev.koft.veladl.data.backup.WebDavBackupFile
-import dev.koft.veladl.data.backup.WebDavClient
-import dev.koft.veladl.data.backup.WebDavConfig
 import dev.koft.veladl.data.engineplugin.EngineHostTarget
 import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
 import dev.koft.veladl.data.engineplugin.EnginePluginIndexEntry
@@ -16,12 +8,9 @@ import dev.koft.veladl.data.engineplugin.EnginePluginVersionEntry
 import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
-import dev.koft.veladl.data.plugin.PluginRegistry
-import dev.koft.veladl.data.prefs.SettingsDataStore
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.TorrentFileEntry
-import dev.koft.veladl.domain.repository.SettingsRepository
 import dev.koft.veladl.download.DownloadTaskManager
 import dev.koft.veladl.network.NetworkSnapshot
 import dev.koft.veladl.player.InstalledVideoPlayer
@@ -30,21 +19,12 @@ import dev.koft.veladl.ui.platform.AppUpdatePort
 import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.ui.platform.EnginePluginPort
 import dev.koft.veladl.ui.platform.PlatformServices
-import dev.koft.veladl.ui.platform.VelaAppBuildInfo
-import dev.koft.veladl.ui.theme.ThemePresetStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
 import java.awt.Desktop
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class DesktopAppRestartController {
     @Volatile
@@ -60,14 +40,10 @@ class DesktopPlatformServices(
     private val bundledPlugins: DesktopBundledPluginSource,
     private val taskManager: DownloadTaskManager,
     private val streamServer: LocalStreamServer,
-    private val settingsRepository: SettingsRepository,
-    private val settingsDataStore: SettingsDataStore,
-    private val pluginRegistry: PluginRegistry,
     private val enginePluginManager: SharedEnginePluginManager,
     private val restartController: DesktopAppRestartController,
+    override val backupPort: BackupPort,
     override val appUpdatePort: AppUpdatePort,
-    private val okHttpClient: OkHttpClient,
-    private val json: Json,
 ) : PlatformServices {
 
     override val networkState: StateFlow<NetworkSnapshot> = MutableStateFlow(NetworkSnapshot.DESKTOP_DEFAULT)
@@ -88,98 +64,6 @@ class DesktopPlatformServices(
             enginePluginManager.installFromBytes(bytes)
         override suspend fun scheduleRemoval(pluginId: String) = enginePluginManager.scheduleRemoval(pluginId)
         override fun restartApp() = restartController.restart()
-    }
-
-    private val webDavClient = WebDavClient(okHttpClient)
-
-    override val backupPort: BackupPort = object : BackupPort {
-        override val webDavConfigFlow: Flow<WebDavConfig> = settingsDataStore.webDavConfigFlow
-
-        override fun defaultBackupFileName(): String {
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-            return "${WebDavClient.BACKUP_FILE_PREFIX}$stamp.json"
-        }
-
-        override fun isEncryptedBackup(rawJson: String): Boolean =
-            BackupCrypto.isEncryptedBackup(rawJson, json)
-
-        override suspend fun exportToWriter(
-            writer: suspend (String) -> Result<Unit>,
-            passphrase: String?,
-        ): Result<Unit> = runCatching {
-            val encoded = encodeBackup(passphrase)
-            writer(encoded).getOrThrow()
-        }
-
-        override suspend fun restoreFromJson(rawJson: String, passphrase: String?): Result<BackupRestoreReport> =
-            runCatching {
-                val payload = withContext(Dispatchers.Default) {
-                    BackupCrypto.decode(rawJson, passphrase, json)
-                }
-                settingsDataStore.restoreSettings(payload.settings)
-                ThemePresetStore.mirrorDynamicColorEnabled(payload.settings.dynamicColorEnabled)
-                ThemePresetStore.restoreSnapshot(payload.theme)
-                val installedIds = pluginRegistry.all().mapTo(HashSet()) { it.id }
-                var restored = 0
-                val skipped = ArrayList<String>()
-                for ((pluginId, override) in payload.plugins.overrides) {
-                    if (pluginId in installedIds) {
-                        pluginRegistry.updatePluginOverride(pluginId, override)
-                        restored++
-                    } else {
-                        skipped.add(pluginId)
-                    }
-                }
-                BackupRestoreReport(
-                    restoredOverridesCount = restored,
-                    skippedPluginIds = skipped,
-                    schemaVersion = dev.koft.veladl.data.backup.BACKUP_SCHEMA_VERSION,
-                    sourceAppVersion = payload.appVersion,
-                )
-            }
-
-        override suspend fun saveWebDavConfig(config: WebDavConfig) {
-            settingsDataStore.saveWebDavConfig(config)
-        }
-
-        override suspend fun testWebDav(config: WebDavConfig): Result<Unit> =
-            webDavClient.testConnection(config)
-
-        override suspend fun listWebDavBackups(config: WebDavConfig): Result<List<WebDavBackupFile>> =
-            webDavClient.listBackups(config)
-
-        override suspend fun backupToWebDav(config: WebDavConfig, passphrase: String?): Result<WebDavBackupFile> =
-            runCatching {
-                val now = System.currentTimeMillis()
-                val content = encodeBackup(passphrase)
-                val uploaded = webDavClient.uploadBackup(config, defaultBackupFileName(), content).getOrThrow()
-                settingsDataStore.setWebDavLastBackupAt(now)
-                uploaded
-            }
-
-        override suspend fun downloadWebDavBackup(config: WebDavConfig, file: WebDavBackupFile): Result<String> =
-            webDavClient.downloadBackup(config, file.remoteUrl)
-
-        override suspend fun deleteWebDavBackup(config: WebDavConfig, file: WebDavBackupFile): Result<Unit> =
-            webDavClient.deleteBackup(config, file.remoteUrl)
-    }
-
-    private suspend fun encodeBackup(passphrase: String?): String {
-        val settings = settingsRepository.settings.first()
-        val payload = BackupPayload(
-            createdAtMs = System.currentTimeMillis(),
-            appVersion = VelaAppBuildInfo.current.versionName,
-            appPackage = "dev.koft.veladl.desktop",
-            settings = BackupSettings.fromAppSettings(settings),
-            theme = ThemePresetStore.exportSnapshot(),
-            plugins = BackupPlugins(
-                overrides = pluginRegistry.overridesFlow.value,
-                installedPluginIds = pluginRegistry.all().map { it.id }.sorted(),
-            ),
-        )
-        return withContext(Dispatchers.Default) {
-            BackupCrypto.encode(payload, passphrase, json)
-        }
     }
 
     override fun ensureBackgroundServiceRunning() = Unit

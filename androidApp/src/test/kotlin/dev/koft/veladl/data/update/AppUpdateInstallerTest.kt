@@ -59,8 +59,8 @@ class AppUpdateInstallerTest {
 
     @Test
     fun sanitizeApkFileName_stripsPathsAndInvalidChars() {
-        assertEquals("velaDL-v0.2.0.apk", AppUpdateInstaller.sanitizeApkFileName("../evil/velaDL-v0.2.0.apk"))
-        assertEquals("my_app_1.apk", AppUpdateInstaller.sanitizeApkFileName("my app:1"))
+        assertEquals("velaDL-v0.2.0.apk", SharedAppUpdatePort.sanitizeApkFileName("../evil/velaDL-v0.2.0.apk"))
+        assertEquals("my_app_1.apk", SharedAppUpdatePort.sanitizeApkFileName("my app:1"))
     }
 
     @Test
@@ -83,7 +83,7 @@ class AppUpdateInstallerTest {
                 "https://github.com/acme/vela/releases/download/v0.2.0/app.apk",
                 "https://mirror.example.com/releases/v0.2.0/app.apk",
             ),
-            AppUpdateInstaller.collectCandidateUrls(release),
+            SharedAppUpdatePort.collectCandidateUrls(release),
         )
     }
 
@@ -107,11 +107,12 @@ class AppUpdateInstallerTest {
         val states = mutableListOf<AppUpdateInstallState>()
         val updatesDir = File(tempFolder.root, "updates")
 
-        val file = AppUpdateInstaller.downloadApkFromCandidates(
+        val file = SharedAppUpdatePort.downloadFromCandidates(
             okHttpClient = client,
             release = release,
             updatesDir = updatesDir,
             urlValidator = { it.startsWith("http://") || it.startsWith("https://") },
+            fileNameSanitizer = AppUpdateInstaller::apkFileName,
             onState = states::add,
         )
 
@@ -142,11 +143,12 @@ class AppUpdateInstallerTest {
         )
         val updatesDir = File(tempFolder.root, "updates")
 
-        val file = AppUpdateInstaller.downloadApkFromCandidates(
+        val file = SharedAppUpdatePort.downloadFromCandidates(
             okHttpClient = client,
             release = release,
             updatesDir = updatesDir,
             urlValidator = { it.startsWith("http://") || it.startsWith("https://") },
+            fileNameSanitizer = AppUpdateInstaller::apkFileName,
             onState = {},
         )
 
@@ -173,11 +175,12 @@ class AppUpdateInstallerTest {
 
         var caught: Exception? = null
         try {
-            AppUpdateInstaller.downloadApkFromCandidates(
+            SharedAppUpdatePort.downloadFromCandidates(
                 okHttpClient = client,
                 release = release,
                 updatesDir = updatesDir,
                 urlValidator = { it.startsWith("http://") || it.startsWith("https://") },
+                fileNameSanitizer = AppUpdateInstaller::apkFileName,
                 onState = {},
             )
         } catch (e: IOException) {

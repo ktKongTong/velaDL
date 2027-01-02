@@ -2,6 +2,8 @@ package dev.koft.veladl.desktop.di
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import dev.koft.veladl.data.backup.SharedBackupService
+import dev.koft.veladl.data.backup.WebDavClient
 import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.local.AppDatabase
 import dev.koft.veladl.data.local.MIGRATION_7_8
@@ -71,6 +73,7 @@ import dev.koft.veladl.resolver.MagnetLinkResolver
 import dev.koft.veladl.resolver.RemoteTorrentLinkResolver
 import dev.koft.veladl.ui.components.AppToastController
 import dev.koft.veladl.ui.platform.AppUpdatePort
+import dev.koft.veladl.ui.platform.BackupPort
 import dev.koft.veladl.ui.platform.PlatformServices
 import dev.koft.veladl.ui.platform.VelaAppBuildInfo
 import dev.koft.veladl.ui.screens.SearchViewModel
@@ -343,6 +346,26 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             ),
         )
     }
+    single { WebDavClient(get()) }
+    single<BackupPort> {
+        val info = get<DesktopPlatformInfo>()
+        val bundled = get<DesktopBundledPluginSource>()
+        val pluginManager = get<PluginManager>()
+        SharedBackupService(
+            json = get(),
+            settingsDataStore = get(),
+            pluginRegistry = get(),
+            webDavClient = get(),
+            appPackage = "dev.koft.veladl.desktop",
+            appVersionProvider = { VelaAppBuildInfo.current.versionName },
+            ensurePluginsInitialized = {
+                pluginManager.ensureInitialized(
+                    storageDir = DesktopPlatformPaths.pluginsStorageDir(info.appDataDir),
+                    bundled = bundled,
+                )
+            },
+        )
+    }
     single { DesktopAppRestartController() }
     single<PlatformServices> {
         DesktopPlatformServices(
@@ -350,14 +373,10 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             bundledPlugins = get(),
             taskManager = get(),
             streamServer = get(),
-            settingsRepository = get(),
-            settingsDataStore = get(),
-            pluginRegistry = get(),
             enginePluginManager = get(),
             restartController = get(),
+            backupPort = get(),
             appUpdatePort = get(),
-            okHttpClient = get(),
-            json = get(),
         )
     }
 
