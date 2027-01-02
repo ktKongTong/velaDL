@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,8 +31,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -58,11 +60,13 @@ import dev.koft.veladl.ui.components.liquid.LocalLiquidMenuController
 import dev.koft.veladl.ui.navigation.LocalWallpaperBackdrop
 import dev.koft.veladl.ui.platform.LocalPlatformActions
 import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
+import dev.koft.veladl.ui.platform.PlatformBackHandler
 import dev.koft.veladl.ui.screens.search.SearchDetailBottomSheet
 import dev.koft.veladl.ui.screens.search.SearchFloatingBar
 import dev.koft.veladl.ui.screens.search.SearchFloatingHistoryPanel
 import dev.koft.veladl.ui.screens.search.SearchInitialLoadingState
 import dev.koft.veladl.ui.screens.search.SearchResultsList
+import dev.koft.veladl.ui.screens.search.WIDE_SEARCH_BAR_WIDTH
 import dev.koft.veladl.ui.screens.search.copyTextToClipboard
 import dev.koft.veladl.ui.screens.search.filterHistoryItems
 import kotlinx.coroutines.FlowPreview
@@ -223,6 +227,24 @@ fun SearchScreen(
     val floatingHeaderTopPadding = topInset + 10.dp + 44.dp + 14.dp
     val showInlineHistory = state.history.isNotEmpty() && (!state.hasSearched || state.results.isEmpty())
     val currentQueryText = viewModel.queryState.text.toString()
+    val isWideSearchLayout = windowSizeClass.isMediumOrExpanded
+    var manualSearchExpanded by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val isSearchExpanded = !isWideSearchLayout ||
+        manualSearchExpanded ||
+        isSearchFocused ||
+        currentQueryText.isNotEmpty() ||
+        state.isSearching
+    LaunchedEffect(isWideSearchLayout, manualSearchExpanded) {
+        if (isWideSearchLayout && manualSearchExpanded) {
+            withFrameNanos { }
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+    PlatformBackHandler(enabled = isWideSearchLayout && isSearchExpanded && currentQueryText.isEmpty() && !state.isSearching) {
+        manualSearchExpanded = false
+        dismissKeyboard()
+    }
     val filteredHistory = remember(state.history, currentQueryText) {
         filterHistoryItems(state.history, currentQueryText)
     }
@@ -332,10 +354,6 @@ fun SearchScreen(
                     onRetryLoadMore = viewModel::loadMoreResults,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .then(
-                            if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 960.dp)
-                            else Modifier
-                        )
                         .nestedScroll(dismissKeyboardOnScroll),
                 )
             }
@@ -392,8 +410,17 @@ fun SearchScreen(
             availableSortOrders = availableSortOrders,
             hasResults = state.results.isNotEmpty(),
             liquidMenu = liquidMenu,
+            splitLayout = isWideSearchLayout,
+            isSearchExpanded = isSearchExpanded,
+            searchFocusRequester = searchFocusRequester,
+            onExpandSearch = { manualSearchExpanded = true },
             onDismissKeyboard = ::dismissKeyboard,
-            onFocusChanged = { isSearchFocused = it },
+            onFocusChanged = { focused ->
+                isSearchFocused = focused
+                if (!focused && isWideSearchLayout && viewModel.queryState.text.isEmpty() && !state.isSearching) {
+                    manualSearchExpanded = false
+                }
+            },
             onSubmitQuery = ::triggerSearch,
             onCancelSearch = viewModel::cancelSearchIfRunning,
             onSelectSource = viewModel::setSearchSource,
@@ -404,12 +431,14 @@ fun SearchScreen(
             onClearFilters = viewModel::clearPluginFilters,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .then(
-                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 840.dp)
-                    else Modifier
-                )
+                .fillMaxWidth()
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
         )
+
+        val showToolbarButtonsForHistory = activePluginManifest != null || state.results.isNotEmpty()
+        val hasPluginFiltersForHistory = activePluginManifest?.filters?.isNotEmpty() == true
+        val trailingToolbarWidth = (if (showToolbarButtonsForHistory) 52.dp else 0.dp) +
+            (if (showToolbarButtonsForHistory && hasPluginFiltersForHistory) 52.dp else 0.dp)
 
         AnimatedVisibility(
             visible = showFloatingHistory,
@@ -419,14 +448,20 @@ fun SearchScreen(
             exit = fadeOut(animationSpec = tween(130)) +
                 slideOutVertically(animationSpec = tween(150), targetOffsetY = { -it / 10 }) +
                 shrinkVertically(animationSpec = tween(150), shrinkTowards = Alignment.Top),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .then(
-                    if (windowSizeClass.isMediumOrExpanded) Modifier.widthIn(max = 840.dp)
-                    else Modifier
-                )
-                .padding(top = topInset + 10.dp + 44.dp + 10.dp, start = 20.dp, end = 20.dp)
-                .fillMaxWidth(),
+            modifier = if (isWideSearchLayout) {
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        top = topInset + 10.dp + 44.dp + 10.dp,
+                        end = 20.dp + trailingToolbarWidth,
+                    )
+                    .width(WIDE_SEARCH_BAR_WIDTH)
+            } else {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topInset + 10.dp + 44.dp + 10.dp, start = 20.dp, end = 20.dp)
+                    .fillMaxWidth()
+            },
         ) {
             SearchFloatingHistoryPanel(
                 backdrop = resultsBackdrop,
