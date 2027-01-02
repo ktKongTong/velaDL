@@ -1,0 +1,182 @@
+import vela.build.CollectBuiltinPluginsTask
+import vela.build.registerVelaPluginTasks
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+android {
+    namespace = "dev.koft.veladl"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    providers.gradleProperty("vela.ndkVersion")
+        .orNull
+        ?.takeIf { it.isNotBlank() }
+        ?.let { ndkVersion = it }
+
+    defaultConfig {
+        applicationId = "dev.koft.veladl"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = providers.gradleProperty("vela.versionCode")
+            .map { it.toInt() }
+            .orElse(1)
+            .get()
+        val versionNameProp = providers.gradleProperty("vela.versionName")
+            .orElse("0.1.0")
+            .get()
+        versionName = versionNameProp
+
+        val releaseTag = providers.gradleProperty("vela.releaseTag")
+            .orElse("")
+            .get()
+        buildConfigField("String", "RELEASE_TAG", "\"$releaseTag\"")
+
+        val githubUpdateRepo = providers.gradleProperty("vela.githubRepo")
+            .orElse("ktKongTong/velaDL")
+            .get()
+        buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
+
+        val pluginIndexUrl = providers.gradleProperty("vela.pluginIndexUrl")
+            .orElse("https://veladl.koft.dev/plugins/search.json")
+            .get()
+        buildConfigField("String", "PLUGIN_INDEX_URL", "\"$pluginIndexUrl\"")
+
+        val enginePluginIndexUrl = providers.gradleProperty("vela.enginePluginIndexUrl")
+            .orElse("https://veladl.koft.dev/plugins/dlengine.json")
+            .get()
+        buildConfigField("String", "ENGINE_PLUGIN_INDEX_URL", "\"$enginePluginIndexUrl\"")
+
+        val releaseR2BaseUrl = providers.gradleProperty("vela.releaseR2BaseUrl")
+            .orElse("https://veladl.koft.dev/releases")
+            .get()
+        buildConfigField("String", "RELEASE_R2_BASE_URL", "\"$releaseR2BaseUrl\"")
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    val releaseStorePath = providers.environmentVariable("VELA_KEYSTORE_PATH")
+        .orElse(providers.gradleProperty("vela.keystorePath"))
+        .orNull
+    val releaseStorePassword = providers.environmentVariable("VELA_KEYSTORE_PASSWORD")
+        .orElse(providers.gradleProperty("vela.keystorePassword"))
+        .orNull
+    val releaseKeyAlias = providers.environmentVariable("VELA_KEY_ALIAS")
+        .orElse(providers.gradleProperty("vela.keyAlias"))
+        .orNull
+    val releaseKeyPassword = providers.environmentVariable("VELA_KEY_PASSWORD")
+        .orElse(providers.gradleProperty("vela.keyPassword"))
+        .orNull
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":shared"))
+    api(project(":engine-api"))
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.service)
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.sqlite.framework)
+    implementation(libs.koin.android)
+    implementation(libs.koin.androidx.compose)
+
+    implementation(libs.libtorrent4j.android.arm64)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.common)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockwebserver3)
+
+    debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+val buildBuiltinPlugins = registerVelaPluginTasks()
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            buildBuiltinPlugins,
+            CollectBuiltinPluginsTask::outputDir,
+        )
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildBuiltinPlugins)
+}

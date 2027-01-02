@@ -66,13 +66,13 @@ jobs:
 
       - name: Generate plugin index for R2
         if: steps.check.outputs.enabled == 'true'
-        run: ./gradlew :app:generatePluginIndex -Pvela.pluginSiteBaseUrl="${BASE_URL}"
+        run: ./gradlew :androidApp:generatePluginIndex -Pvela.pluginSiteBaseUrl="${BASE_URL}"
 
       - name: Upload packages, icons, and search.json to Cloudflare R2
         if: steps.check.outputs.enabled == 'true'
         run: |
           set -euo pipefail
-          OUT="app/build/outputs/plugin-site"
+          OUT="androidApp/build/outputs/plugin-site"
           API_BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects"
 
           for f in "${OUT}/packages/"*.zip; do

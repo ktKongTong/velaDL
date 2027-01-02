@@ -6,7 +6,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.compose.multiplatform)
-    alias(libs.plugins.ksp)
 }
 
 val hostOs = System.getProperty("os.name").lowercase()
@@ -26,78 +25,6 @@ kotlin {
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
-}
-
-sourceSets {
-    named("main") {
-        // Reuse the entire real velaDL UI (VelaTheme + Prism + Liquid Glass + all screens/sheets/ViewModels)
-        // plus pure-JVM core packages directly from :app with zero UI rewriting or file duplication.
-        java.setSrcDirs(emptyList<File>())
-        kotlin.srcDir("src/main/kotlin")
-        kotlin.srcDir(rootProject.file("app/src/main/kotlin"))
-        kotlin.exclude { elem ->
-            val abs = elem.file.absolutePath.replace('\\', '/')
-            if (abs.contains("/desktopApp/")) return@exclude false
-            if (elem.isDirectory) return@exclude false
-            val marker = "/app/src/main/kotlin/"
-            val idx = abs.indexOf(marker)
-            if (idx < 0) return@exclude false
-            val rel = abs.substring(idx + marker.length)
-
-            val excludedAndroidFiles = setOf(
-                "dev/koft/veladl/ui/platform/AndroidPlatformBindings.kt",
-                "dev/koft/veladl/ui/platform/AndroidPlatformServices.kt",
-                "dev/koft/veladl/data/plugin/AndroidPluginExt.kt",
-            )
-            if (rel in excludedAndroidFiles) return@exclude true
-
-            val allowedPrefixes = listOf(
-                "dev/koft/veladl/ui/",
-                "dev/koft/veladl/domain/",
-                "dev/koft/veladl/engine/",
-                "dev/koft/veladl/resolver/",
-                "dev/koft/veladl/data/local/",
-                "dev/koft/veladl/data/media/",
-                "dev/koft/veladl/data/remote/",
-            )
-            val allowedFiles = setOf(
-                "dev/koft/veladl/data/plugin/PluginConfigStore.kt",
-                "dev/koft/veladl/data/plugin/PluginIndexClient.kt",
-                "dev/koft/veladl/data/plugin/PluginManager.kt",
-                "dev/koft/veladl/data/plugin/PluginPackageInstaller.kt",
-                "dev/koft/veladl/data/plugin/PluginRegistry.kt",
-                "dev/koft/veladl/data/plugin/QuickJsPluginRuntime.kt",
-                "dev/koft/veladl/data/repository/SearchRepositoryImpl.kt",
-                "dev/koft/veladl/data/repository/SettingsRepositoryImpl.kt",
-                "dev/koft/veladl/data/repository/TaskRepositoryImpl.kt",
-                "dev/koft/veladl/data/prefs/SettingsDataStore.kt",
-                "dev/koft/veladl/data/prefs/SettingsListTransforms.kt",
-                "dev/koft/veladl/data/backup/BackupCrypto.kt",
-                "dev/koft/veladl/data/backup/BackupModels.kt",
-                "dev/koft/veladl/data/backup/WebDavClient.kt",
-                "dev/koft/veladl/data/engineplugin/EnginePluginModels.kt",
-                "dev/koft/veladl/data/engineplugin/SharedEnginePluginManager.kt",
-                "dev/koft/veladl/data/update/AppUpdateChecker.kt",
-                "dev/koft/veladl/data/update/AppUpdateModels.kt",
-                "dev/koft/veladl/download/DownloadSpecBridge.kt",
-                "dev/koft/veladl/download/DownloadTaskController.kt",
-                "dev/koft/veladl/download/DownloadTaskManager.kt",
-                "dev/koft/veladl/server/LocalStreamServer.kt",
-                "dev/koft/veladl/torrent/TorrentPlatformEnv.kt",
-                "dev/koft/veladl/torrent/TorrentEngineManager.kt",
-                "dev/koft/veladl/network/NetworkModels.kt",
-                "dev/koft/veladl/player/PlayerPlatformModels.kt",
-                "dev/koft/veladl/player/SubtitleProvider.kt",
-                "dev/koft/veladl/player/XunleiSubtitleClient.kt",
-                "dev/koft/veladl/player/OpenSubtitlesClient.kt",
-                "dev/koft/veladl/player/AssrtSubtitleClient.kt",
-            )
-            val isAllowed = allowedFiles.contains(rel) || allowedPrefixes.any { rel.startsWith(it) }
-            !isAllowed
-        }
-        resources.srcDir(rootProject.file("app/src/main/resources"))
-        resources.srcDir(rootProject.file("app/src/main/res/drawable-nodpi"))
-    }
 }
 
 val buildBuiltinPlugins = registerVelaPluginTasks()
@@ -129,42 +56,9 @@ sourceSets.named("main") {
     resources.srcDir(generatePluginManifestIndex.map { desktopPluginIndexDir.get().asFile })
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.incremental", "true")
-}
-
 dependencies {
-    api(project(":engine-api-core"))
+    api(project(":shared"))
 
-    implementation(compose.desktop.currentOs)
-    implementation(libs.compose.multiplatform.material3)
-    implementation(libs.compose.multiplatform.material.icons.extended)
-    implementation(libs.compose.multiplatform.components.resources)
-    implementation(libs.jetbrains.lifecycle.runtime.compose)
-    implementation(libs.jetbrains.lifecycle.viewmodel.compose)
-
-    implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.coroutines.swing)
-    implementation(libs.kotlinx.io.core)
-    implementation(libs.kotlinx.serialization.json)
-
-    implementation(libs.androidx.datastore.preferences.core)
-    implementation(libs.androidx.room3.runtime)
-    implementation(libs.androidx.sqlite.bundled)
-    ksp(libs.androidx.room3.compiler)
-
-    implementation(libs.okhttp)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.scalars)
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.okhttp)
-
-    implementation(libs.koin.core)
-    implementation(libs.koin.compose)
-    implementation(libs.koin.compose.viewmodel)
-
-    implementation(libs.libtorrent4j)
     when (resolvedDesktopTarget) {
         "macos-arm64" -> implementation(libs.libtorrent4j.macos)
         "linux-x64" -> implementation(libs.libtorrent4j.linux)
@@ -174,12 +68,6 @@ dependencies {
                 "Supported prebuilt desktop targets: macos-arm64, linux-x64, windows-x64.",
         )
     }
-
-    implementation(libs.kyant.backdrop)
-    implementation(libs.kyant.shapes)
-    implementation(libs.material.color.utilities)
-    implementation(libs.quickjs.kt)
-    implementation(libs.multiplatform.markdown.renderer.m3)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -247,7 +135,7 @@ compose.desktop {
                 if (icns.isFile) iconFile.set(icns)
             }
             linux {
-                val png = project.file("src/main/resources/icons/velaDL.png")
+                val png = rootProject.file("shared/src/jvmMain/resources/icons/velaDL.png")
                 if (png.isFile) iconFile.set(png)
             }
             windows {

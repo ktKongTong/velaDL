@@ -108,7 +108,7 @@ jobs:
 
       - name: Run unit tests
         if: inputs.sync_r2_only != true
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :shared:jvmTest :androidApp:testDebugUnitTest
 
       - name: Resolve Android NDK for stripping native libs
         id: ndk
@@ -153,7 +153,7 @@ jobs:
           VELA_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           VELA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease \
+          ./gradlew :androidApp:assembleRelease \
             -Pvela.ndkVersion="${{ steps.ndk.outputs.version }}" \
             -Pvela.githubRepo=ktKongTong/velaDL \
             -Pvela.pluginIndexUrl=https://veladl.koft.dev/plugins/search.json \
@@ -168,7 +168,7 @@ jobs:
         run: |
           mkdir -p release-assets
           APK_NAME="velaDL-${{ steps.version.outputs.tag }}-arm64-v8a.apk"
-          cp app/build/outputs/apk/release/app-release.apk "release-assets/$APK_NAME"
+          cp androidApp/build/outputs/apk/release/androidApp-release.apk "release-assets/$APK_NAME"
           ls -lh "release-assets/$APK_NAME"
           (cd release-assets && sha256sum "$APK_NAME" > sha256sums.txt)
           cat release-assets/sha256sums.txt
