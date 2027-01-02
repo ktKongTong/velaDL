@@ -73,27 +73,15 @@ data class DownloadTask(
 }
 
 @Serializable
-enum class DownloadStorageMode(val label: String, val description: String) {
-    PRIVATE("应用纯私有目录（推荐）", "写入 files/downloads，免 FUSE 转发提速，无需存储权限"),
-    PUBLIC_DOWNLOAD("公共 Download/velaDL", "写入系统公共 Download/velaDL，方便文件管理器查看（需存储权限）"),
+enum class DownloadStorageMode {
+    PRIVATE,
+    PUBLIC_DOWNLOAD,
 }
 
 @Serializable
-enum class Ipv6Mode(val label: String, val description: String) {
-    AUTO("智能双栈（推荐）", "仅在检测到可用公网 IPv6 与路由时启用，屏蔽 ULA 与纯 IPv4 VPN 假双栈"),
-    DUAL_STACK("强制双栈", "同时监听 IPv4 与 IPv6（0.0.0.0 + [::]）"),
-    IPV4_ONLY("仅 IPv4", "关闭 IPv6 监听与 DHT，跨境 IPv6 丢包严重时更稳"),
-    IPV6_ONLY("仅 IPv6", "仅使用 IPv6 监听与连接"),
-}
-
-@Serializable
-enum class StreamingStrategy(val label: String, val description: String) {
-    FAST_SUBPIECE(
-        "极速块级直出（推荐）",
-        "Seek 时按 16 KB 连续落盘块即时放行，无需等待整片 SHA-1 校验完成",
-    ),
-    STRICT_PIECE(
-        "严格整片校验",
-        "等待完整 BT Piece 通过 SHA-1 校验后再读取，稳定性最高",
-    ),
+enum class Ipv6Mode {
+    AUTO,
+    DUAL_STACK,
+    IPV4_ONLY,
+    IPV6_ONLY,
 }

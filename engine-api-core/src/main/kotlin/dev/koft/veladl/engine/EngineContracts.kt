@@ -5,7 +5,6 @@ import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.Ipv6Mode
 import dev.koft.veladl.domain.model.MediaInfo
 import dev.koft.veladl.domain.model.ParsedTorrentMetadata
-import dev.koft.veladl.domain.model.StreamingStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -100,7 +99,6 @@ data class EngineNetworkConfig(
     val enableUtp: Boolean = false,
     val forceEncryption: Boolean = false,
     val ipv6Mode: Ipv6Mode = Ipv6Mode.AUTO,
-    val streamingStrategy: StreamingStrategy = StreamingStrategy.FAST_SUBPIECE,
     val webSeedEnabled: Boolean = true,
     val cloudSeedBaseUrl: String = "",
 ) {
