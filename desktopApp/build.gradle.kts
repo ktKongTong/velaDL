@@ -190,6 +190,7 @@ compose.desktop {
             languageVersion.set(JavaLanguageVersion.of(21))
         }.get().metadata.installationPath.asFile.absolutePath
         mainClass = "dev.koft.veladl.desktop.MainKt"
+        val enginePluginIndexUrl = providers.gradleProperty("vela.enginePluginIndexUrl").orNull?.trim().orEmpty()
         jvmArgs(
             "-Dapple.awt.application.name=velaDL",
             "-Dapple.awt.application.appearance=system",
@@ -204,6 +205,9 @@ compose.desktop {
             "-XX:MaxHeapFreeRatio=30",
             "-Dskiko.gpu.resourceCacheLimit=67108864",
         )
+        if (enginePluginIndexUrl.isNotEmpty()) {
+            jvmArgs("-Dvela.enginePluginIndexUrl=$enginePluginIndexUrl")
+        }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "velaDL"

@@ -85,11 +85,15 @@ fun main() {
         ?.takeIf { it.isNotBlank() }
         ?: System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() }
         ?: "0.3.0"
+    val resolvedEngineIndexUrl = System.getProperty("vela.enginePluginIndexUrl")
+        ?.takeIf { it.isNotBlank() }
+        ?: AppBuildInfo().enginePluginIndexUrl
     VelaAppBuildInfo.current = AppBuildInfo(
         versionName = resolvedVersion,
         versionCode = 30000,
         buildType = "desktop",
         releaseTag = "v$resolvedVersion-desktop",
+        enginePluginIndexUrl = resolvedEngineIndexUrl,
         platformSummary = "${platformInfo.osName} ${platformInfo.osVersion} (${platformInfo.arch})",
     )
     ThemePresetStore.installBackend(DesktopThemeBackend(platformInfo.appDataDir))
