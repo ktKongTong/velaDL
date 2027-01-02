@@ -416,8 +416,10 @@ fun SearchScreen(
             onExpandSearch = { manualSearchExpanded = true },
             onDismissKeyboard = ::dismissKeyboard,
             onFocusChanged = { focused ->
+                val wasFocused = isSearchFocused
                 isSearchFocused = focused
-                if (!focused && isWideSearchLayout && viewModel.queryState.text.isEmpty() && !state.isSearching) {
+                // Only collapse on a real blur (true -> false); ignore the initial false fired when mounting.
+                if (wasFocused && !focused && isWideSearchLayout && viewModel.queryState.text.isEmpty() && !state.isSearching) {
                     manualSearchExpanded = false
                 }
             },
