@@ -1,6 +1,10 @@
 package dev.koft.veladl.di
 
+import android.content.Context
 import android.content.Intent
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.preferencesDataStore
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import dev.koft.veladl.data.engineplugin.EnginePluginManager
@@ -93,6 +97,8 @@ import dev.koft.veladl.ui.components.AppToastController
 /**
  * Koin DI container for velaDL.
  */
+private val Context.velaDataStore: DataStore<Preferences> by preferencesDataStore(name = "vela_settings")
+
 val appModule = module {
     single {
         Json {
@@ -155,7 +161,7 @@ val appModule = module {
     single { BackupManager(androidContext(), get(), get(), get(), get()) }
     single { PluginIndexClient(get(), get(), get()) }
 
-    single { SettingsDataStore(androidContext(), get(), get()) }
+    single { SettingsDataStore(androidContext().velaDataStore, get(), get()) }
 
     single<SearchRepository> {
         SearchRepositoryImpl(

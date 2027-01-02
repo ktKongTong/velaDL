@@ -5,7 +5,8 @@ import dev.koft.veladl.data.engineplugin.EnginePluginIndexDocument
 import dev.koft.veladl.data.engineplugin.EnginePluginRuntime
 import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.plugin.PluginRegistry
-import dev.koft.veladl.desktop.data.DesktopSettingsStore
+import dev.koft.veladl.data.repository.SettingsRepositoryImpl
+import dev.koft.veladl.desktop.data.createDesktopSettingsDataStore
 import dev.koft.veladl.desktop.engine.JvmEnginePluginAdapter
 import dev.koft.veladl.desktop.platform.DesktopOs
 import dev.koft.veladl.desktop.platform.DesktopPlatformInfo
@@ -142,11 +143,12 @@ class DesktopEnginePluginTest {
                 extraEntries = mapOf("engine.jar" to jarBytes),
             )
 
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val rootDir = File(tempDir, "engine_plugins")
             val adapter = JvmEnginePluginAdapter(macArm64Info(tempDir), hostVersionCode = 30000)
@@ -189,11 +191,12 @@ class DesktopEnginePluginTest {
         val tempDir = Files.createTempDirectory("vela-jvm-engine-reject-").toFile()
         val client = HttpClient(OkHttp)
         try {
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val rootDir = File(tempDir, "engine_plugins")
             val manager = SharedEnginePluginManager(
@@ -332,11 +335,12 @@ class DesktopEnginePluginTest {
             server.enqueue(MockResponse(code = 200, body = indexBody))
             server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(zipBytes)).build())
 
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val manager = SharedEnginePluginManager(
                 rootDirProvider = { File(tempDir, "engine_plugins") },
@@ -366,11 +370,12 @@ class DesktopEnginePluginTest {
         val tempDir = Files.createTempDirectory("vela-live-staging-").toFile()
         val client = HttpClient(OkHttp)
         try {
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val rootDir = File(tempDir, "engine_plugins")
             val adapter = JvmEnginePluginAdapter(macArm64Info(tempDir), hostVersionCode = 30000)

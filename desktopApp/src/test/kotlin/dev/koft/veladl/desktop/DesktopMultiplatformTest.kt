@@ -9,7 +9,8 @@ import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.data.plugin.QuickJsPluginRuntime
 import dev.koft.veladl.data.repository.TaskRepositoryImpl
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
-import dev.koft.veladl.desktop.data.DesktopSettingsStore
+import dev.koft.veladl.data.repository.SettingsRepositoryImpl
+import dev.koft.veladl.desktop.data.createDesktopSettingsDataStore
 import dev.koft.veladl.desktop.engine.DesktopTorrentPlatformEnv
 import dev.koft.veladl.desktop.platform.DesktopOs
 import dev.koft.veladl.desktop.platform.DesktopPlatformPaths
@@ -141,11 +142,12 @@ class DesktopMultiplatformTest {
             manager.ensureInitialized(storageDir = tempDir, bundled = bundled)
             assertTrue("Expected plugins to be loaded", manager.all().isNotEmpty())
 
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = File(tempDir, "downloads"),
-                json = json,
-                pluginRegistry = registry,
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = registry,
+                ),
             )
             store.setSearchProxyUrl("http://127.0.0.1:7890")
             assertEquals("http://127.0.0.1:7890", store.settings.first().searchProxyUrl)

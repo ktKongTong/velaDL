@@ -6,7 +6,8 @@ import dev.koft.veladl.data.update.AppUpdateInstallState
 import dev.koft.veladl.data.update.GithubReleaseAssetDto
 import dev.koft.veladl.data.update.UpdateCheckResult
 import dev.koft.veladl.data.update.selectPreferredDesktopAsset
-import dev.koft.veladl.desktop.data.DesktopSettingsStore
+import dev.koft.veladl.data.repository.SettingsRepositoryImpl
+import dev.koft.veladl.desktop.data.createDesktopSettingsDataStore
 import dev.koft.veladl.desktop.update.DesktopAppUpdatePort
 import dev.koft.veladl.data.plugin.PluginRegistry
 import kotlinx.coroutines.test.runTest
@@ -84,11 +85,12 @@ class DesktopAppUpdateTest {
                     """.trimIndent(),
                 ),
             )
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val checker = AppUpdateChecker(
                 okHttpClient = client,
@@ -129,11 +131,12 @@ class DesktopAppUpdateTest {
                 "0".repeat(64),
                 AppUpdateChecker.parseSha256Sums("${"0".repeat(64)}  velaDL-macos-arm64.dmg\n", "velaDL-macos-arm64.dmg"),
             )
-            val store = DesktopSettingsStore(
-                storageFile = File(tempDir, "prefs.preferences_pb"),
-                defaultDownloadDir = tempDir,
-                json = json,
-                pluginRegistry = PluginRegistry(),
+            val store = SettingsRepositoryImpl(
+                createDesktopSettingsDataStore(
+                    storageFile = File(tempDir, "prefs.preferences_pb"),
+                    json = json,
+                    pluginRegistry = PluginRegistry(),
+                ),
             )
             val checker = AppUpdateChecker(
                 okHttpClient = client,

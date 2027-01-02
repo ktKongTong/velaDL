@@ -16,6 +16,7 @@ import dev.koft.veladl.data.plugin.PluginIndexClient
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.data.plugin.QuickJsPluginRuntime
+import dev.koft.veladl.data.prefs.SettingsDataStore
 import dev.koft.veladl.data.remote.DynamicAppProxySelector
 import dev.koft.veladl.data.remote.TorrentFileClient
 import dev.koft.veladl.data.remote.TrackerAutoSyncer
@@ -33,11 +34,12 @@ import dev.koft.veladl.data.remote.metadata.MikanMetadataProvider
 import dev.koft.veladl.data.remote.metadata.TmdbMetadataClient
 import dev.koft.veladl.data.remote.metadata.TmdbMetadataProvider
 import dev.koft.veladl.data.repository.SearchRepositoryImpl
+import dev.koft.veladl.data.repository.SettingsRepositoryImpl
 import dev.koft.veladl.data.repository.TaskRepositoryImpl
 import dev.koft.veladl.data.update.AppUpdateChecker
 import dev.koft.veladl.data.update.selectPreferredDesktopAsset
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
-import dev.koft.veladl.desktop.data.DesktopSettingsStore
+import dev.koft.veladl.desktop.data.createDesktopSettingsDataStore
 import dev.koft.veladl.desktop.engine.DesktopTorrentPlatformEnv
 import dev.koft.veladl.desktop.engine.JvmEnginePluginAdapter
 import dev.koft.veladl.desktop.platform.DesktopAppRestartController
@@ -135,14 +137,13 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
 
     single {
         val info = get<DesktopPlatformInfo>()
-        DesktopSettingsStore(
+        createDesktopSettingsDataStore(
             storageFile = DesktopPlatformPaths.preferencesFile(info.appDataDir),
-            defaultDownloadDir = info.defaultDownloadDir,
             json = get(),
             pluginRegistry = get(),
         )
     }
-    single<SettingsRepository> { get<DesktopSettingsStore>() }
+    single<SettingsRepository> { SettingsRepositoryImpl(get<SettingsDataStore>()) }
 
     single<SearchRepository> { SearchRepositoryImpl(get()) }
     single<TaskRepository> { TaskRepositoryImpl(get(), get()) }
@@ -209,13 +210,12 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
 
     single {
         val info = get<DesktopPlatformInfo>()
-        val settingsStore = get<DesktopSettingsStore>()
         val cacheDir = File(info.appDataDir, "cache").apply { mkdirs() }
         TorrentEngineManager(
             env = DesktopTorrentPlatformEnv(
                 appDataDir = info.appDataDir,
                 cacheDir = cacheDir,
-                downloadDirProvider = { settingsStore.currentDownloadDir().apply { mkdirs() } },
+                downloadDirProvider = { info.defaultDownloadDir.apply { mkdirs() } },
             ),
             settingsRepository = get(),
         )
@@ -263,12 +263,11 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
     }
     single {
         val info = get<DesktopPlatformInfo>()
-        val settingsStore = get<DesktopSettingsStore>()
         DownloadTaskManager(
             taskRepository = get(),
             engineRegistry = get(),
             downloadDirResolver = {
-                settingsStore.currentDownloadDir().apply { mkdirs() }
+                info.defaultDownloadDir.apply { mkdirs() }
             },
             settingsRepository = get(),
             subtitleCacheDirProvider = { File(info.appDataDir, "subtitles") },
@@ -352,6 +351,7 @@ fun createDesktopModule(platformInfo: DesktopPlatformInfo = DesktopPlatformPaths
             taskManager = get(),
             streamServer = get(),
             settingsRepository = get(),
+            settingsDataStore = get(),
             pluginRegistry = get(),
             enginePluginManager = get(),
             restartController = get(),

@@ -1,6 +1,5 @@
 package dev.koft.veladl.data.prefs
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -8,7 +7,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import dev.koft.veladl.data.plugin.PluginRegistry
 import dev.koft.veladl.domain.model.AppSettings
 import dev.koft.veladl.domain.model.DownloadStorageMode
@@ -24,12 +22,11 @@ import kotlinx.serialization.json.Json
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
-private val Context.velaDataStore: DataStore<Preferences> by preferencesDataStore(name = "vela_settings")
-
 class SettingsDataStore(
-    private val context: Context,
+    private val dataStore: DataStore<Preferences>,
     private val json: Json,
     private val pluginRegistry: PluginRegistry,
+    private val defaultStorageMode: DownloadStorageMode = DownloadStorageMode.PRIVATE,
 ) {
     private object Keys {
         val dynamicColor = booleanPreferencesKey("dynamic_color")
@@ -87,7 +84,7 @@ class SettingsDataStore(
 
     val webDavConfigFlow: Flow<dev.koft.veladl.data.backup.WebDavConfig> =
         kotlinx.coroutines.flow.flow {
-            context.velaDataStore.data.collect { prefs ->
+            dataStore.data.collect { prefs ->
                 emit(
                     dev.koft.veladl.data.backup.WebDavConfig(
                         url = prefs[Keys.webDavUrl] ?: "",
@@ -109,7 +106,7 @@ class SettingsDataStore(
         }
 
     val settingsFlow: Flow<AppSettings> = combine(
-        context.velaDataStore.data,
+        dataStore.data,
         pluginRegistry.pluginsFlow,
         pluginRegistry.overridesFlow,
     ) { prefs, _, overrides ->
@@ -124,7 +121,7 @@ class SettingsDataStore(
 
         val resolvedStorageMode = prefs[Keys.storageMode]
             ?.let { raw -> runCatching { DownloadStorageMode.valueOf(raw) }.getOrNull() }
-            ?: DownloadStorageMode.PRIVATE
+            ?: defaultStorageMode
 
         AppSettings(
             storageMode = resolvedStorageMode,
@@ -193,70 +190,70 @@ class SettingsDataStore(
     }.flowOn(kotlinx.coroutines.Dispatchers.Default)
 
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.dynamicColor] = enabled }
+        dataStore.edit { it[Keys.dynamicColor] = enabled }
     }
 
     suspend fun setStorageMode(mode: DownloadStorageMode) {
-        context.velaDataStore.edit { it[Keys.storageMode] = mode.name }
+        dataStore.edit { it[Keys.storageMode] = mode.name }
     }
 
     suspend fun setTorrentEngineId(engineId: String) {
-        context.velaDataStore.edit { it[Keys.torrentEngine] = EngineId.normalizeRaw(engineId) }
+        dataStore.edit { it[Keys.torrentEngine] = EngineId.normalizeRaw(engineId) }
     }
 
     suspend fun setSequentialStreaming(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.sequentialStreaming] = enabled }
+        dataStore.edit { it[Keys.sequentialStreaming] = enabled }
     }
 
     suspend fun setWebSeedEnabled(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.webSeedEnabled] = enabled }
+        dataStore.edit { it[Keys.webSeedEnabled] = enabled }
     }
 
     suspend fun setCloudSeedBaseUrl(url: String) {
-        context.velaDataStore.edit { it[Keys.cloudSeedBaseUrl] = url.trim() }
+        dataStore.edit { it[Keys.cloudSeedBaseUrl] = url.trim() }
     }
 
     suspend fun setMaxConcurrentDownloads(count: Int) {
         val clamped = count.coerceIn(AppSettings.MIN_CONCURRENT_DOWNLOADS, AppSettings.MAX_CONCURRENT_DOWNLOADS_LIMIT)
-        context.velaDataStore.edit { it[Keys.maxConcurrentDownloads] = clamped }
+        dataStore.edit { it[Keys.maxConcurrentDownloads] = clamped }
     }
 
     suspend fun setMaxConnections(connections: Int) {
         val clamped = connections.coerceIn(50, 2000)
-        context.velaDataStore.edit { it[Keys.maxConnections] = clamped }
+        dataStore.edit { it[Keys.maxConnections] = clamped }
     }
 
     suspend fun setSpeedLimits(downloadKbps: Int, uploadKbps: Int) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.downloadLimitKbps] = downloadKbps.coerceAtLeast(0)
             prefs[Keys.uploadLimitKbps] = uploadKbps.coerceAtLeast(0)
         }
     }
 
     suspend fun setCellularDownloadLimitMb(limitMb: Int) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.cellularDownloadLimitMb] = limitMb.coerceAtLeast(0)
         }
     }
 
     suspend fun setPreferTcpSpeed(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.preferTcpSpeed] = enabled }
+        dataStore.edit { it[Keys.preferTcpSpeed] = enabled }
     }
 
     suspend fun setEnableUtp(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.enableUtp] = enabled }
+        dataStore.edit { it[Keys.enableUtp] = enabled }
     }
 
     suspend fun setForceEncryption(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.forceEncryption] = enabled }
+        dataStore.edit { it[Keys.forceEncryption] = enabled }
     }
 
     suspend fun setIpv6Mode(mode: Ipv6Mode) {
-        context.velaDataStore.edit { it[Keys.ipv6Mode] = mode.name }
+        dataStore.edit { it[Keys.ipv6Mode] = mode.name }
     }
 
     suspend fun resetDownloadParameters() {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.maxConcurrentDownloads] = AppSettings.DEFAULT_MAX_CONCURRENT_DOWNLOADS
             prefs[Keys.maxConnections] = AppSettings.DEFAULT_MAX_CONNECTIONS
             prefs[Keys.downloadLimitKbps] = 0
@@ -272,11 +269,11 @@ class SettingsDataStore(
     }
 
     suspend fun setUseBuiltinPlayer(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.useBuiltinPlayer] = enabled }
+        dataStore.edit { it[Keys.useBuiltinPlayer] = enabled }
     }
 
     suspend fun setPreferredPlayerPackage(packageName: String) {
-        context.velaDataStore.edit { it[Keys.preferredPlayer] = packageName }
+        dataStore.edit { it[Keys.preferredPlayer] = packageName }
     }
 
     suspend fun setOpenSubtitlesConfig(
@@ -285,7 +282,7 @@ class SettingsDataStore(
         username: String,
         password: String,
     ) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.openSubtitlesAuthMode] = authMode.trim()
             prefs[Keys.openSubtitlesApiKey] = apiKey.trim()
             prefs[Keys.openSubtitlesUsername] = username.trim()
@@ -294,13 +291,13 @@ class SettingsDataStore(
     }
 
     suspend fun setAssrtApiToken(token: String) {
-        context.velaDataStore.edit { it[Keys.assrtApiToken] = token.trim() }
+        dataStore.edit { it[Keys.assrtApiToken] = token.trim() }
     }
 
     suspend fun addSearchHistory(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs.decodeStringList(Keys.searchHistoryJson)
             val updated = (listOf(trimmed) + current.filterNot { it.equals(trimmed, ignoreCase = true) })
                 .take(15)
@@ -309,7 +306,7 @@ class SettingsDataStore(
     }
 
     suspend fun removeSearchHistory(query: String) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs.decodeStringList(Keys.searchHistoryJson)
             val updated = current.filterNot { it.equals(query, ignoreCase = true) }
             prefs[Keys.searchHistoryJson] = json.encodeToString(updated)
@@ -317,20 +314,20 @@ class SettingsDataStore(
     }
 
     suspend fun clearSearchHistory() {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.searchHistoryJson] = "[]"
         }
     }
 
     suspend fun setSearchSourceOrder(order: List<String>) {
         val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.searchSourceOrderJson] = json.encodeToString(cleaned)
         }
     }
 
     suspend fun setSelectedSearchSourceId(sourceId: String) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val trimmed = sourceId.trim()
             if (trimmed.isEmpty()) {
                 prefs.remove(Keys.selectedSearchSourceId)
@@ -349,7 +346,7 @@ class SettingsDataStore(
         baseUrl: String = "",
         token: String = "",
     ) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             when (provider) {
                 ScraperProviderKey.METATUBE -> {
                     prefs[Keys.metaTubeBaseUrl] = normalizeScraperBaseUrl(baseUrl)
@@ -371,23 +368,23 @@ class SettingsDataStore(
     }
 
     suspend fun setDhtEnabled(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.dhtEnabled] = enabled }
+        dataStore.edit { it[Keys.dhtEnabled] = enabled }
     }
 
     suspend fun setDhtBootstrapNodes(nodes: String) {
-        context.velaDataStore.edit { it[Keys.dhtBootstrapNodes] = nodes.trim() }
+        dataStore.edit { it[Keys.dhtBootstrapNodes] = nodes.trim() }
     }
 
     suspend fun setSearchProxyUrl(url: String) {
-        context.velaDataStore.edit { it[Keys.searchProxyUrl] = url.trim() }
+        dataStore.edit { it[Keys.searchProxyUrl] = url.trim() }
     }
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) {
-        context.velaDataStore.edit { it[Keys.autoCheckUpdate] = enabled }
+        dataStore.edit { it[Keys.autoCheckUpdate] = enabled }
     }
 
     suspend fun setUpdateChannel(channel: dev.koft.veladl.domain.model.UpdateChannel) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.updateChannel] = channel.name
             prefs[Keys.lastUpdateCheckAt] = 0L
             prefs[Keys.lastUpdateEtag] = ""
@@ -400,7 +397,7 @@ class SettingsDataStore(
         etag: String,
         cachedReleaseJson: String,
     ) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.lastUpdateCheckAt] = checkedAtMs
             prefs[Keys.lastUpdateEtag] = etag
             prefs[Keys.cachedLatestReleaseJson] = cachedReleaseJson
@@ -408,11 +405,11 @@ class SettingsDataStore(
     }
 
     suspend fun setIgnoredUpdateTag(tag: String) {
-        context.velaDataStore.edit { it[Keys.ignoredUpdateTag] = tag.trim() }
+        dataStore.edit { it[Keys.ignoredUpdateTag] = tag.trim() }
     }
 
     suspend fun saveWebDavConfig(config: dev.koft.veladl.data.backup.WebDavConfig) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.webDavUrl] = config.url.trim().trimEnd('/')
             prefs[Keys.webDavUsername] = config.username.trim()
             prefs[Keys.webDavPassword] = config.password
@@ -426,11 +423,11 @@ class SettingsDataStore(
     }
 
     suspend fun setWebDavLastBackupAt(timestampMs: Long) {
-        context.velaDataStore.edit { it[Keys.webDavLastBackupAt] = timestampMs }
+        dataStore.edit { it[Keys.webDavLastBackupAt] = timestampMs }
     }
 
     suspend fun restoreSettings(backup: dev.koft.veladl.data.backup.BackupSettings) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             runCatching { DownloadStorageMode.valueOf(backup.storageMode) }
                 .getOrNull()?.let { prefs[Keys.storageMode] = it.name }
             prefs[Keys.dynamicColor] = backup.dynamicColorEnabled
@@ -477,7 +474,7 @@ class SettingsDataStore(
     }
 
     suspend fun updateDhtBootstrapNodes(transform: (String) -> String) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs[Keys.dhtBootstrapNodes] ?: AppSettings.DEFAULT_DHT_BOOTSTRAP_NODES
             prefs[Keys.dhtBootstrapNodes] = transform(current).trim()
         }
@@ -498,7 +495,7 @@ class SettingsDataStore(
         val cleaned = url.trim()
         if (cleaned.isEmpty()) return null
         var result: TrackerSubscription? = null
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
             val existing = current.firstOrNull { it.url.equals(cleaned, ignoreCase = true) }
             if (existing != null) {
@@ -521,21 +518,21 @@ class SettingsDataStore(
             AppSettings.MIN_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
             AppSettings.MAX_TRACKER_AUTO_SYNC_INTERVAL_HOURS,
         )
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.trackerAutoSyncEnabled] = enabled
             prefs[Keys.trackerAutoSyncIntervalHours] = clamped
         }
     }
 
     suspend fun removeTrackerSubscription(id: String) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
             prefs[Keys.trackerSubscriptionsJson] = json.encodeToString(current.filterNot { it.id == id })
         }
     }
 
     suspend fun updateTrackerSubscription(id: String, trackers: List<String>, syncedAtMs: Long) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = decodeSubscriptions(prefs[Keys.trackerSubscriptionsJson])
             val next = current.map { sub ->
                 if (sub.id == id) sub.copy(trackers = trackers, lastSyncedAtMs = syncedAtMs) else sub
@@ -545,13 +542,13 @@ class SettingsDataStore(
     }
 
     suspend fun saveCustomTrackers(trackers: List<String>) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.customTrackersJson] = json.encodeToString(trackers)
         }
     }
 
     suspend fun updateCustomTrackers(transform: (List<String>) -> List<String>) {
-        context.velaDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs.decodeStringList(Keys.customTrackersJson)
             prefs[Keys.customTrackersJson] = json.encodeToString(transform(current))
         }

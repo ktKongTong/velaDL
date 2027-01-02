@@ -17,6 +17,7 @@ import dev.koft.veladl.data.engineplugin.InstalledEnginePlugin
 import dev.koft.veladl.data.engineplugin.SharedEnginePluginManager
 import dev.koft.veladl.data.plugin.PluginManager
 import dev.koft.veladl.data.plugin.PluginRegistry
+import dev.koft.veladl.data.prefs.SettingsDataStore
 import dev.koft.veladl.desktop.data.DesktopBundledPluginSource
 import dev.koft.veladl.domain.model.DownloadTask
 import dev.koft.veladl.domain.model.TorrentFileEntry
@@ -37,12 +38,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.awt.Desktop
 import java.io.File
-import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +61,7 @@ class DesktopPlatformServices(
     private val taskManager: DownloadTaskManager,
     private val streamServer: LocalStreamServer,
     private val settingsRepository: SettingsRepository,
+    private val settingsDataStore: SettingsDataStore,
     private val pluginRegistry: PluginRegistry,
     private val enginePluginManager: SharedEnginePluginManager,
     private val restartController: DesktopAppRestartController,
@@ -91,10 +91,9 @@ class DesktopPlatformServices(
     }
 
     private val webDavClient = WebDavClient(okHttpClient)
-    private val webDavConfigState = MutableStateFlow(loadWebDavConfig())
 
     override val backupPort: BackupPort = object : BackupPort {
-        override val webDavConfigFlow: Flow<WebDavConfig> = webDavConfigState
+        override val webDavConfigFlow: Flow<WebDavConfig> = settingsDataStore.webDavConfigFlow
 
         override fun defaultBackupFileName(): String {
             val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
@@ -117,6 +116,8 @@ class DesktopPlatformServices(
                 val payload = withContext(Dispatchers.Default) {
                     BackupCrypto.decode(rawJson, passphrase, json)
                 }
+                settingsDataStore.restoreSettings(payload.settings)
+                ThemePresetStore.mirrorDynamicColorEnabled(payload.settings.dynamicColorEnabled)
                 ThemePresetStore.restoreSnapshot(payload.theme)
                 val installedIds = pluginRegistry.all().mapTo(HashSet()) { it.id }
                 var restored = 0
@@ -138,20 +139,7 @@ class DesktopPlatformServices(
             }
 
         override suspend fun saveWebDavConfig(config: WebDavConfig) {
-            webDavConfigState.value = config
-            withContext(Dispatchers.IO) {
-                val file = webDavConfigFile()
-                file.parentFile?.mkdirs()
-                val dto = DesktopWebDavConfigDto(
-                    url = config.url,
-                    username = config.username,
-                    password = config.password,
-                    remotePath = config.remotePath,
-                    retainCount = config.retainCount,
-                    lastBackupAtMs = config.lastBackupAtMs,
-                )
-                file.writeText(json.encodeToString(DesktopWebDavConfigDto.serializer(), dto), Charsets.UTF_8)
-            }
+            settingsDataStore.saveWebDavConfig(config)
         }
 
         override suspend fun testWebDav(config: WebDavConfig): Result<Unit> =
@@ -162,9 +150,10 @@ class DesktopPlatformServices(
 
         override suspend fun backupToWebDav(config: WebDavConfig, passphrase: String?): Result<WebDavBackupFile> =
             runCatching {
+                val now = System.currentTimeMillis()
                 val content = encodeBackup(passphrase)
                 val uploaded = webDavClient.uploadBackup(config, defaultBackupFileName(), content).getOrThrow()
-                saveWebDavConfig(config.copy(lastBackupAtMs = System.currentTimeMillis()))
+                settingsDataStore.setWebDavLastBackupAt(now)
                 uploaded
             }
 
@@ -192,22 +181,6 @@ class DesktopPlatformServices(
             BackupCrypto.encode(payload, passphrase, json)
         }
     }
-
-    private fun webDavConfigFile(): File = File(platformInfo.appDataDir, "webdav_config.json")
-
-    private fun loadWebDavConfig(): WebDavConfig = runCatching {
-        val f = webDavConfigFile()
-        if (!f.isFile) return WebDavConfig()
-        val dto = json.decodeFromString(DesktopWebDavConfigDto.serializer(), f.readText(Charsets.UTF_8))
-        WebDavConfig(
-            url = dto.url,
-            username = dto.username,
-            password = dto.password,
-            remotePath = dto.remotePath,
-            retainCount = dto.retainCount,
-            lastBackupAtMs = dto.lastBackupAtMs,
-        )
-    }.getOrDefault(WebDavConfig())
 
     override fun ensureBackgroundServiceRunning() = Unit
 
@@ -299,13 +272,3 @@ class DesktopPlatformServices(
         false
     }.getOrDefault(false)
 }
-
-@Serializable
-private data class DesktopWebDavConfigDto(
-    val url: String = "",
-    val username: String = "",
-    val password: String = "",
-    val remotePath: String = WebDavConfig.DEFAULT_REMOTE_PATH,
-    val retainCount: Int = WebDavConfig.DEFAULT_RETAIN_COUNT,
-    val lastBackupAtMs: Long = 0L,
-)
