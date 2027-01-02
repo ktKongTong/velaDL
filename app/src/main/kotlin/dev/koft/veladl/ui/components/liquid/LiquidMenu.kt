@@ -56,10 +56,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -263,8 +266,12 @@ fun LiquidMenuOverlay(
         scrollState.scrollTo(0)
     }
 
+    var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayOriginInRoot = it.positionInRoot() },
     ) {
         val maxWidthPx = constraints.maxWidth
         val maxHeightPx = constraints.maxHeight
@@ -285,7 +292,9 @@ fun LiquidMenuOverlay(
             )
         }
 
-        val anchor = request.anchorBoundsInRoot
+        // Convert root-window anchor coordinates into this overlay's local coordinate space
+        // (essential when mounted inside a RightSideSheet or offset container).
+        val anchor = request.anchorBoundsInRoot.translate(-overlayOriginInRoot.x, -overlayOriginInRoot.y)
         val maxMenuHeightPx = (maxHeightPx - bottomGuardPx - marginPx * 2).coerceAtLeast(with(density) { 200.dp.roundToPx() })
 
         Box(
@@ -294,31 +303,28 @@ fun LiquidMenuOverlay(
                     // Compute from current measured size each frame so size morphs stay anchored cleanly.
                     val w = if (menuSize.width > 0) menuSize.width else with(density) { 220.dp.roundToPx() }
                     val h = if (menuSize.height > 0) menuSize.height else with(density) { 200.dp.roundToPx() }
-                    val desiredX = if (request.alignEnd) {
-                        anchor.right.roundToInt() - w
-                    } else {
-                        anchor.left.roundToInt()
-                    }
-                    val maxX = (maxWidthPx - w - marginPx).coerceAtLeast(marginPx)
-                    val clampedX = desiredX.coerceIn(marginPx, maxX)
-
-                    val spaceBelow = maxHeightPx - bottomGuardPx - anchor.bottom.roundToInt() - gapPx
-                    val desiredY = if (spaceBelow < h && anchor.top > h + gapPx) {
-                        anchor.top.roundToInt() - h - gapPx
-                    } else {
-                        anchor.bottom.roundToInt() + gapPx
-                    }
-                    val maxY = (maxHeightPx - bottomGuardPx - h - marginPx).coerceAtLeast(marginPx)
-                    val clampedY = desiredY.coerceIn(marginPx, maxY)
-                    IntOffset(clampedX, clampedY)
+                    computeLiquidMenuOffset(
+                        anchor = anchor,
+                        menuWidthPx = w,
+                        menuHeightPx = h,
+                        maxWidthPx = maxWidthPx,
+                        maxHeightPx = maxHeightPx,
+                        marginPx = marginPx,
+                        gapPx = gapPx,
+                        bottomGuardPx = bottomGuardPx,
+                        alignEnd = request.alignEnd,
+                    )
                 }
                 .onSizeChanged { menuSize = it }
                 .then(
                     if (request.matchAnchorWidth) {
-                        val wDp = with(density) {
-                            (anchor.width * 0.86f).coerceIn(180.dp.value, maxWidthPx.toDp().value * 0.92f).dp
-                        }
-                        Modifier.width(wDp)
+                        Modifier.width(
+                            computeLiquidMenuWidthDp(
+                                anchorWidthPx = anchor.width,
+                                maxWidthPx = maxWidthPx,
+                                density = density.density,
+                            ),
+                        )
                     } else {
                         Modifier.width(IntrinsicSize.Max).widthIn(min = 188.dp, max = 288.dp)
                     },
@@ -454,6 +460,48 @@ fun LiquidMenuOverlay(
             }
         }
     }
+}
+
+internal fun computeLiquidMenuWidthDp(
+    anchorWidthPx: Float,
+    maxWidthPx: Int,
+    density: Float,
+): androidx.compose.ui.unit.Dp {
+    val safeDensity = density.coerceAtLeast(0.5f)
+    val maxWidthDp = maxWidthPx / safeDensity
+    val maxAllowedDp = (maxWidthDp * 0.92f).coerceAtLeast(180f)
+    val anchorWidthDp = anchorWidthPx / safeDensity
+    return (anchorWidthDp * 0.86f).coerceIn(180f, maxAllowedDp).dp
+}
+
+internal fun computeLiquidMenuOffset(
+    anchor: Rect,
+    menuWidthPx: Int,
+    menuHeightPx: Int,
+    maxWidthPx: Int,
+    maxHeightPx: Int,
+    marginPx: Int,
+    gapPx: Int,
+    bottomGuardPx: Int,
+    alignEnd: Boolean,
+): IntOffset {
+    val desiredX = if (alignEnd) {
+        anchor.right.roundToInt() - menuWidthPx
+    } else {
+        anchor.left.roundToInt()
+    }
+    val maxX = (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx)
+    val clampedX = desiredX.coerceIn(marginPx, maxX)
+
+    val spaceBelow = maxHeightPx - bottomGuardPx - anchor.bottom.roundToInt() - gapPx
+    val desiredY = if (spaceBelow < menuHeightPx && anchor.top > menuHeightPx + gapPx) {
+        anchor.top.roundToInt() - menuHeightPx - gapPx
+    } else {
+        anchor.bottom.roundToInt() + gapPx
+    }
+    val maxY = (maxHeightPx - bottomGuardPx - menuHeightPx - marginPx).coerceAtLeast(marginPx)
+    val clampedY = desiredY.coerceIn(marginPx, maxY)
+    return IntOffset(clampedX, clampedY)
 }
 
 @Composable

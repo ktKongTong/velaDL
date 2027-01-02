@@ -9,9 +9,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.koft.veladl.ui.components.AppBottomSheet
 import dev.koft.veladl.ui.components.AppSheetVariant
@@ -20,6 +22,8 @@ import dev.koft.veladl.ui.components.LocalInlinePaneHost
 import dev.koft.veladl.ui.components.LocalRightSideSheetHost
 import dev.koft.veladl.ui.components.RightSideSheetHost
 import dev.koft.veladl.ui.components.RightSideSheetOverlay
+import dev.koft.veladl.ui.components.liquid.computeLiquidMenuOffset
+import dev.koft.veladl.ui.components.liquid.computeLiquidMenuWidthDp
 import dev.koft.veladl.ui.platform.DesktopThemeBackend
 import dev.koft.veladl.ui.platform.DesktopThemeBackendHolder
 import dev.koft.veladl.ui.platform.LocalVelaWindowSizeClass
@@ -422,5 +426,38 @@ class DesktopUiAndShaderTest {
         } finally {
             scene.close()
         }
+    }
+
+    @Test
+    fun liquidMenuMatchAnchorWidthConvertsPixelsToDpOnHighDensityDisplays() {
+        // A 360dp row is 720px on 2x macOS Retina and 1080px on 3x Android phones.
+        val retinaWidth = computeLiquidMenuWidthDp(anchorWidthPx = 720f, maxWidthPx = 2360, density = 2f)
+        val phoneWidth = computeLiquidMenuWidthDp(anchorWidthPx = 1080f, maxWidthPx = 1200, density = 3f)
+        assertEquals(360f * 0.86f, retinaWidth.value, 0.5f)
+        assertEquals(360f * 0.86f, phoneWidth.value, 0.5f)
+
+        // Narrow viewport must not throw from coerceIn when 92% width < 180dp.
+        val narrowWidth = computeLiquidMenuWidthDp(anchorWidthPx = 100f, maxWidthPx = 150, density = 1f)
+        assertEquals(180f, narrowWidth.value, 0.1f)
+    }
+
+    @Test
+    fun liquidMenuOffsetTranslatesProperlyInsideOffsetSideSheet() {
+        // RightSideSheet starts at x = 1480px (width 880px); anchor in root is [1520..2240, 120..200].
+        val rootAnchor = Rect(left = 1520f, top = 120f, right = 2240f, bottom = 200f)
+        val localAnchor = rootAnchor.translate(-1480f, 0f)
+        val offset = computeLiquidMenuOffset(
+            anchor = localAnchor,
+            menuWidthPx = 440,
+            menuHeightPx = 260,
+            maxWidthPx = 880,
+            maxHeightPx = 1560,
+            marginPx = 32,
+            gapPx = 12,
+            bottomGuardPx = 0,
+            alignEnd = true,
+        )
+        // Expected: local right (760) - menuWidth (440) = 320, y = local bottom (200) + gap (12) = 212.
+        assertEquals(IntOffset(320, 212), offset)
     }
 }
